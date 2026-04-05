@@ -14,24 +14,31 @@ find_package(pxr REQUIRED)
 add_executable(wolfi-editor
     src/main.cpp
     src/app/EditorApplication.cpp
+    src/app/Workspace.cpp
     src/app/EditorApplication.h
+    src/app/Workspace.h
+    src/ui/View.cpp
+    src/ui/View.h
+    src/ui/Panel.h
+    src/logging/Logger.cpp
+    src/logging/Logger.h
 )
 
 target_compile_definitions(wolfi-editor PRIVATE
     NOMINMAX
 )
 
-target_link_libraries(wolfi-gui PRIVATE
+target_link_libraries(wolfi-editor PRIVATE
     Vulkan::Vulkan
     glfw
     glm::glm
 )
 
-target_include_directories(wolfi-gui PRIVATE
+target_include_directories(wolfi-editor PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     ${Stb_INCLUDE_DIR}
 )
 
-set_target_properties(wolfi-gui PROPERTIES
+set_target_properties(wolfi-editor PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
