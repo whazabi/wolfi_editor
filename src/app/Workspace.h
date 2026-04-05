@@ -1,5 +1,10 @@
 #pragma once
 
+#include "ui/Panel.h"
+#include "ui/ViewStructure.h"
+
+#include <vector>
+
 namespace wolfi::app {
 class Workspace {
  public:
@@ -7,7 +12,9 @@ class Workspace {
   ~Workspace() = default;
 
   void Init(int width = 0, int height = 0);
-  void Update();
-  void Shutdown();
+
+ private:
+  std::vector<ui::Panel> _activePanels;
+  ui::ViewStructure _viewStructure;
 };
 }  // namespace wolfi::app
