@@ -17,7 +17,9 @@ class EditorApplication {
 
   GLFWwindow* _window = nullptr;
   void* _windowHandle = nullptr;
-
   Workspace _workspace;
+
+  int _framebufferWidth = 0;
+  int _framebufferHeight = 0;
 };
 }  // namespace wolfi::app

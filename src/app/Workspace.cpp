@@ -1,10 +1,30 @@
 #include "Workspace.h"
+#include "render/VulkanContext.h"
 #include "ui/LogPanel.h"
 #include "ui/PropertiesPanel.h"
-#include "ui/View.h"
 #include "ui/Viewport.h"
 
+#include <filesystem>
+
 namespace wolfi::app {
+
+namespace {
+
+const std::filesystem::path kShaderDirectory =
+#ifdef WOLFI_SHADER_DIR
+    WOLFI_SHADER_DIR;
+#else
+    "shaders";
+#endif
+
+const std::filesystem::path kFontPath =
+#ifdef WOLFI_ASSET_DIR
+    std::filesystem::path(WOLFI_ASSET_DIR) / "fonts" / "SourceSans3-Regular.ttf";
+#else
+    std::filesystem::path("assets") / "fonts" / "SourceSans3-Regular.ttf";
+#endif
+
+}  // namespace
 
 void Workspace::Init(int width, int height)
 {
@@ -12,18 +32,72 @@ void Workspace::Init(int width, int height)
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
-  // init default layout
   std::array<ui::View*, 2> splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Horizontal, 0.8f);
   if (splitViews[0] != nullptr) {
     splitViews[0]->SetPanelType<ui::Viewport>();
-    if (splitViews[1] != nullptr) {
-      splitViews[1]->SetPanelType<ui::LogPanel>();
-    }
   }
+  if (splitViews[1] != nullptr) {
+    splitViews[1]->SetPanelType<ui::LogPanel>();
+  }
+
   splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Vertical, 0.7f);
   if (splitViews[1] != nullptr) {
     splitViews[1]->SetPanelType<ui::PropertiesPanel>();
   }
+
+  _UpdateLayout(width, height);
+  _RebuildActivePanels();
+
+  _vulkanContext.Initialize(_window,
+                            kShaderDirectory,
+                            kFontPath,
+                            static_cast<uint32_t>(framebufferWidth),
+                            static_cast<uint32_t>(framebufferHeight));
+}
+
+void Workspace::Resize(int width, int height)
+{
+  _UpdateLayout(width, height);
+  _vulkanContext.Resize(static_cast<uint32_t>(framebufferWidth), static_cast<uint32_t>(framebufferHeight));
+}
+
+void Workspace::Render()
+{
+  if (!_vulkanContext.BeginFrame()) {
+    return;
+  }
+
+  for (ui::Panel* panel : _activePanels) {
+    if (panel == nullptr) {
+      continue;
+    }
+
+    render::Canvas& canvas = panel->EnsureCanvas(_vulkanContext);
+    canvas.Reset();
+    panel->Draw(canvas);
+    _vulkanContext.RenderCanvas(canvas);
+  }
+
+  _vulkanContext.BeginCompositePass();
+  for (ui::Panel* panel : _activePanels) {
+    if (panel == nullptr || panel->GetCanvas() == nullptr) {
+      continue;
+    }
+
+    _vulkanContext.ComposeCanvas(*panel->GetCanvas(), panel->GetBounds());
+  }
+  _vulkanContext.EndFrame();
+}
+
+void Workspace::ReleaseRenderResources()
+{
+  for (ui::Panel* panel : _activePanels) {
+    if (panel != nullptr) {
+      panel->ReleaseCanvas();
+    }
+  }
+
+  _vulkanContext.Shutdown();
 }
 
 void Workspace::_UpdateLayout(int width, int height)

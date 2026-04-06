@@ -28,9 +28,28 @@ EditorApplication::EditorApplication()
 
 int EditorApplication::Run()
 {
+  int framebufferWidth = 0;
+  int framebufferHeight = 0;
+
   while (!glfwWindowShouldClose(_window)) {
     glfwPollEvents();
+    glfwGetFramebufferSize(_window, &framebufferWidth, &framebufferHeight);
+
+    if (framebufferWidth == 0 || framebufferHeight == 0) {
+      glfwWaitEvents();
+      continue;
+    }
+
+    if (framebufferWidth != _framebufferWidth || framebufferHeight != _framebufferHeight) {
+      _workspace.Resize(framebufferWidth, framebufferHeight);
+      _framebufferWidth = framebufferWidth;
+      _framebufferHeight = framebufferHeight;
+    }
+
+    _workspace.Render(_vulkanContext);
   }
+
+  _workspace.ReleaseRenderResources();
 
   glfwDestroyWindow(_window);
   _window = nullptr;
@@ -40,18 +59,18 @@ int EditorApplication::Run()
 
 void EditorApplication::_InitializeWindow()
 {
-
   if (glfwInit() == GLFW_FALSE) {
     throw std::runtime_error("Failed to initialize GLFW");
   }
 
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+  glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
   GLFWMonitor* primaryMonitor = glfwGetPrimaryMonitor();
   const GLFWvidmode* videoMode = primaryMonitor != nullptr ? glfwGetVideoMode(primaryMonitor) : nullptr;
 
-  const int width = videoMode != nullptr ? videoMode->width : 1280;
-  const int height = videoMode != nullptr ? videoMode->height : 720;
+  const int width = videoMode != nullptr ? videoMode->width : 1600;
+  const int height = videoMode != nullptr ? videoMode->height : 900;
 
   _window = glfwCreateWindow(width, height, "WolfiKano", primaryMonitor, nullptr);
   if (_window == nullptr) {
@@ -60,12 +79,12 @@ void EditorApplication::_InitializeWindow()
   }
 
 #if defined(GLFW_EXPOSE_NATIVE_WIN32)
-  HWND hwnd = glfwGetWin32Window(window);
+  HWND hwnd = glfwGetWin32Window(_window);
   SetWindowLongPtr(hwnd, GWL_STYLE, GetWindowLongPtrA(hwnd, GWL_STYLE) & ~(WS_MAXIMIZEBOX | WS_MINIMIZEBOX));
   _windowHandle = (void*)hwnd;
 #elif defined(GLFW_EXPOSE_NATIVE_X11)
   Display* display = glfwGetX11Display();
-  Window x11Window = glfwGetX11Window(window);
+  Window x11Window = glfwGetX11Window(_window);
 
   Atom wmState = XInternAtom(display, "_NET_WM_STATE", False);
   Atom wmStateAbove = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
@@ -77,7 +96,7 @@ void EditorApplication::_InitializeWindow()
   _windowHandle = (void*)x11Window;
 #elif defined(GLFW_EXPOSE_NATIVE_WAYLAND)
   struct wl_display* display = glfwGetWaylandDisplay();
-  struct wl_surface* surface = glfwGetWaylandWindow(window);
+  struct wl_surface* surface = glfwGetWaylandWindow(_window);
   // Set up Wayland-specific window attributes here
   _windowHandle = (void*)surface;
 #endif
@@ -90,12 +109,12 @@ void EditorApplication::_InitializeWindow()
   glfwSetKeyCallback(_window, &EditorApplication::_KeyCallback);
   glfwSetCursorPosCallback(_window, &EditorApplication::_CursorPosCallback);
   glfwSetMouseButtonCallback(_window, &EditorApplication::_MouseButtonCallback);
-}
 
-// initialize workspace
-int width = 0;
-int height = 0;
-glfwGetFramebufferSize(_window, &width, &height);
-_workspace.Init(width, height);
+  _framebufferWidth = 0;
+  _framebufferHeight = 0;
+  glfwGetFramebufferSize(_window, &_framebufferWidth, &_framebufferHeight);
+
+  _workspace.Init(_framebufferWidth, _framebufferHeight);
+}
 
 }  // namespace wolfi::app

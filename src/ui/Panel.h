@@ -1,5 +1,12 @@
 #pragma once
 
+#include <memory>
+
+namespace wolfi::render {
+class Canvas;
+class VulkanContext;
+}
+
 namespace wolfi::ui {
 
 struct PanelBounds {
@@ -12,9 +19,9 @@ struct PanelBounds {
 class Panel {
  public:
   Panel() = default;
-  Panel(int x, int y, int width, int height) : _bounds{x, y, width, height} {}
-  explicit Panel(const PanelBounds& bounds) : _bounds(bounds) {}
-  ~Panel() = default;
+  Panel(int x, int y, int width, int height);
+  explicit Panel(const PanelBounds& bounds);
+  virtual ~Panel();
 
   void SetBounds(int x, int y, int width, int height);
   void SetBounds(const PanelBounds& bounds);
@@ -25,43 +32,16 @@ class Panel {
   [[nodiscard]] int GetHeight() const;
   [[nodiscard]] const PanelBounds& GetBounds() const;
 
+  [[nodiscard]] render::Canvas& EnsureCanvas(render::VulkanContext& context);
+  [[nodiscard]] render::Canvas* GetCanvas();
+  [[nodiscard]] const render::Canvas* GetCanvas() const;
+  void ReleaseCanvas();
+
+  virtual void Draw(render::Canvas& canvas) const;
+
  private:
   PanelBounds _bounds{};
+  std::unique_ptr<render::Canvas> _canvas;
 };
-
-inline void Panel::SetBounds(int x, int y, int width, int height)
-{
-  _bounds = PanelBounds{x, y, width, height};
-}
-
-inline void Panel::SetBounds(const PanelBounds& bounds)
-{
-  _bounds = bounds;
-}
-
-inline int Panel::GetX() const
-{
-  return _bounds.x;
-}
-
-inline int Panel::GetY() const
-{
-  return _bounds.y;
-}
-
-inline int Panel::GetWidth() const
-{
-  return _bounds.width;
-}
-
-inline int Panel::GetHeight() const
-{
-  return _bounds.height;
-}
-
-inline const PanelBounds& Panel::GetBounds() const
-{
-  return _bounds;
-}
 
 }  // namespace wolfi::ui

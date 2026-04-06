@@ -1,8 +1,10 @@
 #pragma once
 
+#include "render/VulkanContext.h"
 #include "ui/Panel.h"
 #include "ui/View.h"
 
+#include <array>
 #include <vector>
 
 namespace wolfi::app {
@@ -12,6 +14,9 @@ class Workspace {
   ~Workspace() = default;
 
   void Init(int width = 0, int height = 0);
+  void Resize(int width, int height);
+  void Render();
+  void ReleaseRenderResources();
 
   [[nodiscard]] const std::vector<ui::Panel*>& GetActivePanels() const;
   [[nodiscard]] ui::View& GetRootView();
@@ -26,10 +31,11 @@ class Workspace {
   void _UpdateLayout(int width, int height);
   void _RebuildActivePanels();
   [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);
-  [[nodiscard]] const ui::View* _FindView(double cursorX, double cursorY) const;
 
   std::vector<ui::Panel*> _activePanels;
   ui::PanelBounds _bounds{};
   ui::View _viewStructure;
+
+  render::VulkanContext _vulkanContext;
 };
 }  // namespace wolfi::app

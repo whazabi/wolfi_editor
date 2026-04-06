@@ -4,6 +4,7 @@
   "dependencies": [
     "glfw3",
     "glm",
+    "msdfgen",
     {
       "name": "usd",
       "version>=": "26.3",

@@ -9,7 +9,71 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Vulkan REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
+find_package(msdfgen CONFIG REQUIRED)
 find_package(pxr REQUIRED)
+
+set(WOLFI_MSDFGEN_LIBS)
+if(TARGET msdfgen::msdfgen)
+    list(APPEND WOLFI_MSDFGEN_LIBS msdfgen::msdfgen)
+else()
+    foreach(msdf_target
+        msdfgen::msdfgen-ext
+        msdfgen::msdfgen-core
+        msdfgen::msdfgen_full
+    )
+        if(TARGET ${msdf_target})
+            list(APPEND WOLFI_MSDFGEN_LIBS ${msdf_target})
+        endif()
+    endforeach()
+endif()
+
+if(NOT WOLFI_MSDFGEN_LIBS)
+    message(FATAL_ERROR "Could not find usable imported msdfgen targets after find_package(msdfgen CONFIG REQUIRED).")
+endif()
+
+find_program(GLSLC_EXECUTABLE NAMES glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/Bin32")
+find_program(GLSLANG_VALIDATOR_EXECUTABLE NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/Bin32")
+
+if(NOT GLSLC_EXECUTABLE AND NOT GLSLANG_VALIDATOR_EXECUTABLE)
+    message(FATAL_ERROR "Neither glslc nor glslangValidator was found. Install the Vulkan SDK shader tools.")
+endif()
+
+set(WOLFI_SHADER_SOURCES
+    src/render/shaders/panel_rect.vert
+    src/render/shaders/panel_rect.frag
+    src/render/shaders/panel_text.vert
+    src/render/shaders/panel_text.frag
+    src/render/shaders/composite.vert
+    src/render/shaders/composite.frag
+)
+
+set(WOLFI_SHADER_OUTPUTS)
+foreach(SHADER_SOURCE IN LISTS WOLFI_SHADER_SOURCES)
+    get_filename_component(SHADER_NAME "${SHADER_SOURCE}" NAME)
+    set(SHADER_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/${SHADER_NAME}.spv")
+
+    if(GLSLC_EXECUTABLE)
+        add_custom_command(
+            OUTPUT "${SHADER_OUTPUT}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+            COMMAND "${GLSLC_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}" -o "${SHADER_OUTPUT}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}"
+            VERBATIM
+        )
+    else()
+        add_custom_command(
+            OUTPUT "${SHADER_OUTPUT}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+            COMMAND "${GLSLANG_VALIDATOR_EXECUTABLE}" -V "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}" -o "${SHADER_OUTPUT}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}"
+            VERBATIM
+        )
+    endif()
+
+    list(APPEND WOLFI_SHADER_OUTPUTS "${SHADER_OUTPUT}")
+endforeach()
+
+add_custom_target(wolfi-editor-shaders ALL DEPENDS ${WOLFI_SHADER_OUTPUTS})
 
 add_executable(wolfi-editor
     src/main.cpp
@@ -17,26 +81,39 @@ add_executable(wolfi-editor
     src/app/Workspace.cpp
     src/app/EditorApplication.h
     src/app/Workspace.h
+    src/render/Canvas.cpp
+    src/render/Canvas.h
+    src/render/VulkanContext.cpp
+    src/render/VulkanContext.h
     src/ui/View.cpp
     src/ui/View.h
+    src/ui/Panel.cpp
     src/ui/Panel.h
+    src/ui/LogPanel.cpp
+    src/ui/LogPanel.h
+    src/ui/Viewport.h
+    src/ui/PropertiesPanel.h
     src/logging/Logger.cpp
     src/logging/Logger.h
 )
 
+add_dependencies(wolfi-editor wolfi-editor-shaders)
+
 target_compile_definitions(wolfi-editor PRIVATE
     NOMINMAX
+    WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
 )
 
 target_link_libraries(wolfi-editor PRIVATE
     Vulkan::Vulkan
     glfw
     glm::glm
+    ${WOLFI_MSDFGEN_LIBS}
 )
 
 target_include_directories(wolfi-editor PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    ${Stb_INCLUDE_DIR}
 )
 
 set_target_properties(wolfi-editor PROPERTIES
