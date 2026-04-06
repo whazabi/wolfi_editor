@@ -17,16 +17,16 @@ class Workspace {
   [[nodiscard]] ui::View& GetRootView();
   [[nodiscard]] const ui::View& GetRootView() const;
 
-  bool SplitView(const std::vector<ui::ViewChildSlot>& path, ui::SplitDirection direction, float ratio = 0.5f);
-  bool CollapseView(const std::vector<ui::ViewChildSlot>& path);
-  bool ResizeSplit(const std::vector<ui::ViewChildSlot>& path, float ratio);
-  bool SwapViews(const std::vector<ui::ViewChildSlot>& firstPath, const std::vector<ui::ViewChildSlot>& secondPath);
+  std::array<ui::View*, 2> SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio = 0.5f);
+  bool CollapseView(double cursorX, double cursorY);
+  bool ResizeSplit(double cursorX, double cursorY, float ratio);
+  bool SwapViews(double firstCursorX, double firstCursorY, double secondCursorX, double secondCursorY);
 
  private:
   void _UpdateLayout(int width, int height);
   void _RebuildActivePanels();
-  [[nodiscard]] ui::View* _FindView(const std::vector<ui::ViewChildSlot>& path);
-  [[nodiscard]] const ui::View* _FindView(const std::vector<ui::ViewChildSlot>& path) const;
+  [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);
+  [[nodiscard]] const ui::View* _FindView(double cursorX, double cursorY) const;
 
   std::vector<ui::Panel*> _activePanels;
   ui::PanelBounds _bounds{};

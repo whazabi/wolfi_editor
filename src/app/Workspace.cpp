@@ -1,12 +1,29 @@
 #include "Workspace.h"
+#include "ui/LogPanel.h"
+#include "ui/PropertiesPanel.h"
+#include "ui/View.h"
+#include "ui/Viewport.h"
 
 namespace wolfi::app {
 
 void Workspace::Init(int width, int height)
 {
-  _viewStructure = std::move(ui::View());
+  _viewStructure = ui::View();
   _UpdateLayout(width, height);
   _RebuildActivePanels();
+
+  // init default layout
+  std::array<ui::View*, 2> splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Horizontal, 0.8f);
+  if (splitViews[0] != nullptr) {
+    splitViews[0]->SetPanelType<ui::Viewport>();
+    if (splitViews[1] != nullptr) {
+      splitViews[1]->SetPanelType<ui::LogPanel>();
+    }
+  }
+  splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Vertical, 0.7f);
+  if (splitViews[1] != nullptr) {
+    splitViews[1]->SetPanelType<ui::PropertiesPanel>();
+  }
 }
 
 void Workspace::_UpdateLayout(int width, int height)
@@ -36,21 +53,26 @@ const ui::View& Workspace::GetRootView() const
   return _viewStructure;
 }
 
-bool Workspace::SplitView(const std::vector<ui::ViewChildSlot>& path, ui::SplitDirection direction, float ratio)
+std::array<ui::View*, 2> Workspace::SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio)
 {
-  ui::View* view = _FindView(path);
-  if (view == nullptr || !view->Split(direction, ratio)) {
-    return false;
+  ui::View* view = _FindView(cursorX, cursorY);
+  if (view == nullptr) {
+    return {nullptr, nullptr};
+  }
+
+  const std::array<ui::View*, 2> splitViews = view->Split(direction, ratio);
+  if (splitViews[0] == nullptr || splitViews[1] == nullptr) {
+    return {nullptr, nullptr};
   }
 
   _viewStructure.UpdateLayout(_bounds);
   _RebuildActivePanels();
-  return true;
+  return splitViews;
 }
 
-bool Workspace::CollapseView(const std::vector<ui::ViewChildSlot>& path)
+bool Workspace::CollapseView(double cursorX, double cursorY)
 {
-  ui::View* view = _FindView(path);
+  ui::View* view = _FindView(cursorX, cursorY);
   if (view == nullptr || !view->CollapseToLeaf()) {
     return false;
   }
@@ -60,9 +82,9 @@ bool Workspace::CollapseView(const std::vector<ui::ViewChildSlot>& path)
   return true;
 }
 
-bool Workspace::ResizeSplit(const std::vector<ui::ViewChildSlot>& path, float ratio)
+bool Workspace::ResizeSplit(double cursorX, double cursorY, float ratio)
 {
-  ui::View* view = _FindView(path);
+  ui::View* view = _FindView(cursorX, cursorY);
   if (view == nullptr || !view->SetSplitRatio(ratio)) {
     return false;
   }
@@ -71,11 +93,10 @@ bool Workspace::ResizeSplit(const std::vector<ui::ViewChildSlot>& path, float ra
   return true;
 }
 
-bool Workspace::SwapViews(const std::vector<ui::ViewChildSlot>& firstPath,
-                          const std::vector<ui::ViewChildSlot>& secondPath)
+bool Workspace::SwapViews(double firstCursorX, double firstCursorY, double secondCursorX, double secondCursorY)
 {
-  ui::View* firstView = _FindView(firstPath);
-  ui::View* secondView = _FindView(secondPath);
+  ui::View* firstView = _FindView(firstCursorX, firstCursorY);
+  ui::View* secondView = _FindView(secondCursorX, secondCursorY);
   if (firstView == nullptr || secondView == nullptr || firstView == secondView) {
     return false;
   }
@@ -86,34 +107,9 @@ bool Workspace::SwapViews(const std::vector<ui::ViewChildSlot>& firstPath,
   return true;
 }
 
-ui::View* Workspace::_FindView(const std::vector<ui::ViewChildSlot>& path)
+ui::View* Workspace::_FindView(double cursorX, double cursorY)
 {
-  ui::View* current = &_viewStructure;
-
-  for (ui::ViewChildSlot slot : path) {
-    if (current == nullptr) {
-      return nullptr;
-    }
-
-    current = current->GetChild(slot);
-  }
-
-  return current;
-}
-
-const ui::View* Workspace::_FindView(const std::vector<ui::ViewChildSlot>& path) const
-{
-  const ui::View* current = &_viewStructure;
-
-  for (ui::ViewChildSlot slot : path) {
-    if (current == nullptr) {
-      return nullptr;
-    }
-
-    current = current->GetChild(slot);
-  }
-
-  return current;
+  return _viewStructure.FindViewAt(cursorX, cursorY);
 }
 
 }  // namespace wolfi::app

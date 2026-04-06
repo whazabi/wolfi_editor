@@ -2,13 +2,15 @@
 
 #include "Panel.h"
 
+#include <array>
 #include <memory>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace wolfi::ui {
 
 enum class SplitDirection { Horizontal, Vertical, None };
-enum class ViewChildSlot { First, Second };
 
 // This class will recursively store the structure of the views in the window.
 class View {
@@ -19,19 +21,37 @@ class View {
   [[nodiscard]] bool IsLeaf() const;
   [[nodiscard]] SplitDirection GetSplitDirection() const;
   [[nodiscard]] float GetSplitRatio() const;
+  [[nodiscard]] Panel* GetPanel();
   [[nodiscard]] const Panel* GetPanel() const;
-  [[nodiscard]] const View* GetChild(ViewChildSlot slot) const;
+  [[nodiscard]] bool ContainsPoint(double cursorX, double cursorY) const;
+  [[nodiscard]] View* FindViewAt(double cursorX, double cursorY);
+  [[nodiscard]] const View* FindViewAt(double cursorX, double cursorY) const;
 
   std::vector<Panel*> GetActivePanels();
   void CollectActivePanels(std::vector<Panel*>& out);
   void CollectActivePanels(std::vector<const Panel*>& out) const;
   void UpdateLayout(const PanelBounds& bounds);
-  bool Split(SplitDirection direction, float ratio = 0.5f);
+  std::array<View*, 2> Split(SplitDirection direction, float ratio = 0.5f);
   bool CollapseToLeaf();
   bool SetSplitRatio(float ratio);
-  bool ReplaceChild(ViewChildSlot slot, std::unique_ptr<View> child);
-  std::unique_ptr<View> ReleaseChild(ViewChildSlot slot);
   void SwapWith(View& other) noexcept;
+
+  template <typename TPanel, typename... TArgs>
+  bool SetPanelType(TArgs&&... args)
+  {
+    static_assert(std::is_base_of_v<Panel, TPanel>, "TPanel must derive from wolfi::ui::Panel");
+
+    if (!IsLeaf()) {
+      return false;
+    }
+
+    const PanelBounds bounds = _panel != nullptr ? _panel->GetBounds() : PanelBounds{};
+
+    auto panel = std::make_unique<TPanel>(std::forward<TArgs>(args)...);
+    panel->SetBounds(bounds);
+    _panel = std::move(panel);
+    return true;
+  }
 
  private:
   static float _NormalizeSplitRatio(float ratio);

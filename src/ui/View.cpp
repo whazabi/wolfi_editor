@@ -43,14 +43,65 @@ float View::GetSplitRatio() const
   return _splitRatio;
 }
 
+Panel* View::GetPanel()
+{
+  return _panel.get();
+}
+
 const Panel* View::GetPanel() const
 {
   return _panel.get();
 }
 
-const View* View::GetChild(ViewChildSlot slot) const
+bool View::ContainsPoint(double cursorX, double cursorY) const
 {
-  return slot == ViewChildSlot::First ? _firstChild.get() : _secondChild.get();
+  const PanelBounds bounds = IsLeaf() && _panel != nullptr ? _panel->GetBounds() : PanelBounds{};
+
+  return cursorX >= static_cast<double>(bounds.x) && cursorY >= static_cast<double>(bounds.y) &&
+         cursorX < static_cast<double>(bounds.x + bounds.width) &&
+         cursorY < static_cast<double>(bounds.y + bounds.height);
+}
+
+View* View::FindViewAt(double cursorX, double cursorY)
+{
+  if (IsLeaf()) {
+    return ContainsPoint(cursorX, cursorY) ? this : nullptr;
+  }
+
+  if (_firstChild != nullptr) {
+    if (View* hit = _firstChild->FindViewAt(cursorX, cursorY); hit != nullptr) {
+      return hit;
+    }
+  }
+
+  if (_secondChild != nullptr) {
+    if (View* hit = _secondChild->FindViewAt(cursorX, cursorY); hit != nullptr) {
+      return hit;
+    }
+  }
+
+  return nullptr;
+}
+
+const View* View::FindViewAt(double cursorX, double cursorY) const
+{
+  if (IsLeaf()) {
+    return ContainsPoint(cursorX, cursorY) ? this : nullptr;
+  }
+
+  if (_firstChild != nullptr) {
+    if (const View* hit = _firstChild->FindViewAt(cursorX, cursorY); hit != nullptr) {
+      return hit;
+    }
+  }
+
+  if (_secondChild != nullptr) {
+    if (const View* hit = _secondChild->FindViewAt(cursorX, cursorY); hit != nullptr) {
+      return hit;
+    }
+  }
+
+  return nullptr;
 }
 
 void View::CollectActivePanels(std::vector<Panel*>& out)
@@ -121,10 +172,10 @@ void View::UpdateLayout(const PanelBounds& bounds)
   _secondChild->UpdateLayout(PanelBounds{bounds.x, bounds.y + firstHeight, bounds.width, secondHeight});
 }
 
-bool View::Split(SplitDirection direction, float ratio)
+std::array<View*, 2> View::Split(SplitDirection direction, float ratio)
 {
   if (!IsLeaf() || direction == SplitDirection::None) {
-    return false;
+    return {nullptr, nullptr};
   }
 
   _splitDirection = direction;
@@ -132,7 +183,7 @@ bool View::Split(SplitDirection direction, float ratio)
   _panel.reset();
   _firstChild = std::make_unique<View>();
   _secondChild = std::make_unique<View>();
-  return true;
+  return {_firstChild.get(), _secondChild.get()};
 }
 
 bool View::CollapseToLeaf()
@@ -157,40 +208,6 @@ bool View::SetSplitRatio(float ratio)
 
   _splitRatio = _NormalizeSplitRatio(ratio);
   return true;
-}
-
-bool View::ReplaceChild(ViewChildSlot slot, std::unique_ptr<View> child)
-{
-  if (IsLeaf() || child == nullptr) {
-    return false;
-  }
-
-  if (slot == ViewChildSlot::First) {
-    _firstChild = std::move(child);
-  }
-  else {
-    _secondChild = std::move(child);
-  }
-
-  _EnsureSplitInvariant();
-  return true;
-}
-
-std::unique_ptr<View> View::ReleaseChild(ViewChildSlot slot)
-{
-  if (IsLeaf()) {
-    return nullptr;
-  }
-
-  std::unique_ptr<View> releasedChild;
-  if (slot == ViewChildSlot::First) {
-    releasedChild = std::move(_firstChild);
-  }
-  else {
-    releasedChild = std::move(_secondChild);
-  }
-
-  return releasedChild;
 }
 
 void View::SwapWith(View& other) noexcept
