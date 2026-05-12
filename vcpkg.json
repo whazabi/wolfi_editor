@@ -7,11 +7,8 @@
     "msdfgen",
     {
       "name": "usd",
-      "version>=": "26.3",
-      "features": [
-        "imaging"
-      ]
+      "version>=": "26.3"
     }
   ],
-  "builtin-baseline": "b472291f295551b7127359ea38fdd2ca092f6f1b"
+  "builtin-baseline": "4692d74d3fbce3344799fceab7c5f8465e4a2b31"
 }

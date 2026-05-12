@@ -4,8 +4,6 @@ param(
 
     [string]$Config = "Debug",
 
-    [string]$Generator = "auto",  # auto, vs, ninja, nmake
-
     [string]$BuildDir = "build",
 
     [string]$Preset = "",
@@ -14,6 +12,11 @@ param(
 
     [string]$HdWolfiPluginRoot = "C:/Users/whazabi/git/whazabi_renderer/build/lib/usd/hdWolfi"
 )
+
+if (-not $IsWindows) {
+    Write-Host "This script is only supported on Windows." -ForegroundColor Red
+    exit 1
+}
 
 function Show-Help {
     Write-Host "=== wolfi-gui Build Script ===" -ForegroundColor Green
@@ -33,16 +36,16 @@ function Show-Help {
     Write-Host ""
     Write-Host "Options:"
     Write-Host "  -Config Debug|Release"
-    Write-Host "  -Generator auto|vs|ninja|nmake"
     Write-Host "  -BuildDir <dir>"
     Write-Host "  -Preset <name>"
     Write-Host "  -RendererRoot <path>"
     Write-Host "  -HdWolfiPluginRoot <path>"
     Write-Host ""
+    Write-Host "Generator: Ninja (preferred) or Visual Studio Build Tools 2026 (fallback)"
+    Write-Host ""
     Write-Host "Examples:"
     Write-Host "  .\make.ps1"
     Write-Host "  .\make.ps1 release"
-    Write-Host "  .\make.ps1 configure -Generator vs"
     Write-Host "  .\make.ps1 run -Config Release"
 }
 
@@ -50,18 +53,17 @@ function Test-VSBuildTools {
     $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     if (Test-Path $vsWhere) {
         $installPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-        if ($installPath) {
+        if ($installPath -and (Test-Path (Join-Path $installPath "VC\Auxiliary\Build\vcvars64.bat"))) {
             return $installPath
         }
     }
 
     $fallbacks = @(
-        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools",
-        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\18\BuildTools"
+        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\18\BuildTools",  # VS 2026
+        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools" # VS 2022
     )
-
     foreach ($path in $fallbacks) {
-        if (Test-Path $path) {
+        if (Test-Path (Join-Path $path "VC\Auxiliary\Build\vcvars64.bat")) {
             return $path
         }
     }
@@ -141,10 +143,6 @@ function Test-CompilerInPath {
 }
 
 function Initialize-VSEnvironment {
-    if ($IsLinux -or $IsMacOS) {
-        return $false
-    }
-
     if (Test-CompilerInPath) {
         return $true
     }
@@ -183,34 +181,34 @@ function Initialize-VSEnvironment {
     return (Test-CompilerInPath)
 }
 
-function Get-CMakeGenerator {
-    param([string]$RequestedGenerator)
-
-    switch ($RequestedGenerator.ToLower()) {
-        "ninja" {
-            return @{ Generator = "Ninja"; Platform = $null; MultiConfig = $false }
-        }
-        "nmake" {
-            return @{ Generator = "NMake Makefiles"; Platform = $null; MultiConfig = $false }
-        }
-        "vs" {
-            return @{ Generator = "Visual Studio 17 2022"; Platform = "x64"; MultiConfig = $true }
-        }
-        "auto" {
-            if (Test-Ninja) {
-                return @{ Generator = "Ninja"; Platform = $null; MultiConfig = $false }
-            }
-
-            if (-not ($IsLinux -or $IsMacOS) -and (Test-VSBuildTools)) {
-                return @{ Generator = "Visual Studio 17 2022"; Platform = "x64"; MultiConfig = $true }
-            }
-
-            return @{ Generator = "NMake Makefiles"; Platform = $null; MultiConfig = $false }
-        }
-        default {
-            throw "Unknown generator '$RequestedGenerator'"
+function Get-VSCMakeGenerator {
+    $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vsWhere) {
+        $version = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+        if ($version) {
+            $major = [int]($version.Split('.')[0])
+            if ($major -ge 18) { return "Visual Studio 18 2026" }
+            if ($major -eq 17) { return "Visual Studio 17 2022" }
         }
     }
+    # vswhere unavailable — infer from directory
+    if (Test-Path "${env:ProgramFiles(x86)}\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat") {
+        return "Visual Studio 18 2026"
+    }
+    return "Visual Studio 17 2022"
+}
+
+function Get-CMakeGenerator {
+    if (Test-Ninja) {
+        return @{ Generator = "Ninja"; Platform = $null; MultiConfig = $false }
+    }
+
+    if (Test-VSBuildTools) {
+        $vsGenerator = Get-VSCMakeGenerator
+        return @{ Generator = $vsGenerator; Platform = "x64"; MultiConfig = $true }
+    }
+
+    throw "No suitable generator found. Install Ninja or Visual Studio Build Tools 2026 with the C++ workload."
 }
 
 function Get-RunExecutablePath {
@@ -234,16 +232,10 @@ function Get-RunExecutablePath {
 
 function Invoke-Configure {
     $toolchainFile = Get-VcpkgToolchainFile
-    $generatorInfo = Get-CMakeGenerator $Generator
+    $generatorInfo = Get-CMakeGenerator
 
     if (-not $generatorInfo.MultiConfig) {
-        if (-not (Initialize-VSEnvironment) -and -not ($IsLinux -or $IsMacOS)) {
-            Write-Host "No active MSVC compiler environment found for $($generatorInfo.Generator)." -ForegroundColor Yellow
-            Write-Host "Try one of these:" -ForegroundColor Yellow
-            Write-Host "  1. Run .\make.ps1 configure -Generator vs" -ForegroundColor Cyan
-            Write-Host "  2. Run from a Developer PowerShell for Visual Studio" -ForegroundColor Cyan
-            Write-Host "  3. Install Visual Studio Build Tools with the C++ workload" -ForegroundColor Cyan
-        }
+        Initialize-VSEnvironment | Out-Null
     }
 
     if ($Preset) {
@@ -300,7 +292,7 @@ function Invoke-Build {
         Write-Host "Building preset '$Preset'..." -ForegroundColor Green
         cmake --build --preset $Preset
     } else {
-        $generatorInfo = Get-CMakeGenerator $Generator
+        $generatorInfo = Get-CMakeGenerator
         Write-Host "Building wolfi-gui ($Config)..." -ForegroundColor Green
         if ($generatorInfo.MultiConfig) {
             cmake --build $BuildDir --config $Config
@@ -352,7 +344,7 @@ function Invoke-Run {
 
 function Show-Info {
     $toolchainFile = Get-VcpkgToolchainFile
-    $generatorInfo = Get-CMakeGenerator $Generator
+    $generatorInfo = Get-CMakeGenerator
     $vsBuildTools = Test-VSBuildTools
     $hasCompilerInPath = Test-CompilerInPath
 
