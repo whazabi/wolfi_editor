@@ -122,7 +122,7 @@ void EditorApplication::_ScrollCallback(GLFWwindow* window, double /*xoffset*/, 
   if (app == nullptr) {
     return;
   }
-  (void)yoffset;
+  app->_workspace.OnScroll(yoffset);
 }
 
 void EditorApplication::_CharCallback(GLFWwindow* window, unsigned int codepoint)
@@ -150,8 +150,7 @@ void EditorApplication::_CursorPosCallback(GLFWwindow* window, double xpos, doub
   if (app == nullptr) {
     return;
   }
-  (void)xpos;
-  (void)ypos;
+  app->_workspace.OnCursorPos(xpos, ypos);
 }
 
 void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*/)
@@ -160,8 +159,7 @@ void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int
   if (app == nullptr) {
     return;
   }
-  (void)button;
-  (void)action;
+  app->_workspace.OnMouseButton(button, action);
 }
 
 }  // namespace wolfi::app

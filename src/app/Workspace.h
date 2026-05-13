@@ -20,6 +20,9 @@ class Workspace {
   void Resize(int width, int height);
   void Render();
   void ReleaseRenderResources();
+  void OnCursorPos(double x, double y);
+  void OnMouseButton(int button, int action);
+  void OnScroll(double yoffset);
 
   [[nodiscard]] const std::vector<ui::Panel*>& GetActivePanels() const;
   [[nodiscard]] ui::View& GetRootView();
@@ -38,6 +41,9 @@ class Workspace {
   std::vector<ui::Panel*> _activePanels;
   ui::PanelBounds _bounds{};
   ui::View _viewStructure;
+  ui::Panel* _pointerPanel = nullptr;
+  double _cursorX = 0.0;
+  double _cursorY = 0.0;
 
   render::VulkanContext _vulkanContext;
   GLFWwindow* _window = nullptr;

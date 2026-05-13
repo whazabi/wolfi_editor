@@ -44,9 +44,17 @@ class Canvas {
   void Draw(float x, float y, float width, float height, const Color& color);
   void Draw(const RectCommand& command);
   void DrawText(std::string_view text, float x, float y, float pixelSize, const Color& color);
+  void SetExternalImage(VulkanContext& context,
+                        VkImage image,
+                        VkImageView imageView,
+                        VkDescriptorSet descriptorSet,
+                        uint32_t width,
+                        uint32_t height);
 
   [[nodiscard]] uint32_t GetWidth() const;
   [[nodiscard]] uint32_t GetHeight() const;
+  [[nodiscard]] float GetContentScale() const;
+  [[nodiscard]] bool UsesExternalImage() const;
 
  private:
   friend class VulkanContext;
@@ -63,7 +71,11 @@ class Canvas {
   VkDeviceMemory _colorImageMemory = VK_NULL_HANDLE;
   VkImageView _colorImageView = VK_NULL_HANDLE;
   VkFramebuffer _framebuffer = VK_NULL_HANDLE;
+  VkDescriptorSet _ownedDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet _descriptorSet = VK_NULL_HANDLE;
+  VkImage _externalImage = VK_NULL_HANDLE;
+  VkImageView _externalImageView = VK_NULL_HANDLE;
+  bool _usesExternalImage = false;
   VkImageLayout _currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
 
@@ -75,6 +87,11 @@ inline uint32_t Canvas::GetWidth() const
 inline uint32_t Canvas::GetHeight() const
 {
   return _height;
+}
+
+inline bool Canvas::UsesExternalImage() const
+{
+  return _usesExternalImage;
 }
 
 }  // namespace wolfi::render

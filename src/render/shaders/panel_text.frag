@@ -26,9 +26,9 @@ void main()
   vec3 msdf = texture(msdfAtlas, inUv).rgb;
   float signedDistance = median3(msdf) - 0.5;
   vec2 atlasSize = vec2(textureSize(msdfAtlas, 0));
-  vec2 glyphTexels = max((pushData.uvRect.zw - pushData.uvRect.xy) * atlasSize, vec2(1.0));
-  float scale = max(pushData.rect.z / glyphTexels.x, pushData.rect.w / glyphTexels.y);
-  float screenPxRange = max(inPxRange * scale, 1.0);
+  vec2 unitRange = vec2(inPxRange) / atlasSize;
+  vec2 screenTexSize = vec2(1.0) / fwidth(inUv);
+  float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
   float opacity = clamp(signedDistance * screenPxRange + 0.5, 0.0, 1.0);
   outColor = vec4(inColor.rgb, inColor.a * opacity);
 }

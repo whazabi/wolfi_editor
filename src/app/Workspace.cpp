@@ -98,6 +98,46 @@ void Workspace::ReleaseRenderResources()
   _vulkanContext.Shutdown();
 }
 
+void Workspace::OnCursorPos(double x, double y)
+{
+  _cursorX = x;
+  _cursorY = y;
+
+  if (_pointerPanel != nullptr) {
+    _pointerPanel->OnCursorPos(x, y);
+    return;
+  }
+
+  if (ui::View* view = _FindView(x, y); view != nullptr && view->GetPanel() != nullptr) {
+    view->GetPanel()->OnCursorPos(x, y);
+  }
+}
+
+void Workspace::OnMouseButton(int button, int action)
+{
+  if (action == GLFW_PRESS) {
+    _pointerPanel = nullptr;
+    if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr) {
+      _pointerPanel = view->GetPanel();
+    }
+  }
+
+  if (_pointerPanel != nullptr) {
+    _pointerPanel->OnMouseButton(button, action);
+  }
+
+  if (action == GLFW_RELEASE) {
+    _pointerPanel = nullptr;
+  }
+}
+
+void Workspace::OnScroll(double yoffset)
+{
+  if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr && view->GetPanel() != nullptr) {
+    view->GetPanel()->OnScroll(yoffset);
+  }
+}
+
 void Workspace::_UpdateLayout(int width, int height)
 {
   _bounds = ui::PanelBounds{0, 0, width, height};

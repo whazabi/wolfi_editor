@@ -38,6 +38,21 @@ class VulkanContext {
 
   void EnsureCanvasResources(Canvas& canvas, uint32_t width, uint32_t height);
   void DestroyCanvasResources(Canvas& canvas);
+  void CreatePixelTransferableImage(uint32_t width,
+                                    uint32_t height,
+                                    VkImage& image,
+                                    VkDeviceMemory& memory,
+                                    VkImageView& imageView);
+  void DestroyPixelTransferableImage(VkImage& image, VkDeviceMemory& memory, VkImageView& imageView);
+  [[nodiscard]] VkDescriptorSet CreateSampledImageDescriptorSet(VkImageView imageView);
+  void FreeDescriptorSet(VkDescriptorSet& descriptorSet);
+  void UploadImagePixels(VkImage image,
+                         VkImageLayout& layout,
+                         const void* rgba8Pixels,
+                         uint32_t width,
+                         uint32_t height);
+
+  [[nodiscard]] float GetContentScale() const { return _contentScale; }
 
  private:
   struct QueueFamilyIndices {
@@ -172,6 +187,7 @@ class VulkanContext {
 
   GLFWwindow* _window = nullptr;
   std::filesystem::path _shaderDirectory;
+  float _contentScale = 1.0f;
   VkInstance _instance = VK_NULL_HANDLE;
   VkSurfaceKHR _surface = VK_NULL_HANDLE;
   VkPhysicalDevice _physicalDevice = VK_NULL_HANDLE;

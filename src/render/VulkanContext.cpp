@@ -68,6 +68,11 @@ void VulkanContext::Initialize(GLFWwindow* window,
   _window = window;
   _shaderDirectory = shaderDirectory;
 
+  float scaleX = 1.0f;
+  float scaleY = 1.0f;
+  glfwGetWindowContentScale(window, &scaleX, &scaleY);
+  _contentScale = scaleX > scaleY ? scaleX : scaleY;
+
   _CreateInstance();
   _CreateSurface();
   _PickPhysicalDevice();
@@ -151,6 +156,7 @@ void VulkanContext::Shutdown()
   _presentQueue = VK_NULL_HANDLE;
   _frameBegun = false;
   _compositePassBegun = false;
+  _contentScale = 1.0f;
   _window = nullptr;
 }
 
@@ -189,7 +195,7 @@ bool VulkanContext::BeginFrame()
 
 void VulkanContext::RenderCanvas(Canvas& canvas)
 {
-  if (!_frameBegun || canvas._framebuffer == VK_NULL_HANDLE) {
+  if (!_frameBegun || canvas._usesExternalImage || canvas._framebuffer == VK_NULL_HANDLE) {
     return;
   }
 
@@ -392,8 +398,9 @@ void VulkanContext::EnsureCanvasResources(Canvas& canvas, uint32_t width, uint32
   allocateInfo.descriptorPool = _descriptorPool;
   allocateInfo.descriptorSetCount = 1;
   allocateInfo.pSetLayouts = &_sampledImageDescriptorSetLayout;
-  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &canvas._descriptorSet),
+  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &canvas._ownedDescriptorSet),
           "Failed to allocate panel descriptor set");
+  canvas._descriptorSet = canvas._ownedDescriptorSet;
 
   VkDescriptorImageInfo imageInfo{};
   imageInfo.sampler = _linearSampler;
@@ -401,7 +408,7 @@ void VulkanContext::EnsureCanvasResources(Canvas& canvas, uint32_t width, uint32
   imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
   VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  write.dstSet = canvas._descriptorSet;
+  write.dstSet = canvas._ownedDescriptorSet;
   write.dstBinding = 0;
   write.descriptorCount = 1;
   write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -417,14 +424,20 @@ void VulkanContext::DestroyCanvasResources(Canvas& canvas)
     canvas._context = nullptr;
     canvas._width = 0;
     canvas._height = 0;
+    canvas._ownedDescriptorSet = VK_NULL_HANDLE;
+    canvas._descriptorSet = VK_NULL_HANDLE;
+    canvas._externalImage = VK_NULL_HANDLE;
+    canvas._externalImageView = VK_NULL_HANDLE;
+    canvas._usesExternalImage = false;
     canvas._currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     return;
   }
 
-  if (canvas._descriptorSet != VK_NULL_HANDLE) {
-    vkFreeDescriptorSets(_device, _descriptorPool, 1, &canvas._descriptorSet);
-    canvas._descriptorSet = VK_NULL_HANDLE;
+  if (canvas._ownedDescriptorSet != VK_NULL_HANDLE) {
+    vkFreeDescriptorSets(_device, _descriptorPool, 1, &canvas._ownedDescriptorSet);
+    canvas._ownedDescriptorSet = VK_NULL_HANDLE;
   }
+  canvas._descriptorSet = VK_NULL_HANDLE;
 
   if (canvas._framebuffer != VK_NULL_HANDLE) {
     vkDestroyFramebuffer(_device, canvas._framebuffer, nullptr);
@@ -446,7 +459,121 @@ void VulkanContext::DestroyCanvasResources(Canvas& canvas)
   canvas._context = nullptr;
   canvas._width = 0;
   canvas._height = 0;
+  canvas._externalImage = VK_NULL_HANDLE;
+  canvas._externalImageView = VK_NULL_HANDLE;
+  canvas._usesExternalImage = false;
   canvas._currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
+void VulkanContext::CreatePixelTransferableImage(uint32_t width,
+                                                 uint32_t height,
+                                                 VkImage& image,
+                                                 VkDeviceMemory& memory,
+                                                 VkImageView& imageView)
+{
+  width = std::max(width, 1u);
+  height = std::max(height, 1u);
+
+  _CreateImage(width,
+               height,
+               kPanelColorFormat,
+               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+               image,
+               memory);
+  imageView = _CreateImageView(image, kPanelColorFormat);
+}
+
+void VulkanContext::DestroyPixelTransferableImage(VkImage& image, VkDeviceMemory& memory, VkImageView& imageView)
+{
+  if (_device == VK_NULL_HANDLE) {
+    image = VK_NULL_HANDLE;
+    memory = VK_NULL_HANDLE;
+    imageView = VK_NULL_HANDLE;
+    return;
+  }
+
+  if (imageView != VK_NULL_HANDLE) {
+    vkDestroyImageView(_device, imageView, nullptr);
+    imageView = VK_NULL_HANDLE;
+  }
+  if (image != VK_NULL_HANDLE) {
+    vkDestroyImage(_device, image, nullptr);
+    image = VK_NULL_HANDLE;
+  }
+  if (memory != VK_NULL_HANDLE) {
+    vkFreeMemory(_device, memory, nullptr);
+    memory = VK_NULL_HANDLE;
+  }
+}
+
+VkDescriptorSet VulkanContext::CreateSampledImageDescriptorSet(VkImageView imageView)
+{
+  VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+
+  VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  allocateInfo.descriptorPool = _descriptorPool;
+  allocateInfo.descriptorSetCount = 1;
+  allocateInfo.pSetLayouts = &_sampledImageDescriptorSetLayout;
+  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &descriptorSet), "Failed to allocate image descriptor set");
+
+  VkDescriptorImageInfo imageInfo{};
+  imageInfo.sampler = _linearSampler;
+  imageInfo.imageView = imageView;
+  imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+  VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  write.dstSet = descriptorSet;
+  write.dstBinding = 0;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  write.pImageInfo = &imageInfo;
+  vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
+
+  return descriptorSet;
+}
+
+void VulkanContext::FreeDescriptorSet(VkDescriptorSet& descriptorSet)
+{
+  if (_device != VK_NULL_HANDLE && descriptorSet != VK_NULL_HANDLE) {
+    vkFreeDescriptorSets(_device, _descriptorPool, 1, &descriptorSet);
+  }
+  descriptorSet = VK_NULL_HANDLE;
+}
+
+void VulkanContext::UploadImagePixels(VkImage image,
+                                      VkImageLayout& layout,
+                                      const void* rgba8Pixels,
+                                      uint32_t width,
+                                      uint32_t height)
+{
+  if (image == VK_NULL_HANDLE || rgba8Pixels == nullptr || width == 0 || height == 0) {
+    return;
+  }
+
+  const VkDeviceSize byteSize = static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) * 4;
+
+  VkBuffer stagingBuffer = VK_NULL_HANDLE;
+  VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
+  _CreateBuffer(byteSize,
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                stagingBuffer,
+                stagingMemory);
+
+  void* mappedMemory = nullptr;
+  CheckVk(vkMapMemory(_device, stagingMemory, 0, byteSize, 0, &mappedMemory), "Failed to map image staging buffer");
+  std::memcpy(mappedMemory, rgba8Pixels, static_cast<size_t>(byteSize));
+  vkUnmapMemory(_device, stagingMemory);
+
+  _TransitionImageLayout(image, kPanelColorFormat, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  _CopyBufferToImage(stagingBuffer, image, width, height);
+  _TransitionImageLayout(
+      image, kPanelColorFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+  layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+  vkDestroyBuffer(_device, stagingBuffer, nullptr);
+  vkFreeMemory(_device, stagingMemory, nullptr);
 }
 
 void VulkanContext::_CreateInstance()
@@ -974,6 +1101,8 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
   _fontAtlas.pxRange = 4.0f;
 
   constexpr int glyphCellSize = 48;
+  constexpr double glyphPadding = 6.0;
+  constexpr double glyphUvInset = 0.5;
   constexpr int columns = 16;
   constexpr int firstGlyph = 32;
   constexpr int lastGlyph = 126;
@@ -997,10 +1126,14 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
 
     GlyphInfo glyphInfo{};
     glyphInfo.advance = static_cast<float>(advance);
-    glyphInfo.u0 = static_cast<float>(cellX) / static_cast<float>(_fontAtlas.width);
-    glyphInfo.v0 = static_cast<float>(cellY) / static_cast<float>(_fontAtlas.height);
-    glyphInfo.u1 = static_cast<float>(cellX + glyphCellSize) / static_cast<float>(_fontAtlas.width);
-    glyphInfo.v1 = static_cast<float>(cellY + glyphCellSize) / static_cast<float>(_fontAtlas.height);
+    glyphInfo.u0 = static_cast<float>(static_cast<double>(cellX) + glyphUvInset) /
+                   static_cast<float>(_fontAtlas.width);
+    glyphInfo.v0 = static_cast<float>(static_cast<double>(cellY) + glyphUvInset) /
+                   static_cast<float>(_fontAtlas.height);
+    glyphInfo.u1 = static_cast<float>(static_cast<double>(cellX + glyphCellSize) - glyphUvInset) /
+                   static_cast<float>(_fontAtlas.width);
+    glyphInfo.v1 = static_cast<float>(static_cast<double>(cellY + glyphCellSize) - glyphUvInset) /
+                   static_cast<float>(_fontAtlas.height);
 
     if (loaded && !shape.contours.empty()) {
       shape.normalize();
@@ -1019,17 +1152,19 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
         top    = b.t;
       }
 
-      glyphInfo.planeLeft = static_cast<float>(left);
-      glyphInfo.planeBottom = static_cast<float>(bottom);
-      glyphInfo.planeRight = static_cast<float>(right);
-      glyphInfo.planeTop = static_cast<float>(top);
-
       const double glyphWidth = std::max(right - left, 1e-4);
       const double glyphHeight = std::max(top - bottom, 1e-4);
-      const double usableSize = static_cast<double>(glyphCellSize) - 12.0;
+      const double usableSize = static_cast<double>(glyphCellSize) - glyphPadding * 2.0;
       const double scale = usableSize / std::max(glyphWidth, glyphHeight);
-      const Vector2 translate(6.0 / scale - left, 6.0 / scale - bottom);
+      const Vector2 translate(glyphPadding / scale - left, glyphPadding / scale - bottom);
       const SDFTransformation transformation(Projection(scale, translate), Range(_fontAtlas.pxRange / scale));
+
+      glyphInfo.planeLeft = static_cast<float>(left - (glyphPadding - glyphUvInset) / scale);
+      glyphInfo.planeBottom = static_cast<float>(bottom - (glyphPadding - glyphUvInset) / scale);
+      glyphInfo.planeRight =
+          static_cast<float>(left + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
+      glyphInfo.planeTop =
+          static_cast<float>(bottom + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
 
       Bitmap<float, 3> bitmap(glyphCellSize, glyphCellSize);
       generateMSDF(bitmap, shape, transformation);
@@ -1134,6 +1269,13 @@ void VulkanContext::_DestroyFontAtlas()
 
 void VulkanContext::_RecreateSwapchain(uint32_t width, uint32_t height)
 {
+  if (_window != nullptr) {
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+    glfwGetWindowContentScale(_window, &scaleX, &scaleY);
+    _contentScale = scaleX > scaleY ? scaleX : scaleY;
+  }
+
   vkDeviceWaitIdle(_device);
   _DestroyPipelines();
   _DestroySwapchain();
@@ -1392,6 +1534,14 @@ void VulkanContext::_RecordImageBarrier(VkCommandBuffer commandBuffer,
 
   if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  }
+  else if (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+           newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+  {
+    barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
   }
   else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {

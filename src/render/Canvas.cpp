@@ -19,6 +19,10 @@ void Canvas::Reset()
 {
   _rectCommands.clear();
   _textCommands.clear();
+  _descriptorSet = _ownedDescriptorSet;
+  _externalImage = VK_NULL_HANDLE;
+  _externalImageView = VK_NULL_HANDLE;
+  _usesExternalImage = false;
 }
 
 void Canvas::Draw(float x, float y, float width, float height, const Color& color)
@@ -36,6 +40,27 @@ void Canvas::DrawText(std::string_view text, float x, float y, float pixelSize, 
   _textCommands.push_back(TextCommand{std::string(text), x, y, pixelSize, color});
 }
 
+void Canvas::SetExternalImage(VulkanContext& context,
+                              VkImage image,
+                              VkImageView imageView,
+                              VkDescriptorSet descriptorSet,
+                              uint32_t width,
+                              uint32_t height)
+{
+  _context = &context;
+  _width = width;
+  _height = height;
+  _descriptorSet = descriptorSet;
+  _externalImage = image;
+  _externalImageView = imageView;
+  _usesExternalImage = descriptorSet != VK_NULL_HANDLE && image != VK_NULL_HANDLE && imageView != VK_NULL_HANDLE;
+}
+
+float Canvas::GetContentScale() const
+{
+  return _context != nullptr ? _context->GetContentScale() : 1.0f;
+}
+
 void Canvas::_DestroyResources()
 {
   if (_context == nullptr) {
@@ -43,7 +68,11 @@ void Canvas::_DestroyResources()
     _colorImageMemory = VK_NULL_HANDLE;
     _colorImageView = VK_NULL_HANDLE;
     _framebuffer = VK_NULL_HANDLE;
+    _ownedDescriptorSet = VK_NULL_HANDLE;
     _descriptorSet = VK_NULL_HANDLE;
+    _externalImage = VK_NULL_HANDLE;
+    _externalImageView = VK_NULL_HANDLE;
+    _usesExternalImage = false;
     _width = 0;
     _height = 0;
     _currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;

@@ -56,6 +56,7 @@ render::Canvas& Panel::EnsureCanvas(render::VulkanContext& context)
 
   _canvas->EnsureResources(
       context, static_cast<uint32_t>(std::max(_bounds.width, 1)), static_cast<uint32_t>(std::max(_bounds.height, 1)));
+  OnCanvasReady(context);
   return *_canvas;
 }
 
@@ -74,6 +75,8 @@ void Panel::ReleaseCanvas()
   _canvas.reset();
 }
 
+void Panel::OnCanvasReady(render::VulkanContext&) {}
+
 void Panel::Draw()
 {
   if (_canvas == nullptr) {
@@ -82,10 +85,17 @@ void Panel::Draw()
 
   const float width = static_cast<float>(_canvas->GetWidth());
   const float height = static_cast<float>(_canvas->GetHeight());
+  const float border = 2.0f * _canvas->GetContentScale();
 
   _canvas->Draw(0.0f, 0.0f, width, height, render::Color{0.11f, 0.12f, 0.15f, 1.0f});
-  _canvas->Draw(0.0f, 0.0f, width, 2.0f, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
-  _canvas->Draw(0.0f, 0.0f, 2.0f, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
+  _canvas->Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
+  _canvas->Draw(0.0f, 0.0f, border, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
 }
+
+void Panel::OnCursorPos(double, double) {}
+
+void Panel::OnMouseButton(int, int) {}
+
+void Panel::OnScroll(double) {}
 
 }  // namespace wolfi::ui

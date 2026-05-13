@@ -36,9 +36,13 @@ class Panel {
   [[nodiscard]] render::Canvas& EnsureCanvas(render::VulkanContext& context);
   [[nodiscard]] render::Canvas* GetCanvas();
   [[nodiscard]] const render::Canvas* GetCanvas() const;
-  void ReleaseCanvas();
+  virtual void ReleaseCanvas();
 
+  virtual void OnCanvasReady(render::VulkanContext& context);
   virtual void Draw();
+  virtual void OnCursorPos(double x, double y);
+  virtual void OnMouseButton(int button, int action);
+  virtual void OnScroll(double yoffset);
 
  private:
   PanelBounds _bounds{};
