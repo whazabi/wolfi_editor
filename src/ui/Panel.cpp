@@ -100,6 +100,11 @@ void Panel::Draw()
   _canvas->Draw(0.0f, 0.0f, width, height, render::Color{0.11f, 0.12f, 0.15f, 1.0f});
   _canvas->Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
   _canvas->Draw(0.0f, 0.0f, border, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
+
+  if (!_header.label.empty()) {
+    _canvas->Draw(0.0f, 0.0f, width, _header.size, render::Color{0.15f, 0.18f, 0.23f, 1.0f});
+    _canvas->DrawText(_header.label.c_str(), 12.0f, 6.0f, 18.0f, render::Color{0.95f, 0.97f, 0.98f, 1.0f});
+  }
 }
 
 void Panel::OnCursorPos(double, double) {}

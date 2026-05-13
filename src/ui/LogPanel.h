@@ -8,6 +8,8 @@ class LogPanel : public Panel {
  public:
   using Panel::Panel;
 
+  LogPanel() { _header.label = "Log"; }
+
   void Draw() override;
 };
 

@@ -9,6 +9,7 @@
 #endif
 
 #include <memory>
+#include <string>
 
 namespace wolfi::render {
 class VulkanContext;
@@ -21,6 +22,11 @@ struct PanelBounds {
   int y = 0;
   int width = 0;
   int height = 0;
+};
+
+struct PanelHeader {
+  std::string label;
+  float size = 28.0f;
 };
 
 class Panel {
@@ -55,6 +61,7 @@ class Panel {
 
  protected:
   pxr::UsdStageRefPtr _stage;
+  PanelHeader _header;
 
  private:
   PanelBounds _bounds{};
