@@ -53,7 +53,6 @@ class Canvas {
 
   [[nodiscard]] uint32_t GetWidth() const;
   [[nodiscard]] uint32_t GetHeight() const;
-  [[nodiscard]] float GetContentScale() const;
   [[nodiscard]] bool UsesExternalImage() const;
 
  private:
@@ -78,20 +77,5 @@ class Canvas {
   bool _usesExternalImage = false;
   VkImageLayout _currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
-
-inline uint32_t Canvas::GetWidth() const
-{
-  return _width;
-}
-
-inline uint32_t Canvas::GetHeight() const
-{
-  return _height;
-}
-
-inline bool Canvas::UsesExternalImage() const
-{
-  return _usesExternalImage;
-}
 
 }  // namespace wolfi::render

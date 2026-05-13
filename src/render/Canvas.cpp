@@ -27,7 +27,8 @@ void Canvas::Reset()
 
 void Canvas::Draw(float x, float y, float width, float height, const Color& color)
 {
-  Draw(RectCommand{x, y, width, height, color});
+  const float s = _context != nullptr ? _context->GetContentScale() : 1.0f;
+  Draw(RectCommand{x * s, y * s, width * s, height * s, color});
 }
 
 void Canvas::Draw(const RectCommand& command)
@@ -37,7 +38,8 @@ void Canvas::Draw(const RectCommand& command)
 
 void Canvas::DrawText(std::string_view text, float x, float y, float pixelSize, const Color& color)
 {
-  _textCommands.push_back(TextCommand{std::string(text), x, y, pixelSize, color});
+  const float s = _context != nullptr ? _context->GetContentScale() : 1.0f;
+  _textCommands.push_back(TextCommand{std::string(text), x * s, y * s, pixelSize * s, color});
 }
 
 void Canvas::SetExternalImage(VulkanContext& context,
@@ -56,9 +58,16 @@ void Canvas::SetExternalImage(VulkanContext& context,
   _usesExternalImage = descriptorSet != VK_NULL_HANDLE && image != VK_NULL_HANDLE && imageView != VK_NULL_HANDLE;
 }
 
-float Canvas::GetContentScale() const
+uint32_t Canvas::GetWidth() const
 {
-  return _context != nullptr ? _context->GetContentScale() : 1.0f;
+  const float s = _context != nullptr ? _context->GetContentScale() : 1.0f;
+  return static_cast<uint32_t>(static_cast<float>(_width) / s);
+}
+
+uint32_t Canvas::GetHeight() const
+{
+  const float s = _context != nullptr ? _context->GetContentScale() : 1.0f;
+  return static_cast<uint32_t>(static_cast<float>(_height) / s);
 }
 
 void Canvas::_DestroyResources()
