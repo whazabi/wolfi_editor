@@ -110,7 +110,25 @@ target_link_libraries(wolfi-editor PRIVATE
     glfw
     glm::glm
     ${WOLFI_MSDFGEN_LIBS}
-    usd
+    ${PXR_LIBRARIES}
+)
+
+# Copy USD plugin registry data (plugInfo.json + schema resources) to the output
+# directory so that usd_plug can discover core schemas at runtime.
+add_custom_command(TARGET wolfi-editor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
+        "$<TARGET_FILE_DIR:wolfi-editor>/usd"
+    COMMENT "Copying USD plugin data to output directory"
+)
+
+# Copy all USD runtime DLLs (schema plugins are loaded at runtime by usd_plug
+# and are not direct link-time dependencies, so they are not auto-deployed).
+add_custom_command(TARGET wolfi-editor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>bin"
+        "$<TARGET_FILE_DIR:wolfi-editor>"
+    COMMENT "Copying USD runtime DLLs to output directory"
 )
 
 target_include_directories(wolfi-editor PRIVATE
