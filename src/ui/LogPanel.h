@@ -8,7 +8,7 @@ class LogPanel : public Panel {
  public:
   using Panel::Panel;
 
-  void Draw(render::Canvas& canvas) const override;
+  void Draw() override;
 };
 
 }  // namespace wolfi::ui

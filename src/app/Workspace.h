@@ -7,13 +7,16 @@
 #include <array>
 #include <vector>
 
+#define GLFW_INCLUDE_VULKAN
+#include <GLFW/glfw3.h>
+
 namespace wolfi::app {
 class Workspace {
  public:
   Workspace() = default;
   ~Workspace() = default;
 
-  void Init(int width = 0, int height = 0);
+  void Init(GLFWwindow* window, int width = 0, int height = 0);
   void Resize(int width, int height);
   void Render();
   void ReleaseRenderResources();
@@ -37,5 +40,6 @@ class Workspace {
   ui::View _viewStructure;
 
   render::VulkanContext _vulkanContext;
+  GLFWwindow* _window = nullptr;
 };
 }  // namespace wolfi::app

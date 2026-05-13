@@ -54,8 +54,8 @@ render::Canvas& Panel::EnsureCanvas(render::VulkanContext& context)
     _canvas = std::make_unique<render::Canvas>();
   }
 
-  _canvas->EnsureResources(context, static_cast<uint32_t>(std::max(_bounds.width, 1)),
-                           static_cast<uint32_t>(std::max(_bounds.height, 1)));
+  _canvas->EnsureResources(
+      context, static_cast<uint32_t>(std::max(_bounds.width, 1)), static_cast<uint32_t>(std::max(_bounds.height, 1)));
   return *_canvas;
 }
 
@@ -74,14 +74,18 @@ void Panel::ReleaseCanvas()
   _canvas.reset();
 }
 
-void Panel::Draw(render::Canvas& canvas) const
+void Panel::Draw()
 {
-  const float width = static_cast<float>(canvas.GetWidth());
-  const float height = static_cast<float>(canvas.GetHeight());
+  if (_canvas == nullptr) {
+    return;
+  }
 
-  canvas.Draw(0.0f, 0.0f, width, height, render::Color{0.11f, 0.12f, 0.15f, 1.0f});
-  canvas.Draw(0.0f, 0.0f, width, 2.0f, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
-  canvas.Draw(0.0f, 0.0f, 2.0f, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
+  const float width = static_cast<float>(_canvas->GetWidth());
+  const float height = static_cast<float>(_canvas->GetHeight());
+
+  _canvas->Draw(0.0f, 0.0f, width, height, render::Color{0.11f, 0.12f, 0.15f, 1.0f});
+  _canvas->Draw(0.0f, 0.0f, width, 2.0f, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
+  _canvas->Draw(0.0f, 0.0f, 2.0f, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
 }
 
 }  // namespace wolfi::ui

@@ -17,6 +17,8 @@ class View {
  public:
   View();
   ~View() = default;
+  View(View&&) noexcept = default;
+  View& operator=(View&&) noexcept = default;
 
   [[nodiscard]] bool IsLeaf() const;
   [[nodiscard]] SplitDirection GetSplitDirection() const;
@@ -36,8 +38,7 @@ class View {
   bool SetSplitRatio(float ratio);
   void SwapWith(View& other) noexcept;
 
-  template <typename TPanel, typename... TArgs>
-  bool SetPanelType(TArgs&&... args)
+  template<typename TPanel, typename... TArgs> bool SetPanelType(TArgs&&... args)
   {
     static_assert(std::is_base_of_v<Panel, TPanel>, "TPanel must derive from wolfi::ui::Panel");
 

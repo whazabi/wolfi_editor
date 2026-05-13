@@ -46,7 +46,7 @@ int EditorApplication::Run()
       _framebufferHeight = framebufferHeight;
     }
 
-    _workspace.Render(_vulkanContext);
+    _workspace.Render();
   }
 
   _workspace.ReleaseRenderResources();
@@ -66,7 +66,7 @@ void EditorApplication::_InitializeWindow()
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
-  GLFWMonitor* primaryMonitor = glfwGetPrimaryMonitor();
+  GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
   const GLFWvidmode* videoMode = primaryMonitor != nullptr ? glfwGetVideoMode(primaryMonitor) : nullptr;
 
   const int width = videoMode != nullptr ? videoMode->width : 1600;
@@ -103,7 +103,6 @@ void EditorApplication::_InitializeWindow()
 
   // Set GLFW callbacks
   glfwSetWindowUserPointer(_window, this);
-  glfwSetErrorCallback(_window, &Logger::_GlfwErrorCallback);
   glfwSetScrollCallback(_window, &EditorApplication::_ScrollCallback);
   glfwSetCharCallback(_window, &EditorApplication::_CharCallback);
   glfwSetKeyCallback(_window, &EditorApplication::_KeyCallback);
@@ -114,7 +113,55 @@ void EditorApplication::_InitializeWindow()
   _framebufferHeight = 0;
   glfwGetFramebufferSize(_window, &_framebufferWidth, &_framebufferHeight);
 
-  _workspace.Init(_framebufferWidth, _framebufferHeight);
+  _workspace.Init(_window, _framebufferWidth, _framebufferHeight);
+}
+
+void EditorApplication::_ScrollCallback(GLFWwindow* window, double /*xoffset*/, double yoffset)
+{
+  auto* app = static_cast<EditorApplication*>(glfwGetWindowUserPointer(window));
+  if (app == nullptr) {
+    return;
+  }
+  (void)yoffset;
+}
+
+void EditorApplication::_CharCallback(GLFWwindow* window, unsigned int codepoint)
+{
+  auto* app = static_cast<EditorApplication*>(glfwGetWindowUserPointer(window));
+  if (app == nullptr) {
+    return;
+  }
+  (void)codepoint;
+}
+
+void EditorApplication::_KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods*/)
+{
+  auto* app = static_cast<EditorApplication*>(glfwGetWindowUserPointer(window));
+  if (app == nullptr) {
+    return;
+  }
+  (void)key;
+  (void)action;
+}
+
+void EditorApplication::_CursorPosCallback(GLFWwindow* window, double xpos, double ypos)
+{
+  auto* app = static_cast<EditorApplication*>(glfwGetWindowUserPointer(window));
+  if (app == nullptr) {
+    return;
+  }
+  (void)xpos;
+  (void)ypos;
+}
+
+void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*/)
+{
+  auto* app = static_cast<EditorApplication*>(glfwGetWindowUserPointer(window));
+  if (app == nullptr) {
+    return;
+  }
+  (void)button;
+  (void)action;
 }
 
 }  // namespace wolfi::app

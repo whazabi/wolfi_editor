@@ -1,11 +1,12 @@
 #pragma once
 
+#include "render/Canvas.h"
+
 #include <memory>
 
 namespace wolfi::render {
-class Canvas;
 class VulkanContext;
-}
+}  // namespace wolfi::render
 
 namespace wolfi::ui {
 
@@ -37,7 +38,7 @@ class Panel {
   [[nodiscard]] const render::Canvas* GetCanvas() const;
   void ReleaseCanvas();
 
-  virtual void Draw(render::Canvas& canvas) const;
+  virtual void Draw();
 
  private:
   PanelBounds _bounds{};

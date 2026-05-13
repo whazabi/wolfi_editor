@@ -15,6 +15,12 @@ class EditorApplication {
  private:
   void _InitializeWindow();
 
+  static void _ScrollCallback(GLFWwindow* window, double xoffset, double yoffset);
+  static void _CharCallback(GLFWwindow* window, unsigned int codepoint);
+  static void _KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
+  static void _CursorPosCallback(GLFWwindow* window, double xpos, double ypos);
+  static void _MouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+
   GLFWwindow* _window = nullptr;
   void* _windowHandle = nullptr;
   Workspace _workspace;

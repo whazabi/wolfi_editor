@@ -12,7 +12,8 @@
 
 namespace wolfi::ui {
 class Panel;
-}
+struct PanelBounds;
+}  // namespace wolfi::ui
 
 namespace wolfi::render {
 
@@ -21,8 +22,11 @@ class VulkanContext {
   VulkanContext() = default;
   ~VulkanContext();
 
-  void Initialize(GLFWwindow* window, const std::filesystem::path& shaderDirectory,
-                  const std::filesystem::path& fontPath, uint32_t width, uint32_t height);
+  void Initialize(GLFWwindow* window,
+                  const std::filesystem::path& shaderDirectory,
+                  const std::filesystem::path& fontPath,
+                  uint32_t width,
+                  uint32_t height);
   void Shutdown();
 
   [[nodiscard]] bool BeginFrame();
@@ -131,26 +135,38 @@ class VulkanContext {
   [[nodiscard]] SwapchainSupportDetails _QuerySwapchainSupport(VkPhysicalDevice device) const;
   [[nodiscard]] uint32_t _FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
   [[nodiscard]] VkShaderModule _CreateShaderModule(const std::filesystem::path& shaderPath) const;
-  [[nodiscard]] VkExtent2D _ChooseSwapchainExtent(uint32_t width, uint32_t height,
+  [[nodiscard]] VkExtent2D _ChooseSwapchainExtent(uint32_t width,
+                                                  uint32_t height,
                                                   const VkSurfaceCapabilitiesKHR& capabilities) const;
   [[nodiscard]] VkSurfaceFormatKHR _ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& formats) const;
   [[nodiscard]] VkPresentModeKHR _ChoosePresentMode(const std::vector<VkPresentModeKHR>& presentModes) const;
   [[nodiscard]] GlyphInfo _ResolveGlyph(char codepoint) const;
 
-  void _CreateImage(uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
-                    VkImage& image, VkDeviceMemory& memory) const;
+  void _CreateImage(uint32_t width,
+                    uint32_t height,
+                    VkFormat format,
+                    VkImageUsageFlags usage,
+                    VkImage& image,
+                    VkDeviceMemory& memory) const;
   [[nodiscard]] VkImageView _CreateImageView(VkImage image, VkFormat format) const;
-  void _CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
-                     VkBuffer& buffer, VkDeviceMemory& memory) const;
+  void _CreateBuffer(VkDeviceSize size,
+                     VkBufferUsageFlags usage,
+                     VkMemoryPropertyFlags properties,
+                     VkBuffer& buffer,
+                     VkDeviceMemory& memory) const;
   void _CopyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const;
-  void _TransitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout,
-                              VkImageLayout newLayout) const;
-  void _RecordImageBarrier(VkCommandBuffer commandBuffer, VkImage image, VkImageLayout oldLayout,
+  void _TransitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout, VkImageLayout newLayout) const;
+  void _RecordImageBarrier(VkCommandBuffer commandBuffer,
+                           VkImage image,
+                           VkImageLayout oldLayout,
                            VkImageLayout newLayout) const;
   void _BeginSingleUseCommands(VkCommandBuffer& commandBuffer) const;
   void _EndSingleUseCommands(VkCommandBuffer commandBuffer) const;
-  void _BeginRenderPass(VkCommandBuffer commandBuffer, VkRenderPass renderPass, VkFramebuffer framebuffer,
-                        VkExtent2D extent, const VkClearColorValue& clearColor) const;
+  void _BeginRenderPass(VkCommandBuffer commandBuffer,
+                        VkRenderPass renderPass,
+                        VkFramebuffer framebuffer,
+                        VkExtent2D extent,
+                        const VkClearColorValue& clearColor) const;
   void _RecordRectDraw(VkCommandBuffer commandBuffer, const Canvas& canvas, const RectCommand& command) const;
   void _RecordTextDraw(VkCommandBuffer commandBuffer, const Canvas& canvas, const TextCommand& command) const;
 

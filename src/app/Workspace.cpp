@@ -26,8 +26,9 @@ const std::filesystem::path kFontPath =
 
 }  // namespace
 
-void Workspace::Init(int width, int height)
+void Workspace::Init(GLFWwindow* window, int width, int height)
 {
+  _window = window;
   _viewStructure = ui::View();
   _UpdateLayout(width, height);
   _RebuildActivePanels();
@@ -48,17 +49,14 @@ void Workspace::Init(int width, int height)
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
-  _vulkanContext.Initialize(_window,
-                            kShaderDirectory,
-                            kFontPath,
-                            static_cast<uint32_t>(framebufferWidth),
-                            static_cast<uint32_t>(framebufferHeight));
+  _vulkanContext.Initialize(
+      _window, kShaderDirectory, kFontPath, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 }
 
 void Workspace::Resize(int width, int height)
 {
   _UpdateLayout(width, height);
-  _vulkanContext.Resize(static_cast<uint32_t>(framebufferWidth), static_cast<uint32_t>(framebufferHeight));
+  _vulkanContext.Resize(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 }
 
 void Workspace::Render()
@@ -74,7 +72,7 @@ void Workspace::Render()
 
     render::Canvas& canvas = panel->EnsureCanvas(_vulkanContext);
     canvas.Reset();
-    panel->Draw(canvas);
+    panel->Draw();
     _vulkanContext.RenderCanvas(canvas);
   }
 

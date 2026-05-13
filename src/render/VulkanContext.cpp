@@ -1,4 +1,5 @@
 #include "render/VulkanContext.h"
+#include "ui/Panel.h"
 
 #include <algorithm>
 #include <array>
@@ -159,11 +160,10 @@ bool VulkanContext::BeginFrame()
     return false;
   }
 
-  CheckVk(vkWaitForFences(_device, 1, &_frameSync.inFlight, VK_TRUE, UINT64_MAX),
-          "Failed to wait for in-flight fence");
+  CheckVk(vkWaitForFences(_device, 1, &_frameSync.inFlight, VK_TRUE, UINT64_MAX), "Failed to wait for in-flight fence");
 
-  VkResult acquireResult = vkAcquireNextImageKHR(_device, _swapchain, UINT64_MAX, _frameSync.imageAvailable,
-                                                 VK_NULL_HANDLE, &_activeSwapchainImageIndex);
+  VkResult acquireResult = vkAcquireNextImageKHR(
+      _device, _swapchain, UINT64_MAX, _frameSync.imageAvailable, VK_NULL_HANDLE, &_activeSwapchainImageIndex);
   if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
     int width = 0;
     int height = 0;
@@ -193,11 +193,12 @@ void VulkanContext::RenderCanvas(Canvas& canvas)
     return;
   }
 
-  _RecordImageBarrier(_commandBuffer, canvas._colorImage, canvas._currentLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  _RecordImageBarrier(
+      _commandBuffer, canvas._colorImage, canvas._currentLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
   VkClearColorValue clearColor{};
-  _BeginRenderPass(_commandBuffer, _panelRenderPass, canvas._framebuffer, VkExtent2D{canvas._width, canvas._height},
-                   clearColor);
+  _BeginRenderPass(
+      _commandBuffer, _panelRenderPass, canvas._framebuffer, VkExtent2D{canvas._width, canvas._height}, clearColor);
 
   VkViewport viewport{};
   viewport.width = static_cast<float>(canvas._width);
@@ -218,8 +219,14 @@ void VulkanContext::RenderCanvas(Canvas& canvas)
 
   if (!canvas._textCommands.empty()) {
     vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _textPipeline);
-    vkCmdBindDescriptorSets(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _textPipelineLayout, 0, 1,
-                            &_fontAtlas.descriptorSet, 0, nullptr);
+    vkCmdBindDescriptorSets(_commandBuffer,
+                            VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            _textPipelineLayout,
+                            0,
+                            1,
+                            &_fontAtlas.descriptorSet,
+                            0,
+                            nullptr);
     for (const TextCommand& command : canvas._textCommands) {
       _RecordTextDraw(_commandBuffer, canvas, command);
     }
@@ -236,8 +243,11 @@ void VulkanContext::BeginCompositePass()
   }
 
   const VkClearColorValue clearColor{{0.05f, 0.06f, 0.08f, 1.0f}};
-  _BeginRenderPass(_commandBuffer, _swapchainRenderPass, _swapchainFramebuffers[_activeSwapchainImageIndex],
-                   _swapchainExtent, clearColor);
+  _BeginRenderPass(_commandBuffer,
+                   _swapchainRenderPass,
+                   _swapchainFramebuffers[_activeSwapchainImageIndex],
+                   _swapchainExtent,
+                   clearColor);
 
   VkViewport viewport{};
   viewport.width = static_cast<float>(_swapchainExtent.width);
@@ -259,8 +269,14 @@ void VulkanContext::ComposeCanvas(const Canvas& canvas, const wolfi::ui::PanelBo
   }
 
   vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _composePipeline);
-  vkCmdBindDescriptorSets(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _composePipelineLayout, 0, 1,
-                          &canvas._descriptorSet, 0, nullptr);
+  vkCmdBindDescriptorSets(_commandBuffer,
+                          VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          _composePipelineLayout,
+                          0,
+                          1,
+                          &canvas._descriptorSet,
+                          0,
+                          nullptr);
 
   ComposePushConstants pushConstants{};
   pushConstants.rect[0] = static_cast<float>(panelBounds.x);
@@ -270,9 +286,12 @@ void VulkanContext::ComposeCanvas(const Canvas& canvas, const wolfi::ui::PanelBo
   pushConstants.targetSize[0] = static_cast<float>(_swapchainExtent.width);
   pushConstants.targetSize[1] = static_cast<float>(_swapchainExtent.height);
 
-  vkCmdPushConstants(_commandBuffer, _composePipelineLayout,
-                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                     static_cast<uint32_t>(sizeof(ComposePushConstants)), &pushConstants);
+  vkCmdPushConstants(_commandBuffer,
+                     _composePipelineLayout,
+                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                     0,
+                     static_cast<uint32_t>(sizeof(ComposePushConstants)),
+                     &pushConstants);
   vkCmdDraw(_commandBuffer, 6, 1, 0, 0);
 }
 
@@ -340,7 +359,8 @@ void VulkanContext::EnsureCanvasResources(Canvas& canvas, uint32_t width, uint32
   height = std::max(height, 1u);
 
   if (canvas._context == this && canvas._width == width && canvas._height == height &&
-      canvas._framebuffer != VK_NULL_HANDLE) {
+      canvas._framebuffer != VK_NULL_HANDLE)
+  {
     return;
   }
 
@@ -350,8 +370,12 @@ void VulkanContext::EnsureCanvasResources(Canvas& canvas, uint32_t width, uint32
   canvas._width = width;
   canvas._height = height;
 
-  _CreateImage(width, height, kPanelColorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-               canvas._colorImage, canvas._colorImageMemory);
+  _CreateImage(width,
+               height,
+               kPanelColorFormat,
+               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+               canvas._colorImage,
+               canvas._colorImageMemory);
   canvas._colorImageView = _CreateImageView(canvas._colorImage, kPanelColorFormat);
 
   VkFramebufferCreateInfo framebufferInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -479,7 +503,8 @@ void VulkanContext::_PickPhysicalDevice()
     }
 
     if (indices.IsComplete() && requiredExtensions.empty() && !swapchainSupport.formats.empty() &&
-        !swapchainSupport.presentModes.empty()) {
+        !swapchainSupport.presentModes.empty())
+    {
       _physicalDevice = device;
       _queueFamilies = indices;
       return;
@@ -878,12 +903,21 @@ void VulkanContext::_CreatePipelines()
     vkDestroyShaderModule(_device, fragModule, nullptr);
   };
 
-  createPipeline(_shaderDirectory / "panel_rect.vert.spv", _shaderDirectory / "panel_rect.frag.spv",
-                 _panelRenderPass, _rectPipelineLayout, _rectPipeline);
-  createPipeline(_shaderDirectory / "panel_text.vert.spv", _shaderDirectory / "panel_text.frag.spv",
-                 _panelRenderPass, _textPipelineLayout, _textPipeline);
-  createPipeline(_shaderDirectory / "composite.vert.spv", _shaderDirectory / "composite.frag.spv",
-                 _swapchainRenderPass, _composePipelineLayout, _composePipeline);
+  createPipeline(_shaderDirectory / "panel_rect.vert.spv",
+                 _shaderDirectory / "panel_rect.frag.spv",
+                 _panelRenderPass,
+                 _rectPipelineLayout,
+                 _rectPipeline);
+  createPipeline(_shaderDirectory / "panel_text.vert.spv",
+                 _shaderDirectory / "panel_text.frag.spv",
+                 _panelRenderPass,
+                 _textPipelineLayout,
+                 _textPipeline);
+  createPipeline(_shaderDirectory / "composite.vert.spv",
+                 _shaderDirectory / "composite.frag.spv",
+                 _swapchainRenderPass,
+                 _composePipelineLayout,
+                 _composePipeline);
 }
 
 void VulkanContext::_DestroyPipelines()
@@ -958,8 +992,8 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
 
     Shape shape;
     double advance = 0.6;
-    const bool loaded = loadGlyph(shape, font, static_cast<unicode_t>(characterCode), FONT_SCALING_EM_NORMALIZED,
-                                  &advance);
+    const bool loaded = loadGlyph(
+        shape, font, static_cast<unicode_t>(characterCode), FONT_SCALING_EM_NORMALIZED, &advance);
 
     GlyphInfo glyphInfo{};
     glyphInfo.advance = static_cast<float>(advance);
@@ -977,7 +1011,13 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
       double bottom = 0.0;
       double right = 0.0;
       double top = 0.0;
-      shape.getBounds(left, bottom, right, top);
+      {
+        const msdfgen::Shape::Bounds b = shape.getBounds();
+        left   = b.l;
+        bottom = b.b;
+        right  = b.r;
+        top    = b.t;
+      }
 
       glyphInfo.planeLeft = static_cast<float>(left);
       glyphInfo.planeBottom = static_cast<float>(bottom);
@@ -996,8 +1036,9 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
 
       for (int y = 0; y < glyphCellSize; ++y) {
         for (int x = 0; x < glyphCellSize; ++x) {
-          const size_t atlasIndex =
-              (static_cast<size_t>(cellY + y) * _fontAtlas.width + static_cast<size_t>(cellX + x)) * 4;
+          const size_t atlasIndex = (static_cast<size_t>(cellY + y) * _fontAtlas.width +
+                                     static_cast<size_t>(cellX + x)) *
+                                    4;
           atlasPixels[atlasIndex + 0] = static_cast<unsigned char>(Clamp01(bitmap(x, y)[0]) * 255.0f);
           atlasPixels[atlasIndex + 1] = static_cast<unsigned char>(Clamp01(bitmap(x, y)[1]) * 255.0f);
           atlasPixels[atlasIndex + 2] = static_cast<unsigned char>(Clamp01(bitmap(x, y)[2]) * 255.0f);
@@ -1014,8 +1055,10 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
 
   VkBuffer stagingBuffer = VK_NULL_HANDLE;
   VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
-  _CreateBuffer(static_cast<VkDeviceSize>(atlasPixels.size()), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer,
+  _CreateBuffer(static_cast<VkDeviceSize>(atlasPixels.size()),
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                stagingBuffer,
                 stagingMemory);
 
   void* mappedMemory = nullptr;
@@ -1024,12 +1067,18 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
   std::memcpy(mappedMemory, atlasPixels.data(), atlasPixels.size());
   vkUnmapMemory(_device, stagingMemory);
 
-  _CreateImage(_fontAtlas.width, _fontAtlas.height, kPanelColorFormat,
-               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, _fontAtlas.image, _fontAtlas.memory);
-  _TransitionImageLayout(_fontAtlas.image, kPanelColorFormat, VK_IMAGE_LAYOUT_UNDEFINED,
-                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  _CreateImage(_fontAtlas.width,
+               _fontAtlas.height,
+               kPanelColorFormat,
+               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+               _fontAtlas.image,
+               _fontAtlas.memory);
+  _TransitionImageLayout(
+      _fontAtlas.image, kPanelColorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   _CopyBufferToImage(stagingBuffer, _fontAtlas.image, _fontAtlas.width, _fontAtlas.height);
-  _TransitionImageLayout(_fontAtlas.image, kPanelColorFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+  _TransitionImageLayout(_fontAtlas.image,
+                         kPanelColorFormat,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
   vkDestroyBuffer(_device, stagingBuffer, nullptr);
@@ -1152,7 +1201,8 @@ uint32_t VulkanContext::_FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFla
 
   for (uint32_t memoryTypeIndex = 0; memoryTypeIndex < memoryProperties.memoryTypeCount; ++memoryTypeIndex) {
     if ((typeFilter & (1u << memoryTypeIndex)) != 0 &&
-        (memoryProperties.memoryTypes[memoryTypeIndex].propertyFlags & properties) == properties) {
+        (memoryProperties.memoryTypes[memoryTypeIndex].propertyFlags & properties) == properties)
+    {
       return memoryTypeIndex;
     }
   }
@@ -1246,7 +1296,8 @@ void VulkanContext::_CreateImage(uint32_t width,
 
   VkMemoryAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
   allocateInfo.allocationSize = memoryRequirements.size;
-  allocateInfo.memoryTypeIndex = _FindMemoryType(memoryRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  allocateInfo.memoryTypeIndex = _FindMemoryType(memoryRequirements.memoryTypeBits,
+                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 
   CheckVk(vkAllocateMemory(_device, &allocateInfo, nullptr, &memory), "Failed to allocate image memory");
   CheckVk(vkBindImageMemory(_device, image, memory, 0), "Failed to bind image memory");
@@ -1350,14 +1401,17 @@ void VulkanContext::_RecordImageBarrier(VkCommandBuffer commandBuffer,
     destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
   }
   else if ((oldLayout == VK_IMAGE_LAYOUT_UNDEFINED || oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) &&
-           newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+           newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+  {
     barrier.srcAccessMask = oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? VK_ACCESS_SHADER_READ_BIT : 0;
     barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    sourceStage = oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
-                                                                        : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    sourceStage = oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT :
+                                                                          VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
     destinationStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   }
-  else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+  else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
+           newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+  {
     barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
     sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -1417,7 +1471,9 @@ void VulkanContext::_BeginRenderPass(VkCommandBuffer commandBuffer,
   vkCmdBeginRenderPass(commandBuffer, &beginInfo, VK_SUBPASS_CONTENTS_INLINE);
 }
 
-void VulkanContext::_RecordRectDraw(VkCommandBuffer commandBuffer, const Canvas& canvas, const RectCommand& command) const
+void VulkanContext::_RecordRectDraw(VkCommandBuffer commandBuffer,
+                                    const Canvas& canvas,
+                                    const RectCommand& command) const
 {
   RectPushConstants pushConstants{};
   pushConstants.rect[0] = command.x;
@@ -1431,13 +1487,18 @@ void VulkanContext::_RecordRectDraw(VkCommandBuffer commandBuffer, const Canvas&
   pushConstants.canvasSize[0] = static_cast<float>(canvas._width);
   pushConstants.canvasSize[1] = static_cast<float>(canvas._height);
 
-  vkCmdPushConstants(commandBuffer, _rectPipelineLayout,
-                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                     static_cast<uint32_t>(sizeof(RectPushConstants)), &pushConstants);
+  vkCmdPushConstants(commandBuffer,
+                     _rectPipelineLayout,
+                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                     0,
+                     static_cast<uint32_t>(sizeof(RectPushConstants)),
+                     &pushConstants);
   vkCmdDraw(commandBuffer, 6, 1, 0, 0);
 }
 
-void VulkanContext::_RecordTextDraw(VkCommandBuffer commandBuffer, const Canvas& canvas, const TextCommand& command) const
+void VulkanContext::_RecordTextDraw(VkCommandBuffer commandBuffer,
+                                    const Canvas& canvas,
+                                    const TextCommand& command) const
 {
   float penX = command.x;
   float penY = command.y + command.pixelSize * _fontAtlas.ascender;
@@ -1471,9 +1532,12 @@ void VulkanContext::_RecordTextDraw(VkCommandBuffer commandBuffer, const Canvas&
       pushConstants.canvasSize[1] = static_cast<float>(canvas._height);
       pushConstants.pxRange = _fontAtlas.pxRange;
 
-      vkCmdPushConstants(commandBuffer, _textPipelineLayout,
-                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                         static_cast<uint32_t>(sizeof(TextPushConstants)), &pushConstants);
+      vkCmdPushConstants(commandBuffer,
+                         _textPipelineLayout,
+                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                         0,
+                         static_cast<uint32_t>(sizeof(TextPushConstants)),
+                         &pushConstants);
       vkCmdDraw(commandBuffer, 6, 1, 0, 0);
     }
 
