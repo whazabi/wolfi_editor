@@ -75,6 +75,16 @@ void Panel::ReleaseCanvas()
   _canvas.reset();
 }
 
+void Panel::SetStage(pxr::UsdStageRefPtr stage)
+{
+  _stage = stage;
+}
+
+pxr::UsdStageRefPtr Panel::GetStage() const
+{
+  return _stage;
+}
+
 void Panel::OnCanvasReady(render::VulkanContext&) {}
 
 void Panel::Draw()

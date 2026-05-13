@@ -29,6 +29,7 @@ const std::filesystem::path kFontPath =
 void Workspace::Init(GLFWwindow* window, int width, int height)
 {
   _window = window;
+  _stage = pxr::UsdStage::CreateInMemory();
   _viewStructure = ui::View();
   _UpdateLayout(width, height);
   _RebuildActivePanels();
@@ -148,6 +149,12 @@ void Workspace::_RebuildActivePanels()
 {
   _activePanels.clear();
   _viewStructure.CollectActivePanels(_activePanels);
+
+  for (ui::Panel* panel : _activePanels) {
+    if (panel != nullptr) {
+      panel->SetStage(_stage);
+    }
+  }
 }
 
 const std::vector<ui::Panel*>& Workspace::GetActivePanels() const
@@ -163,6 +170,11 @@ ui::View& Workspace::GetRootView()
 const ui::View& Workspace::GetRootView() const
 {
   return _viewStructure;
+}
+
+pxr::UsdStageRefPtr Workspace::GetStage() const
+{
+  return _stage;
 }
 
 std::array<ui::View*, 2> Workspace::SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio)

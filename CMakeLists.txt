@@ -110,6 +110,7 @@ target_link_libraries(wolfi-editor PRIVATE
     glfw
     glm::glm
     ${WOLFI_MSDFGEN_LIBS}
+    usd
 )
 
 target_include_directories(wolfi-editor PRIVATE

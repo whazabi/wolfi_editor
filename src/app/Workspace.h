@@ -4,6 +4,8 @@
 #include "ui/Panel.h"
 #include "ui/View.h"
 
+#include <pxr/usd/usd/stage.h>
+
 #include <array>
 #include <vector>
 
@@ -27,6 +29,7 @@ class Workspace {
   [[nodiscard]] const std::vector<ui::Panel*>& GetActivePanels() const;
   [[nodiscard]] ui::View& GetRootView();
   [[nodiscard]] const ui::View& GetRootView() const;
+  [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
 
   std::array<ui::View*, 2> SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio = 0.5f);
   bool CollapseView(double cursorX, double cursorY);
@@ -45,6 +48,7 @@ class Workspace {
   double _cursorX = 0.0;
   double _cursorY = 0.0;
 
+  pxr::UsdStageRefPtr _stage;
   render::VulkanContext _vulkanContext;
   GLFWwindow* _window = nullptr;
 };

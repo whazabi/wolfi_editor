@@ -2,6 +2,12 @@
 
 #include "render/Canvas.h"
 
+#include <pxr/usd/usd/stage.h>
+
+#if defined(DrawText)
+#  undef DrawText
+#endif
+
 #include <memory>
 
 namespace wolfi::render {
@@ -38,11 +44,17 @@ class Panel {
   [[nodiscard]] const render::Canvas* GetCanvas() const;
   virtual void ReleaseCanvas();
 
+  void SetStage(pxr::UsdStageRefPtr stage);
+  [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
+
   virtual void OnCanvasReady(render::VulkanContext& context);
   virtual void Draw();
   virtual void OnCursorPos(double x, double y);
   virtual void OnMouseButton(int button, int action);
   virtual void OnScroll(double yoffset);
+
+ protected:
+  pxr::UsdStageRefPtr _stage;
 
  private:
   PanelBounds _bounds{};
