@@ -5,6 +5,9 @@
 namespace wolfi::ui {
 class Viewport : public Panel {
  public:
-  Viewport() { _header.label = "Viewport"; }
+  Viewport()
+  {
+    _header.label = "Viewport";
+  }
 };
 }  // namespace wolfi::ui
