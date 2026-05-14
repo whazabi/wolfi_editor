@@ -70,6 +70,16 @@ uint32_t Canvas::GetHeight() const
   return static_cast<uint32_t>(static_cast<float>(_height) / s);
 }
 
+float Canvas::GetContentScale() const
+{
+  return _context != nullptr ? _context->GetContentScale() : 1.0f;
+}
+
+bool Canvas::UsesExternalImage() const
+{
+  return _usesExternalImage;
+}
+
 void Canvas::_DestroyResources()
 {
   if (_context == nullptr) {

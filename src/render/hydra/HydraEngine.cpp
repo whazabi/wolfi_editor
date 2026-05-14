@@ -281,7 +281,7 @@ WolfiHydraEngine::WolfiHydraEngine(const Parameters& params)
 }
 
 WolfiHydraEngine::WolfiHydraEngine(const TfToken& rendererPluginId, const bool gpuEnabled)
-    : WolfiHydraEngine(SdfPath::AbsoluteRootPath(), {}, {}, _GetUsdImagingDelegateId(), rendererPluginId, gpuEnabled)
+    : WolfiHydraEngine(SdfPath::AbsoluteRootPath(), {}, {}, rendererPluginId, gpuEnabled)
 {
 }
 
@@ -1279,30 +1279,13 @@ bool WolfiHydraEngine::SetRendererPlugin(TfToken const& id)
                   HdRetainedTypedSampledDataSource<bool>::New(_displayUnloadedPrimsWithBounds))
               .Build()));
 
-  if (_GetSceneIndexObserverRenderer()) {
-    if (_renderer && _renderer.GetPluginId() == resolvedId) {
-      return true;
-    }
-
-    TF_PY_ALLOW_THREADS_IN_SCOPE();
-
-    return _CreateSceneIndicesAndRenderer(plugin, sceneIndexInputArgs);
-  }
-  else {
-    if (_renderDelegate && _renderDelegate.GetPluginId() == resolvedId) {
-      return true;
-    }
-
-    TF_PY_ALLOW_THREADS_IN_SCOPE();
-
-    HdPluginRenderDelegateUniqueHandle renderDelegate = plugin->CreateDelegate();
-    if (!renderDelegate) {
-      return false;
-    }
-    _SetRenderDelegateAndRestoreState(std::move(renderDelegate), sceneIndexInputArgs);
+  if (_renderer && _renderer.GetPluginId() == resolvedId) {
+    return true;
   }
 
-  return true;
+  TF_PY_ALLOW_THREADS_IN_SCOPE();
+
+  return _CreateSceneIndicesAndRenderer(plugin, sceneIndexInputArgs);
 }
 
 bool WolfiHydraEngine::_CreateSceneIndicesAndRenderer(HdRendererPluginHandle const& plugin,

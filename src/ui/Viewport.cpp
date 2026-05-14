@@ -1,6 +1,7 @@
 #include "ui/Viewport.h"
 
 #include "render/Canvas.h"
+#include "render/hydra/HydraEngine.h"
 
 #if defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN
@@ -8,7 +9,10 @@
 #  include <shobjidl.h>
 #endif
 
+#include <algorithm>
+#include <memory>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -70,6 +74,10 @@ Viewport::Viewport()
   _openButton.height = 24.0f;
   _openButton.label.text = "Open";
 
+  _rendererButton.width = 144.0f;
+  _rendererButton.height = 22.0f;
+  _rendererButton.label.text = "Renderer";
+
   _openButton.onClick = [this] {
     const std::string path = OpenUsdFileDialog();
     if (!path.empty() && onStageLoaded) {
@@ -81,6 +89,25 @@ Viewport::Viewport()
   };
 }
 
+Viewport::~Viewport() = default;
+
+void Viewport::SetStage(pxr::UsdStageRefPtr stage)
+{
+  _stage = std::move(stage);
+  _EnsureEngine();
+}
+
+void Viewport::ReleaseCanvas()
+{
+  _hydraEngine.reset();
+  Panel::ReleaseCanvas();
+}
+
+void Viewport::OnCanvasReady(render::VulkanContext&)
+{
+  _EnsureEngine();
+}
+
 void Viewport::Draw()
 {
   Panel::Draw();
@@ -89,18 +116,101 @@ void Viewport::Draw()
     return;
   }
 
+  _LayoutControls();
   _openButton.Draw(*_canvas);
+  _rendererButton.Draw(*_canvas);
 }
 
 void Viewport::OnCursorPos(double x, double y)
 {
-  _openButton.OnCursorPos(static_cast<float>(x) - _bounds.x,
-                          static_cast<float>(y) - _bounds.y - _header.size);
+  const float canvasScale = _GetCanvasContentScale();
+  const float localX = (static_cast<float>(x) - static_cast<float>(_bounds.x)) / canvasScale;
+  const float localY = (static_cast<float>(y) - static_cast<float>(_bounds.y)) / canvasScale;
+  _LayoutControls();
+  _openButton.OnCursorPos(localX, localY);
+  _rendererButton.OnCursorPos(localX, localY);
 }
 
 void Viewport::OnMouseButton(int button, int action)
 {
-  _openButton.OnMouseButton(button, action);
+  const bool rendererWasOpen = _rendererButton.IsOpen();
+  _rendererButton.OnMouseButton(button, action);
+  if (!rendererWasOpen) {
+    _openButton.OnMouseButton(button, action);
+  }
+}
+
+void Viewport::_EnsureEngine()
+{
+  if (_hydraEngine != nullptr) {
+    return;
+  }
+
+  _hydraEngine = std::make_unique<hydra::WolfiHydraEngine>(pxr::TfToken());
+  _PopulateRendererButton();
+}
+
+void Viewport::_RefreshRendererButtonLabel()
+{
+  if (_hydraEngine == nullptr) {
+    _rendererButton.label.text = "Renderer";
+    return;
+  }
+
+  const pxr::TfToken currentRenderer = _hydraEngine->GetCurrentRendererId();
+  std::string displayName = hydra::WolfiHydraEngine::GetRendererDisplayName(currentRenderer);
+  if (displayName.empty()) {
+    displayName = currentRenderer.IsEmpty() ? "Renderer" : currentRenderer.GetString();
+  }
+  _rendererButton.label.text = std::move(displayName);
+}
+
+void Viewport::_PopulateRendererButton()
+{
+  _rendererPluginIds.clear();
+  _rendererButton.options.clear();
+
+  const pxr::TfTokenVector plugins = hydra::WolfiHydraEngine::GetRendererPlugins();
+  _rendererPluginIds.reserve(plugins.size());
+  _rendererButton.options.reserve(plugins.size());
+
+  for (const pxr::TfToken& plugin : plugins) {
+    std::string displayName = hydra::WolfiHydraEngine::GetRendererDisplayName(plugin);
+    if (displayName.empty()) {
+      displayName = plugin.GetString();
+    }
+
+    _rendererPluginIds.push_back(plugin.GetString());
+    _rendererButton.options.push_back(std::move(displayName));
+  }
+
+  _rendererButton.onSelect = [this](int index) {
+    if (_hydraEngine == nullptr || index < 0 || index >= static_cast<int>(_rendererPluginIds.size())) {
+      return;
+    }
+
+    if (_hydraEngine->SetRendererPlugin(pxr::TfToken(_rendererPluginIds[static_cast<size_t>(index)]))) {
+      _RefreshRendererButtonLabel();
+    }
+  };
+
+  _RefreshRendererButtonLabel();
+}
+
+void Viewport::_LayoutControls()
+{
+  const float width = _canvas != nullptr ? static_cast<float>(_canvas->GetWidth()) : static_cast<float>(_bounds.width);
+  _rendererButton.x = std::max(12.0f, width - _rendererButton.width - 12.0f);
+  _rendererButton.y = 3.0f;
+}
+
+float Viewport::_GetCanvasContentScale() const
+{
+  if (_canvas == nullptr) {
+    return 1.0f;
+  }
+
+  return std::max(_canvas->GetContentScale(), 1.0f);
 }
 
 }  // namespace wolfi::ui

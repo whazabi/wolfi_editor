@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #if defined(_WIN32)
 #  define GLFW_EXPOSE_NATIVE_WIN32
@@ -19,6 +20,34 @@
 #include <GLFW/glfw3native.h>
 
 namespace wolfi::app {
+namespace {
+
+std::pair<double, double> GetFramebufferCursorPosition(GLFWwindow* window, double xpos, double ypos)
+{
+  int windowWidth = 0;
+  int windowHeight = 0;
+  int framebufferWidth = 0;
+  int framebufferHeight = 0;
+  glfwGetWindowSize(window, &windowWidth, &windowHeight);
+  glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+
+  if (windowWidth <= 0 || windowHeight <= 0) {
+    return {xpos, ypos};
+  }
+
+  return {xpos * static_cast<double>(framebufferWidth) / static_cast<double>(windowWidth),
+          ypos * static_cast<double>(framebufferHeight) / static_cast<double>(windowHeight)};
+}
+
+std::pair<double, double> GetFramebufferCursorPosition(GLFWwindow* window)
+{
+  double xpos = 0.0;
+  double ypos = 0.0;
+  glfwGetCursorPos(window, &xpos, &ypos);
+  return GetFramebufferCursorPosition(window, xpos, ypos);
+}
+
+}  // namespace
 
 EditorApplication::EditorApplication()
 {
@@ -122,6 +151,8 @@ void EditorApplication::_ScrollCallback(GLFWwindow* window, double /*xoffset*/, 
   if (app == nullptr) {
     return;
   }
+  const auto [xpos, ypos] = GetFramebufferCursorPosition(window);
+  app->_workspace.OnCursorPos(xpos, ypos);
   app->_workspace.OnScroll(yoffset);
 }
 
@@ -150,7 +181,8 @@ void EditorApplication::_CursorPosCallback(GLFWwindow* window, double xpos, doub
   if (app == nullptr) {
     return;
   }
-  app->_workspace.OnCursorPos(xpos, ypos);
+  const auto [framebufferX, framebufferY] = GetFramebufferCursorPosition(window, xpos, ypos);
+  app->_workspace.OnCursorPos(framebufferX, framebufferY);
 }
 
 void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*/)
@@ -159,6 +191,8 @@ void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int
   if (app == nullptr) {
     return;
   }
+  const auto [xpos, ypos] = GetFramebufferCursorPosition(window);
+  app->_workspace.OnCursorPos(xpos, ypos);
   app->_workspace.OnMouseButton(button, action);
 }
 

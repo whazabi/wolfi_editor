@@ -195,7 +195,11 @@ bool VulkanContext::BeginFrame()
 
 void VulkanContext::RenderCanvas(Canvas& canvas)
 {
-  if (!_frameBegun || canvas._usesExternalImage || canvas._framebuffer == VK_NULL_HANDLE) {
+  if (!_frameBegun || canvas._framebuffer == VK_NULL_HANDLE) {
+    return;
+  }
+
+  if (canvas._usesExternalImage && canvas._rectCommands.empty() && canvas._textCommands.empty()) {
     return;
   }
 
@@ -270,35 +274,51 @@ void VulkanContext::BeginCompositePass()
 
 void VulkanContext::ComposeCanvas(const Canvas& canvas, const wolfi::ui::PanelBounds& panelBounds)
 {
-  if (!_compositePassBegun || canvas._descriptorSet == VK_NULL_HANDLE) {
+  if (!_compositePassBegun) {
     return;
   }
 
-  vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _composePipeline);
-  vkCmdBindDescriptorSets(_commandBuffer,
-                          VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          _composePipelineLayout,
-                          0,
-                          1,
-                          &canvas._descriptorSet,
-                          0,
-                          nullptr);
+  const auto drawDescriptor = [&](VkDescriptorSet descriptorSet) {
+    if (descriptorSet == VK_NULL_HANDLE) {
+      return;
+    }
 
-  ComposePushConstants pushConstants{};
-  pushConstants.rect[0] = static_cast<float>(panelBounds.x);
-  pushConstants.rect[1] = static_cast<float>(panelBounds.y);
-  pushConstants.rect[2] = static_cast<float>(panelBounds.width);
-  pushConstants.rect[3] = static_cast<float>(panelBounds.height);
-  pushConstants.targetSize[0] = static_cast<float>(_swapchainExtent.width);
-  pushConstants.targetSize[1] = static_cast<float>(_swapchainExtent.height);
+    vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _composePipeline);
+    vkCmdBindDescriptorSets(_commandBuffer,
+                            VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            _composePipelineLayout,
+                            0,
+                            1,
+                            &descriptorSet,
+                            0,
+                            nullptr);
 
-  vkCmdPushConstants(_commandBuffer,
-                     _composePipelineLayout,
-                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                     0,
-                     static_cast<uint32_t>(sizeof(ComposePushConstants)),
-                     &pushConstants);
-  vkCmdDraw(_commandBuffer, 6, 1, 0, 0);
+    ComposePushConstants pushConstants{};
+    pushConstants.rect[0] = static_cast<float>(panelBounds.x);
+    pushConstants.rect[1] = static_cast<float>(panelBounds.y);
+    pushConstants.rect[2] = static_cast<float>(panelBounds.width);
+    pushConstants.rect[3] = static_cast<float>(panelBounds.height);
+    pushConstants.targetSize[0] = static_cast<float>(_swapchainExtent.width);
+    pushConstants.targetSize[1] = static_cast<float>(_swapchainExtent.height);
+
+    vkCmdPushConstants(_commandBuffer,
+                       _composePipelineLayout,
+                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                       0,
+                       static_cast<uint32_t>(sizeof(ComposePushConstants)),
+                       &pushConstants);
+    vkCmdDraw(_commandBuffer, 6, 1, 0, 0);
+  };
+
+  if (canvas._usesExternalImage) {
+    drawDescriptor(canvas._descriptorSet);
+    if (!canvas._rectCommands.empty() || !canvas._textCommands.empty()) {
+      drawDescriptor(canvas._ownedDescriptorSet);
+    }
+    return;
+  }
+
+  drawDescriptor(canvas._descriptorSet);
 }
 
 void VulkanContext::EndFrame()

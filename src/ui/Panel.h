@@ -50,7 +50,7 @@ class Panel {
   [[nodiscard]] const render::Canvas* GetCanvas() const;
   virtual void ReleaseCanvas();
 
-  void SetStage(pxr::UsdStageRefPtr stage);
+  virtual void SetStage(pxr::UsdStageRefPtr stage);
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
   [[nodiscard]] const std::string& GetName() const
   {

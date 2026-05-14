@@ -53,6 +53,7 @@ class Canvas {
 
   [[nodiscard]] uint32_t GetWidth() const;
   [[nodiscard]] uint32_t GetHeight() const;
+  [[nodiscard]] float GetContentScale() const;
   [[nodiscard]] bool UsesExternalImage() const;
 
  private:

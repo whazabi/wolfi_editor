@@ -5,29 +5,47 @@
 #include "render/hydra/api.h"
 #include "render/hydra/version.h"
 
-#include "pxr/usdImaging/usdImagingGL/renderParams.h"
-#include "pxr/usdImaging/usdImagingGL/rendererSettings.h"
+#include "render/hydra/renderParams.h"
+#include "render/hydra/rendererSettings.h"
 
 #include "pxr/imaging/cameraUtil/conformWindow.h"
 
+#include "pxr/imaging/hd/cachingSceneIndex.h"
 #include "pxr/imaging/hd/driver.h"
 #include "pxr/imaging/hd/engine.h"
+#include "pxr/imaging/hd/mergingSceneIndex.h"
+#include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
 #include "pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h"
 #include "pxr/imaging/hd/pluginRendererUniqueHandle.h"
+#include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/rprimCollection.h"
+#include "pxr/imaging/hd/sceneIndex.h"
 
 #include "pxr/imaging/hdx/renderSetupTask.h"
 #include "pxr/imaging/hdx/selectionTracker.h"
+#include "pxr/imaging/hdx/taskController.h"
+#include "pxr/imaging/hdx/taskControllerSceneIndex.h"
 
 #include "pxr/imaging/hgi/hgi.h"
 
 #include "pxr/imaging/glf/simpleLight.h"
+#include "pxr/imaging/glf/simpleLightingContext.h"
 #include "pxr/imaging/glf/simpleMaterial.h"
+
+#include "pxr/imaging/hdsi/legacyDisplayStyleOverrideSceneIndex.h"
+#include "pxr/imaging/hdsi/primTypeAndPathPruningSceneIndex.h"
+#include "pxr/imaging/hdsi/sceneGlobalsSceneIndex.h"
 
 #include "pxr/imaging/hgi/hgi.h"
 
 #include "pxr/usd/sdf/path.h"
+#include "pxr/usd/usd/prim.h"
+#include "pxr/usd/usd/stage.h"
 #include "pxr/usd/usd/timeCode.h"
+#include "pxr/usdImaging/usdImaging/delegate.h"
+#include "pxr/usdImaging/usdImaging/rootOverridesSceneIndex.h"
+#include "pxr/usdImaging/usdImaging/selectionSceneIndex.h"
+#include "pxr/usdImaging/usdImaging/stageSceneIndex.h"
 
 #include "pxr/base/gf/frustum.h"
 #include "pxr/base/gf/matrix4d.h"
@@ -37,29 +55,30 @@
 
 #include "pxr/base/vt/dictionary.h"
 
-#include "pxr/base/tf/declarePtrs.h"
+PXR_NAMESPACE_USING_DIRECTIVE
 
 namespace wolfi::hydra {
 
-class UsdPrim;
-class HdRenderIndex;
-class HdxTaskController;
-class UsdImagingDelegate;
+using pxr::GlfSimpleLightingContextPtr;
+using pxr::GlfSimpleLightingContextRefPtr;
+using pxr::HdCachingSceneIndexRefPtr;
+using pxr::HdMergingSceneIndexRefPtr;
+using pxr::HdNoticeBatchingSceneIndexRefPtr;
+using pxr::HdRenderIndex;
+using pxr::HdSceneIndexBaseRefPtr;
+using pxr::HdsiLegacyDisplayStyleOverrideSceneIndexRefPtr;
+using pxr::HdsiPrimTypeAndPathPruningSceneIndexRefPtr;
+using pxr::HdsiSceneGlobalsSceneIndexRefPtr;
+using pxr::HdxTaskController;
+using pxr::HdxTaskControllerSceneIndexRefPtr;
+using pxr::UsdImagingDelegate;
+using pxr::UsdImagingRootOverridesSceneIndexRefPtr;
+using pxr::UsdImagingSelectionSceneIndexRefPtr;
+using pxr::UsdImagingStageSceneIndexRefPtr;
+using pxr::UsdPrim;
+using pxr::UsdStage;
 
-TF_DECLARE_WEAK_AND_REF_PTRS(GlfSimpleLightingContext);
-TF_DECLARE_REF_PTRS(HdNoticeBatchingSceneIndex);
-TF_DECLARE_REF_PTRS(UsdImagingStageSceneIndex);
-TF_DECLARE_REF_PTRS(UsdImagingRootOverridesSceneIndex);
-TF_DECLARE_REF_PTRS(UsdImagingSelectionSceneIndex);
-TF_DECLARE_REF_PTRS(HdCachingSceneIndex);
-TF_DECLARE_REF_PTRS(HdsiLegacyDisplayStyleOverrideSceneIndex);
-TF_DECLARE_REF_PTRS(HdsiPrimTypeAndPathPruningSceneIndex);
-TF_DECLARE_REF_PTRS(HdsiSceneGlobalsSceneIndex);
-TF_DECLARE_REF_PTRS(HdSceneIndexBase);
-TF_DECLARE_REF_PTRS(HdMergingSceneIndex);
-TF_DECLARE_REF_PTRS(HdxTaskControllerSceneIndex);
-
-using UsdStageWeakPtr = TfWeakPtr<class UsdStage>;
+using UsdStageWeakPtr = TfWeakPtr<UsdStage>;
 
 namespace WolfiHydraEngine_Impl {
 using _AppSceneIndicesSharedPtr = std::shared_ptr<struct _AppSceneIndices>;
