@@ -19,7 +19,7 @@ const vec2 kQuad[6] = vec2[](
 void main()
 {
   vec2 local = pushData.rect.xy + kQuad[gl_VertexIndex] * pushData.rect.zw;
-  vec2 ndc = vec2((local.x / pushData.canvasSize.x) * 2.0 - 1.0, 1.0 - (local.y / pushData.canvasSize.y) * 2.0);
+  vec2 ndc = vec2((local.x / pushData.canvasSize.x) * 2.0 - 1.0, (local.y / pushData.canvasSize.y) * 2.0 - 1.0);
   gl_Position = vec4(ndc, 0.0, 1.0);
   outColor = pushData.color;
 }

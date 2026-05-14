@@ -52,6 +52,10 @@ class Panel {
 
   void SetStage(pxr::UsdStageRefPtr stage);
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
+  [[nodiscard]] const std::string& GetName() const
+  {
+    return _header.label;
+  }
 
   virtual void OnCanvasReady(render::VulkanContext& context);
   virtual void Draw();
@@ -62,8 +66,6 @@ class Panel {
  protected:
   pxr::UsdStageRefPtr _stage;
   PanelHeader _header;
-
- private:
   PanelBounds _bounds{};
   std::unique_ptr<render::Canvas> _canvas;
 };

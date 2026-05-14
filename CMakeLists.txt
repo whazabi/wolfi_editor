@@ -92,7 +92,10 @@ add_executable(wolfi-editor
     src/ui/LogPanel.cpp
     src/ui/LogPanel.h
     src/ui/Viewport.h
+    src/ui/Viewport.cpp
     src/ui/PropertiesPanel.h
+    src/ui/button/Button.h
+    src/ui/button/Button.cpp
     src/logging/Logger.cpp
     src/logging/Logger.h
 )

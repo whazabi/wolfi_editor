@@ -37,12 +37,21 @@ void Workspace::Init(GLFWwindow* window, int width, int height)
   std::array<ui::View*, 2> splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Horizontal, 0.8f);
   if (splitViews[0] != nullptr) {
     splitViews[0]->SetPanelType<ui::Viewport>();
+    if (auto* vp = dynamic_cast<ui::Viewport*>(splitViews[0]->GetPanel())) {
+      vp->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
+    }
   }
   if (splitViews[1] != nullptr) {
     splitViews[1]->SetPanelType<ui::LogPanel>();
   }
 
   splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Vertical, 0.7f);
+  if (splitViews[0] != nullptr) {
+    splitViews[0]->SetPanelType<ui::Viewport>();
+    if (auto* vp = dynamic_cast<ui::Viewport*>(splitViews[0]->GetPanel())) {
+      vp->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
+    }
+  }
   if (splitViews[1] != nullptr) {
     splitViews[1]->SetPanelType<ui::PropertiesPanel>();
   }
@@ -155,6 +164,12 @@ void Workspace::_RebuildActivePanels()
       panel->SetStage(_stage);
     }
   }
+}
+
+void Workspace::SetStage(pxr::UsdStageRefPtr stage)
+{
+  _stage = std::move(stage);
+  _RebuildActivePanels();
 }
 
 const std::vector<ui::Panel*>& Workspace::GetActivePanels() const

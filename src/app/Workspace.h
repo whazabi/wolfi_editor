@@ -30,6 +30,7 @@ class Workspace {
   [[nodiscard]] ui::View& GetRootView();
   [[nodiscard]] const ui::View& GetRootView() const;
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
+  void SetStage(pxr::UsdStageRefPtr stage);
 
   std::array<ui::View*, 2> SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio = 0.5f);
   bool CollapseView(double cursorX, double cursorY);

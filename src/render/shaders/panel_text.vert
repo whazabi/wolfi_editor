@@ -24,7 +24,7 @@ void main()
 {
   vec2 quad = kQuad[gl_VertexIndex];
   vec2 local = pushData.rect.xy + quad * pushData.rect.zw;
-  vec2 ndc = vec2((local.x / pushData.canvasSize.x) * 2.0 - 1.0, 1.0 - (local.y / pushData.canvasSize.y) * 2.0);
+  vec2 ndc = vec2((local.x / pushData.canvasSize.x) * 2.0 - 1.0, (local.y / pushData.canvasSize.y) * 2.0 - 1.0);
   gl_Position = vec4(ndc, 0.0, 1.0);
   outUv = mix(pushData.uvRect.xy, pushData.uvRect.zw, quad);
   outColor = pushData.color;
