@@ -10,7 +10,7 @@ param(
 
     [string]$RendererRoot = "C:/Users/whazabi/git/whazabi_renderer",
 
-    [string]$HdWolfiPluginRoot = "C:/Users/whazabi/git/whazabi_renderer/build/lib/usd/hdWolfi"
+    [string]$HdWolfiPluginRoot = "C:\Users\SimSt\git\wolfi_editor\build\vcpkg_installed\x64-windows\plugin\usd"
 )
 
 if (-not $IsWindows) {
@@ -337,6 +337,9 @@ function Invoke-Run {
     if (-not $exePath) {
         throw "Could not locate wolfi-gui executable under '$BuildDir'"
     }
+
+    $env:HGI_ENABLE_VULKAN = "1"
+    $env:PXR_PLUGINPATH_NAME = "C:\Users\SimSt\git\wolfi_editor\build\vcpkg_installed\x64-windows\plugin\usd"
 
     Write-Host "Running $exePath" -ForegroundColor Green
     & $exePath

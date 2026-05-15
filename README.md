@@ -32,3 +32,7 @@ If you configure directly with CMake presets on Windows, prefer the Visual Studi
   - `cmake --build --preset windows-vs-debug`
 
 The `ninja-*` presets are portable, but on Windows they still require an initialized compiler environment.
+
+Set 
+`$env:HGI_ENABLE_VULKAN = "1"`
+`$env:PXR_PLUGINPATH_NAME = "C:\Users\SimSt\git\wolfi_editor\build\vcpkg_installed\x64-windows\plugin\usd"`

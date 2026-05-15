@@ -44,13 +44,13 @@ class Workspace {
 
   std::vector<ui::Panel*> _activePanels;
   ui::PanelBounds _bounds{};
+  render::VulkanContext _vulkanContext;
   ui::View _viewStructure;
   ui::Panel* _pointerPanel = nullptr;
   double _cursorX = 0.0;
   double _cursorY = 0.0;
 
   pxr::UsdStageRefPtr _stage;
-  render::VulkanContext _vulkanContext;
   GLFWwindow* _window = nullptr;
 };
 }  // namespace wolfi::app

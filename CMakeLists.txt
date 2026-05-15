@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.26)
 
 project(wolfi-editor VERSION 0.2.0 LANGUAGES CXX)
 
@@ -11,6 +11,12 @@ find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(msdfgen CONFIG REQUIRED)
 find_package(pxr REQUIRED)
+
+foreach(hydra_target hd hdx usdImaging)
+    if(NOT TARGET ${hydra_target})
+        message(FATAL_ERROR "Hydra rendering requires the USD target '${hydra_target}', but it was not exported by the configured pxr package.")
+    endif()
+endforeach()
 
 set(WOLFI_MSDFGEN_LIBS)
 if(TARGET msdfgen::msdfgen)
@@ -85,6 +91,12 @@ add_executable(wolfi-editor
     src/render/Canvas.h
     src/render/VulkanContext.cpp
     src/render/VulkanContext.h
+    src/render/hydra/HydraEngine.cpp
+    src/render/hydra/HydraEngine.h
+    src/render/hydra/renderParams.h
+    src/render/hydra/rendererSettings.h
+    src/render/hydra/api.h
+    src/render/hydra/version.h
     src/ui/View.cpp
     src/ui/View.h
     src/ui/Panel.cpp
@@ -96,6 +108,8 @@ add_executable(wolfi-editor
     src/ui/PropertiesPanel.h
     src/ui/button/Button.h
     src/ui/button/Button.cpp
+    src/ui/button/DropdownButton.h
+    src/ui/button/DropdownButton.cpp
     src/logging/Logger.cpp
     src/logging/Logger.h
 )
@@ -104,6 +118,7 @@ add_dependencies(wolfi-editor wolfi-editor-shaders)
 
 target_compile_definitions(wolfi-editor PRIVATE
     NOMINMAX
+    WOLFIHYDRA_EXPORTS
     WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
     WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
 )
@@ -112,6 +127,9 @@ target_link_libraries(wolfi-editor PRIVATE
     Vulkan::Vulkan
     glfw
     glm::glm
+    hd
+    hdx
+    usdImaging
     ${WOLFI_MSDFGEN_LIBS}
     ${PXR_LIBRARIES}
 )
@@ -119,16 +137,14 @@ target_link_libraries(wolfi-editor PRIVATE
 # Copy USD plugin registry data (plugInfo.json + schema resources) to the output
 # directory so that usd_plug can discover core schemas at runtime.
 add_custom_command(TARGET wolfi-editor POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
         "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
         "$<TARGET_FILE_DIR:wolfi-editor>/usd"
     COMMENT "Copying USD plugin data to output directory"
 )
 
-# Copy all USD runtime DLLs (schema plugins are loaded at runtime by usd_plug
-# and are not direct link-time dependencies, so they are not auto-deployed).
 add_custom_command(TARGET wolfi-editor POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
         "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>bin"
         "$<TARGET_FILE_DIR:wolfi-editor>"
     COMMENT "Copying USD runtime DLLs to output directory"
