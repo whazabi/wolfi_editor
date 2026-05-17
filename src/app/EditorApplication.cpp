@@ -101,7 +101,7 @@ void EditorApplication::_InitializeWindow()
   const int width = videoMode != nullptr ? videoMode->width : 1600;
   const int height = videoMode != nullptr ? videoMode->height : 900;
 
-  _window = glfwCreateWindow(width, height, "WolfiKano", primaryMonitor, nullptr);
+  _window = glfwCreateWindow(1680, 1050, "WolfiKano", nullptr, nullptr);
   if (_window == nullptr) {
     glfwTerminate();
     throw std::runtime_error("Failed to create GLFW window");

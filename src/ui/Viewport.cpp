@@ -7,6 +7,8 @@
 #  define WIN32_LEAN_AND_MEAN
 #  include <Windows.h>
 #  include <shobjidl.h>
+#elif defined(__linux__) || defined(__unix__)
+#  include <cstdio>
 #endif
 
 #include <algorithm>
@@ -55,6 +57,40 @@ std::string OpenUsdFileDialog()
     CoUninitialize();
   }
   return result;
+#elif defined(__linux__) || defined(__unix__)
+  auto tryDialog = [](const char* cmd) -> std::string {
+    FILE* pipe = popen(cmd, "r");
+    if (!pipe) {
+      return {};
+    }
+    std::string result;
+    char buf[4096];
+    while (fgets(buf, sizeof(buf), pipe) != nullptr) {
+      result += buf;
+    }
+    if (pclose(pipe) != 0) {
+      return {};
+    }
+    if (!result.empty() && result.back() == '\n') {
+      result.pop_back();
+    }
+    return result;
+  };
+
+  std::string path = tryDialog(
+      "zenity --file-selection"
+      " --title='Open USD File'"
+      " --file-filter='USD Files | *.usd *.usda *.usdc *.usdz'"
+      " --file-filter='All Files | *'"
+      " 2>/dev/null");
+  if (!path.empty()) {
+    return path;
+  }
+  return tryDialog(
+      "kdialog --getopenfilename ."
+      " 'USD Files (*.usd *.usda *.usdc *.usdz)'"
+      " --title 'Open USD File'"
+      " 2>/dev/null");
 #else
   return {};
 #endif

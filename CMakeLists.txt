@@ -7,6 +7,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Vulkan REQUIRED)
+
+# The vcpkg Vulkan loader is built without Xlib WSI support, so
+# libusd_hgiVulkan's reference to vkGetPhysicalDeviceXlibPresentationSupportKHR
+# goes unresolved. Use the system loader, which includes Xlib WSI.
+if(UNIX AND NOT APPLE AND TARGET Vulkan::Vulkan)
+    find_library(_WOLFI_SYSTEM_VULKAN vulkan
+        PATHS /usr/lib/x86_64-linux-gnu /usr/lib /usr/local/lib
+        NO_DEFAULT_PATH)
+    if(_WOLFI_SYSTEM_VULKAN)
+        set_target_properties(Vulkan::Vulkan PROPERTIES
+            IMPORTED_LOCATION "${_WOLFI_SYSTEM_VULKAN}")
+    endif()
+    unset(_WOLFI_SYSTEM_VULKAN CACHE)
+endif()
+
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(msdfgen CONFIG REQUIRED)
@@ -134,21 +149,42 @@ target_link_libraries(wolfi-editor PRIVATE
     ${PXR_LIBRARIES}
 )
 
-# Copy USD plugin registry data (plugInfo.json + schema resources) to the output
-# directory so that usd_plug can discover core schemas at runtime.
-add_custom_command(TARGET wolfi-editor POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
-        "$<TARGET_FILE_DIR:wolfi-editor>/usd"
-    COMMENT "Copying USD plugin data to output directory"
-)
+if(WIN32)
+    add_custom_command(TARGET wolfi-editor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
+            "$<TARGET_FILE_DIR:wolfi-editor>/usd"
+        COMMENT "Copying USD plugin data to output directory"
+    )
+endif()
 
-add_custom_command(TARGET wolfi-editor POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>bin"
-        "$<TARGET_FILE_DIR:wolfi-editor>"
-    COMMENT "Copying USD runtime DLLs to output directory"
-)
+# USD bin/ only exists on some platforms/configurations (e.g. Windows).
+# Skip the copy when the directory is absent to avoid a post-build error.
+if(EXISTS "${pxr_DIR}/../../bin" OR EXISTS "${pxr_DIR}/../../debug/bin")
+    add_custom_command(TARGET wolfi-editor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>bin"
+            "$<TARGET_FILE_DIR:wolfi-editor>"
+        COMMENT "Copying USD runtime DLLs to output directory"
+    )
+endif()
+
+# On Linux, USD caches HGI_ENABLE_VULKAN during shared-library init (before
+# main runs).  The env var must therefore be set before the process starts.
+# Generate a thin launcher script next to the binary so developers can use
+# it directly or in IDE run configurations.
+if(UNIX AND NOT APPLE)
+    set(_WOLFI_LAUNCHER_CONTENT
+        "#!/usr/bin/env bash\n"
+        "export HGI_ENABLE_VULKAN=\"\${HGI_ENABLE_VULKAN:-1}\"\n"
+        "exec \"$(dirname \"$0\")/wolfi-editor\" \"$@\"\n"
+    )
+    file(GENERATE
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wolfi-editor.sh"
+        CONTENT "#!/usr/bin/env bash\nexport HGI_ENABLE_VULKAN=\"\${HGI_ENABLE_VULKAN:-1}\"\nexec \"$(dirname \"$0\")/wolfi-editor\" \"$@\"\n"
+        FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+    )
+endif()
 
 target_include_directories(wolfi-editor PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"

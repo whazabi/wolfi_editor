@@ -1239,7 +1239,12 @@ void WolfiHydraEngine::_InitializeHgiIfNecessary()
   // may have multiple WolfiHydraEngines in one app that ideally all use
   // the same HdDriver and Hgi to share GPU resources.
   if (_gpuEnabled && _hgiDriver.driver.IsEmpty()) {
-    _hgi = Hgi::CreatePlatformDefaultHgi();
+    // Prefer Vulkan if it's available.
+    _hgi = Hgi::CreateNamedHgi(HgiTokens->Vulkan);
+    if (!_hgi) {
+      // Fall back to the platform default if Vulkan is unavailable.
+      _hgi = Hgi::CreatePlatformDefaultHgi();
+    }
     _hgiDriver.name = HgiTokens->renderDriver;
     _hgiDriver.driver = VtValue(_hgi.get());
   }
