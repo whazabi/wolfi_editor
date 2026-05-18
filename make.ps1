@@ -7,10 +7,6 @@ param(
     [string]$BuildDir = "build",
 
     [string]$Preset = "",
-
-    [string]$RendererRoot = "C:/Users/whazabi/git/whazabi_renderer",
-
-    [string]$HdWolfiPluginRoot = "C:\Users\SimSt\git\wolfi_editor\build\vcpkg_installed\x64-windows\plugin\usd"
 )
 
 if (-not $IsWindows) {
@@ -19,7 +15,7 @@ if (-not $IsWindows) {
 }
 
 function Show-Help {
-    Write-Host "=== wolfi-gui Build Script ===" -ForegroundColor Green
+    Write-Host "=== wolfi-editor Build Script ===" -ForegroundColor Green
     Write-Host ""
     Write-Host "Targets:"
     Write-Host "  all (default)  - Configure and build"
@@ -30,7 +26,7 @@ function Show-Help {
     Write-Host "  debug          - Build Debug configuration"
     Write-Host "  release        - Build Release configuration"
     Write-Host "  install        - Install the project"
-    Write-Host "  run            - Build and run wolfi-gui"
+    Write-Host "  run            - Build and run wolfi-editor"
     Write-Host "  info           - Print detected environment"
     Write-Host "  help           - Show this message"
     Write-Host ""
@@ -38,8 +34,6 @@ function Show-Help {
     Write-Host "  -Config Debug|Release"
     Write-Host "  -BuildDir <dir>"
     Write-Host "  -Preset <name>"
-    Write-Host "  -RendererRoot <path>"
-    Write-Host "  -HdWolfiPluginRoot <path>"
     Write-Host ""
     Write-Host "Generator: Ninja (preferred) or Visual Studio Build Tools 2026 (fallback)"
     Write-Host ""
@@ -213,12 +207,12 @@ function Get-CMakeGenerator {
 
 function Get-RunExecutablePath {
     $candidates = @(
-        (Join-Path $BuildDir "default\Debug\wolfi-gui.exe"),
-        (Join-Path $BuildDir "default\Release\wolfi-gui.exe"),
-        (Join-Path $BuildDir "default\wolfi-gui.exe"),
-        (Join-Path $BuildDir "wolfi-gui.exe"),
-        (Join-Path $BuildDir "Debug\wolfi-gui.exe"),
-        (Join-Path $BuildDir "Release\wolfi-gui.exe")
+        (Join-Path $BuildDir "default\Debug\wolfi-editor.exe"),
+        (Join-Path $BuildDir "default\Release\wolfi-editor.exe"),
+        (Join-Path $BuildDir "default\wolfi-editor.exe"),
+        (Join-Path $BuildDir "wolfi-editor.exe"),
+        (Join-Path $BuildDir "Debug\wolfi-editor.exe"),
+        (Join-Path $BuildDir "Release\wolfi-editor.exe")
     )
 
     foreach ($candidate in $candidates) {
@@ -247,7 +241,7 @@ function Invoke-Configure {
         return
     }
 
-    Write-Host "Configuring wolfi-gui..." -ForegroundColor Green
+    Write-Host "Configuring wolfi-editor..." -ForegroundColor Green
     Write-Host "Generator: $($generatorInfo.Generator)" -ForegroundColor Yellow
     if ($toolchainFile) {
         Write-Host "Toolchain: $toolchainFile" -ForegroundColor Yellow
@@ -269,14 +263,6 @@ function Invoke-Configure {
         $cmakeArgs += "-DCMAKE_BUILD_TYPE=$Config"
     }
 
-    if ($RendererRoot) {
-        $cmakeArgs += "-DWOLFI_GUI_WHAZABI_RENDERER_ROOT=$RendererRoot"
-    }
-
-    if ($HdWolfiPluginRoot) {
-        $cmakeArgs += "-DWOLFI_GUI_HDWOLFI_PLUGIN_ROOT=$HdWolfiPluginRoot"
-    }
-
     $cmakeArgs += "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
 
     & cmake @cmakeArgs
@@ -293,7 +279,7 @@ function Invoke-Build {
         cmake --build --preset $Preset
     } else {
         $generatorInfo = Get-CMakeGenerator
-        Write-Host "Building wolfi-gui ($Config)..." -ForegroundColor Green
+        Write-Host "Building wolfi-editor ($Config)..." -ForegroundColor Green
         if ($generatorInfo.MultiConfig) {
             cmake --build $BuildDir --config $Config
         } else {
@@ -335,11 +321,13 @@ function Invoke-Run {
     Invoke-Build
     $exePath = Get-RunExecutablePath
     if (-not $exePath) {
-        throw "Could not locate wolfi-gui executable under '$BuildDir'"
+        throw "Could not locate wolfi-editor executable under '$BuildDir'"
     }
 
-    $env:HGI_ENABLE_VULKAN = "1"
-    $env:PXR_PLUGINPATH_NAME = "C:\Users\SimSt\git\wolfi_editor\build\vcpkg_installed\x64-windows\plugin\usd"
+    $localUsdPluginPath = Join-Path $BuildDir "usd"
+    if (Test-Path $localUsdPluginPath) {
+        $env:PXR_PLUGINPATH_NAME = (Resolve-Path $localUsdPluginPath).Path
+    }
 
     Write-Host "Running $exePath" -ForegroundColor Green
     & $exePath
@@ -356,8 +344,6 @@ function Show-Info {
     Write-Host "BuildDir: $BuildDir"
     Write-Host "Preset: $Preset"
     Write-Host "Generator: $($generatorInfo.Generator)"
-    Write-Host "RendererRoot: $RendererRoot"
-    Write-Host "HdWolfiPluginRoot: $HdWolfiPluginRoot"
     Write-Host "VS Build Tools: $(if ($vsBuildTools) { $vsBuildTools } else { '<not found>' })"
     Write-Host "Compiler in PATH: $hasCompilerInPath"
     Write-Host "VCPKG_ROOT: $(if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { '<not set>' })"

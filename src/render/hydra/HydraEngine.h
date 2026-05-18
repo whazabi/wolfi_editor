@@ -808,7 +808,7 @@ class WolfiHydraEngine {
 
   SdfPath _GetInstancerForPrim(const SdfPath& sceneIndexPath) const;
 
-  // Note that we'll only ever use one of _sceneIndex/_sceneDelegate
+  // Note that we'll only ever use one of _sceneIndex
   // at a time.
   UsdImagingStageSceneIndexRefPtr _stageSceneIndex;
   HdNoticeBatchingSceneIndexRefPtr _postInstancingNoticeBatchingSceneIndex;
@@ -825,7 +825,6 @@ class WolfiHydraEngine {
   HdSceneIndexBaseRefPtr _terminalSceneIndex;
 
   /* Hydra 1.0 */
-  std::unique_ptr<UsdImagingDelegate> _sceneDelegate;
   std::unique_ptr<HdEngine> _engine;
 
   bool _allowAsynchronousSceneProcessing = false;
