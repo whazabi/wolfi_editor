@@ -312,7 +312,7 @@ WolfiHydraEngine::WolfiHydraEngine(const SdfPath& rootPath,
     _gpuEnabled = true;
   }
 
-  // _renderIndex, _taskController, and _sceneDelegate/_sceneIndex
+  // _renderIndex, _taskController, and _sceneIndex
   // are initialized by the plugin system.
   if (!SetRendererPlugin(!rendererPluginId.IsEmpty() ? rendererPluginId : _GetDefaultRendererPluginId())) {
     TF_CODING_ERROR("No renderer plugins found!");
@@ -330,12 +330,6 @@ void WolfiHydraEngine::_DestroyHydraObjects()
 
     _engine = nullptr;
     _taskController = nullptr;
-  }
-
-  {
-    TRACE_SCOPE("Destroy UsdImaging delegate");
-
-    _sceneDelegate = nullptr;
   }
 
   // We are not removing _usdImagingFinalSceneIndex from _renderIndex or

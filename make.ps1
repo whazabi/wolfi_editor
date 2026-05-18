@@ -6,7 +6,7 @@ param(
 
     [string]$BuildDir = "build",
 
-    [string]$Preset = "",
+    [string]$Preset = ""
 )
 
 if (-not $IsWindows) {
