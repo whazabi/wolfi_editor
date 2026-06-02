@@ -32,7 +32,7 @@ class View {
   std::vector<Panel*> GetActivePanels();
   void CollectActivePanels(std::vector<Panel*>& out);
   void CollectActivePanels(std::vector<const Panel*>& out) const;
-  void UpdateLayout(const PanelBounds& bounds);
+  void UpdateLayout(const VkRect2D& bounds);
   std::array<View*, 2> Split(SplitDirection direction, float ratio = 0.5f);
   bool CollapseToLeaf();
   bool SetSplitRatio(float ratio);
@@ -46,7 +46,7 @@ class View {
       return false;
     }
 
-    const PanelBounds bounds = _panel != nullptr ? _panel->GetBounds() : PanelBounds{};
+    const VkRect2D bounds = _panel != nullptr ? _panel->GetBounds() : VkRect2D{};
 
     auto panel = std::make_unique<TPanel>(std::forward<TArgs>(args)...);
     panel->SetBounds(bounds);

@@ -11,10 +11,9 @@ constexpr float kDefaultSplitRatio = 0.5f;
 constexpr float kMinSplitRatio = 0.05f;
 constexpr float kMaxSplitRatio = 0.95f;
 
-int ComputePrimaryExtent(int extent, float ratio)
+uint32_t ComputePrimaryExtent(uint32_t extent, float ratio)
 {
-  const int safeExtent = std::max(extent, 0);
-  return std::clamp(static_cast<int>(std::lround(static_cast<float>(safeExtent) * ratio)), 0, safeExtent);
+  return std::clamp(static_cast<uint32_t>(std::lround(static_cast<float>(extent) * ratio)), 0u, extent);
 }
 
 }  // namespace
@@ -55,11 +54,12 @@ const Panel* View::GetPanel() const
 
 bool View::ContainsPoint(double cursorX, double cursorY) const
 {
-  const PanelBounds bounds = IsLeaf() && _panel != nullptr ? _panel->GetBounds() : PanelBounds{};
+  const VkRect2D bounds = IsLeaf() && _panel != nullptr ? _panel->GetBounds() : VkRect2D{};
 
-  return cursorX >= static_cast<double>(bounds.x) && cursorY >= static_cast<double>(bounds.y) &&
-         cursorX < static_cast<double>(bounds.x + bounds.width) &&
-         cursorY < static_cast<double>(bounds.y + bounds.height);
+  return cursorX >= static_cast<double>(bounds.offset.x) &&
+         cursorY >= static_cast<double>(bounds.offset.y) &&
+         cursorX < static_cast<double>(bounds.offset.x) + static_cast<double>(bounds.extent.width) &&
+         cursorY < static_cast<double>(bounds.offset.y) + static_cast<double>(bounds.extent.height);
 }
 
 View* View::FindViewAt(double cursorX, double cursorY)
@@ -143,7 +143,7 @@ void View::CollectActivePanels(std::vector<const Panel*>& out) const
   }
 }
 
-void View::UpdateLayout(const PanelBounds& bounds)
+void View::UpdateLayout(const VkRect2D& bounds)
 {
   if (IsLeaf()) {
     if (_panel == nullptr) {
@@ -157,19 +157,25 @@ void View::UpdateLayout(const PanelBounds& bounds)
   _EnsureSplitInvariant();
 
   if (_splitDirection == SplitDirection::Vertical) {
-    const int firstWidth = ComputePrimaryExtent(bounds.width, _splitRatio);
-    const int secondWidth = std::max(bounds.width - firstWidth, 0);
+    const uint32_t firstWidth = ComputePrimaryExtent(bounds.extent.width, _splitRatio);
+    const uint32_t secondWidth = bounds.extent.width - firstWidth;
 
-    _firstChild->UpdateLayout(PanelBounds{bounds.x, bounds.y, firstWidth, bounds.height});
-    _secondChild->UpdateLayout(PanelBounds{bounds.x + firstWidth, bounds.y, secondWidth, bounds.height});
+    _firstChild->UpdateLayout(VkRect2D{{bounds.offset.x, bounds.offset.y}, {firstWidth, bounds.extent.height}});
+    _secondChild->UpdateLayout(VkRect2D{
+        {bounds.offset.x + static_cast<int32_t>(firstWidth), bounds.offset.y},
+        {secondWidth, bounds.extent.height},
+    });
     return;
   }
 
-  const int firstHeight = ComputePrimaryExtent(bounds.height, _splitRatio);
-  const int secondHeight = std::max(bounds.height - firstHeight, 0);
+  const uint32_t firstHeight = ComputePrimaryExtent(bounds.extent.height, _splitRatio);
+  const uint32_t secondHeight = bounds.extent.height - firstHeight;
 
-  _firstChild->UpdateLayout(PanelBounds{bounds.x, bounds.y, bounds.width, firstHeight});
-  _secondChild->UpdateLayout(PanelBounds{bounds.x, bounds.y + firstHeight, bounds.width, secondHeight});
+  _firstChild->UpdateLayout(VkRect2D{{bounds.offset.x, bounds.offset.y}, {bounds.extent.width, firstHeight}});
+  _secondChild->UpdateLayout(VkRect2D{
+      {bounds.offset.x, bounds.offset.y + static_cast<int32_t>(firstHeight)},
+      {bounds.extent.width, secondHeight},
+  });
 }
 
 std::array<View*, 2> View::Split(SplitDirection direction, float ratio)

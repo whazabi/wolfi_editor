@@ -23,23 +23,28 @@ class Viewport : public Panel {
   std::function<void(pxr::UsdStageRefPtr)> onStageLoaded;
 
   void SetStage(pxr::UsdStageRefPtr stage) override;
-  void ReleaseCanvas() override;
-  void OnCanvasReady(render::VulkanContext& context) override;
+  void ReleaseRenderResources(render::VulkanDevice& device) override;
+  void OnRenderResourcesReady(render::VulkanDevice& device) override;
+  void RenderContent(render::VulkanDevice& device) override;
+  void RecordRenderCommands(render::VulkanDevice& device) override;
   void Draw() override;
   void OnCursorPos(double x, double y) override;
   void OnMouseButton(int button, int action) override;
 
  private:
-  void _EnsureEngine();
+  void _EnsureEngine(render::VulkanDevice* device = nullptr);
   void _RefreshRendererButtonLabel();
   void _PopulateRendererButton();
   void _LayoutControls();
-  [[nodiscard]] float _GetCanvasContentScale() const;
 
   Button _openButton;
   DropdownButton _rendererButton;
   std::vector<std::string> _rendererPluginIds;
   std::unique_ptr<hydra::WolfiHydraEngine> _hydraEngine;
+  VkDescriptorSet _hydraDescriptorSet = VK_NULL_HANDLE;
+  VkImage _hydraImage = VK_NULL_HANDLE;
+  VkImageLayout _hydraImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImageView _hydraImageView = VK_NULL_HANDLE;
 };
 
 }  // namespace wolfi::ui

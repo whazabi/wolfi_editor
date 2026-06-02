@@ -27,7 +27,7 @@ find_package(glm CONFIG REQUIRED)
 find_package(msdfgen CONFIG REQUIRED)
 find_package(pxr REQUIRED)
 
-foreach(hydra_target hd hdx usdImaging)
+foreach(hydra_target hd hdx hgiVulkan usdImaging)
     if(NOT TARGET ${hydra_target})
         message(FATAL_ERROR "Hydra rendering requires the USD target '${hydra_target}', but it was not exported by the configured pxr package.")
     endif()
@@ -102,10 +102,10 @@ add_executable(wolfi-editor
     src/app/Workspace.cpp
     src/app/EditorApplication.h
     src/app/Workspace.h
-    src/render/Canvas.cpp
-    src/render/Canvas.h
-    src/render/VulkanContext.cpp
-    src/render/VulkanContext.h
+    src/render/DrawCommands.h
+    src/render/Vma.cpp
+    src/render/VulkanDevice.cpp
+    src/render/VulkanDevice.h
     src/render/hydra/HydraEngine.cpp
     src/render/hydra/HydraEngine.h
     src/render/hydra/renderParams.h
@@ -138,12 +138,20 @@ target_compile_definitions(wolfi-editor PRIVATE
     WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
 )
 
+if(WIN32)
+    target_compile_definitions(wolfi-editor PRIVATE
+        VK_USE_PLATFORM_WIN32_KHR
+        WIN32_LEAN_AND_MEAN
+    )
+endif()
+
 target_link_libraries(wolfi-editor PRIVATE
     Vulkan::Vulkan
     glfw
     glm::glm
     hd
     hdx
+    hgiVulkan
     usdImaging
     ${WOLFI_MSDFGEN_LIBS}
     ${PXR_LIBRARIES}

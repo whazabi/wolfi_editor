@@ -100,8 +100,14 @@ void EditorApplication::_InitializeWindow()
 
   const int width = videoMode != nullptr ? videoMode->width : 1600;
   const int height = videoMode != nullptr ? videoMode->height : 900;
+  const int aspectRatio = width / height;
 
-  _window = glfwCreateWindow(1680, 1050, "WolfiKano", nullptr, nullptr);
+  if (aspectRatio > 16 / 9) {
+    _window = glfwCreateWindow(4 / 3 * height, 0.75f * height, "WolfiKano", nullptr, nullptr);
+  }
+  else {
+    _window = glfwCreateWindow(0.75f * width, 0.75f * height, "WolfiKano", nullptr, nullptr);
+  }
   if (_window == nullptr) {
     glfwTerminate();
     throw std::runtime_error("Failed to create GLFW window");
@@ -109,7 +115,8 @@ void EditorApplication::_InitializeWindow()
 
 #if defined(GLFW_EXPOSE_NATIVE_WIN32)
   HWND hwnd = glfwGetWin32Window(_window);
-  SetWindowLongPtr(hwnd, GWL_STYLE, GetWindowLongPtrA(hwnd, GWL_STYLE) & ~(WS_MAXIMIZEBOX | WS_MINIMIZEBOX));
+  SetWindowLongPtr(hwnd, GWL_STYLE, GetWindowLongPtrA(hwnd, GWL_STYLE));
+  
   _windowHandle = (void*)hwnd;
 #elif defined(GLFW_EXPOSE_NATIVE_X11)
   Display* display = glfwGetX11Display();

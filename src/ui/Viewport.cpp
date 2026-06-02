@@ -1,10 +1,18 @@
 #include "ui/Viewport.h"
-
-#include "render/Canvas.h"
+#include "logging/Logger.h"
+#include "render/VulkanDevice.h"
 #include "render/hydra/HydraEngine.h"
+#include "render/hydra/renderParams.h"
+
+#include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hgi/texture.h>
+#include <pxr/imaging/hgiVulkan/device.h>
+#include <pxr/imaging/hgiVulkan/texture.h>
 
 #if defined(_WIN32)
-#  define WIN32_LEAN_AND_MEAN
+#  if !defined(WIN32_LEAN_AND_MEAN)
+#    define WIN32_LEAN_AND_MEAN
+#  endif
 #  include <Windows.h>
 #  include <shobjidl.h>
 #elif defined(__linux__) || defined(__unix__)
@@ -129,39 +137,99 @@ Viewport::~Viewport() = default;
 
 void Viewport::SetStage(pxr::UsdStageRefPtr stage)
 {
+  wolfi::logging::Logger::Log("Setting stage in viewport");
   _stage = std::move(stage);
-  _EnsureEngine();
 }
 
-void Viewport::ReleaseCanvas()
+void Viewport::ReleaseRenderResources(render::VulkanDevice& device)
 {
+  if (_hydraDescriptorSet != VK_NULL_HANDLE) {
+    device.FreeDescriptorSet(_hydraDescriptorSet);
+    _hydraDescriptorSet = VK_NULL_HANDLE;
+  }
+  _hydraImage = VK_NULL_HANDLE;
+  _hydraImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  _hydraImageView = VK_NULL_HANDLE;
   _hydraEngine.reset();
-  Panel::ReleaseCanvas();
+  Panel::ReleaseRenderResources(device);
 }
 
-void Viewport::OnCanvasReady(render::VulkanContext&)
+void Viewport::OnRenderResourcesReady(render::VulkanDevice& device)
 {
-  _EnsureEngine();
+  wolfi::logging::Logger::Log("Viewport render resources are ready");
+  _EnsureEngine(&device);
+  if (_hydraEngine != nullptr) {
+    _hydraEngine->SetRenderBufferSize(pxr::GfVec2i(static_cast<int>(std::max(_bounds.extent.width, 1u)),
+                                                   static_cast<int>(std::max(_bounds.extent.height, 1u))));
+  }
+}
+
+void Viewport::RenderContent(render::VulkanDevice& device)
+{
+  _EnsureEngine(&device);
+  if (_hydraEngine == nullptr || _stage == nullptr || device.GetHgi() == nullptr) {
+    return;
+  }
+
+  const uint32_t width = std::max(_bounds.extent.width, 1u);
+  const uint32_t height = std::max(_bounds.extent.height, 1u);
+
+  _hydraEngine->SetRenderBufferSize(pxr::GfVec2i(static_cast<int>(width), static_cast<int>(height)));
+  _hydraEngine->SetCameraState(pxr::GfMatrix4d(1.0), pxr::GfMatrix4d(1.0));
+
+  hydra::WolfiHydraRenderParams params;
+  params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
+  _hydraEngine->Render(_stage->GetPseudoRoot(), params);
+  device.GetHgiVulkan()->GetPrimaryDevice()->WaitForIdle();
+
+  pxr::HgiTextureHandle texture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->color);
+  if (!texture) {
+    return;
+  }
+
+  const auto* vulkanTexture = dynamic_cast<const pxr::HgiVulkanTexture*>(texture.Get());
+  if (vulkanTexture == nullptr) {
+    return;
+  }
+
+  _hydraImage = vulkanTexture->GetImage();
+  _hydraImageLayout = vulkanTexture->GetImageLayout();
+  _hydraImageView = vulkanTexture->GetImageView();
+
+  if (_hydraDescriptorSet == VK_NULL_HANDLE) {
+    _hydraDescriptorSet = device.AllocateSampledImageDescriptorSet();
+  }
+  device.UpdateSampledImageDescriptor(_hydraDescriptorSet, _hydraImageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  device.RecordImageBarrier(_hydraImage, _hydraImageLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  _hydraImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+}
+
+void Viewport::RecordRenderCommands(render::VulkanDevice& device)
+{
+  if (_hydraDescriptorSet != VK_NULL_HANDLE && _hydraImage != VK_NULL_HANDLE) {
+    device.RecordBlitImage(GetCommandBuffer(),
+                           _hydraDescriptorSet,
+                           static_cast<float>(std::max(_bounds.extent.width, 1u)),
+                           static_cast<float>(std::max(_bounds.extent.height, 1u)));
+  }
+
+  Panel::RecordRenderCommands(device);
 }
 
 void Viewport::Draw()
 {
   Panel::Draw();
 
-  if (_canvas == nullptr) {
-    return;
-  }
-
   _LayoutControls();
-  _openButton.Draw(*_canvas);
-  _rendererButton.Draw(*_canvas);
+  _openButton.Draw(*this);
+  _rendererButton.Draw(*this);
 }
 
 void Viewport::OnCursorPos(double x, double y)
 {
-  const float canvasScale = _GetCanvasContentScale();
-  const float localX = (static_cast<float>(x) - static_cast<float>(_bounds.x)) / canvasScale;
-  const float localY = (static_cast<float>(y) - static_cast<float>(_bounds.y)) / canvasScale;
+  const float scale = std::max(GetContentScale(), 1.0f);
+  const float localX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
+  const float localY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
   _LayoutControls();
   _openButton.OnCursorPos(localX, localY);
   _rendererButton.OnCursorPos(localX, localY);
@@ -176,13 +244,19 @@ void Viewport::OnMouseButton(int button, int action)
   }
 }
 
-void Viewport::_EnsureEngine()
+void Viewport::_EnsureEngine(render::VulkanDevice* device)
 {
   if (_hydraEngine != nullptr) {
     return;
   }
+  if (device == nullptr || device->GetHgi() == nullptr) {
+    return;
+  }
 
-  _hydraEngine = std::make_unique<hydra::WolfiHydraEngine>(pxr::TfToken());
+  wolfi::logging::Logger::Log("Creating Hydra engine");
+  _hydraEngine = std::make_unique<hydra::WolfiHydraEngine>(
+      pxr::TfToken(), device->GetHgi());
+  wolfi::logging::Logger::Log("Populating renderer plugin list");
   _PopulateRendererButton();
 }
 
@@ -235,18 +309,9 @@ void Viewport::_PopulateRendererButton()
 
 void Viewport::_LayoutControls()
 {
-  const float width = _canvas != nullptr ? static_cast<float>(_canvas->GetWidth()) : static_cast<float>(_bounds.width);
+  const float width = GetContentWidth();
   _rendererButton.x = std::max(12.0f, width - _rendererButton.width - 12.0f);
   _rendererButton.y = 3.0f;
-}
-
-float Viewport::_GetCanvasContentScale() const
-{
-  if (_canvas == nullptr) {
-    return 1.0f;
-  }
-
-  return std::max(_canvas->GetContentScale(), 1.0f);
 }
 
 }  // namespace wolfi::ui

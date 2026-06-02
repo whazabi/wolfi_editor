@@ -276,12 +276,18 @@ WolfiHydraEngine::WolfiHydraEngine(const Parameters& params)
                        params.gpuEnabled,
                        params.displayUnloadedPrimsWithBounds,
                        params.allowAsynchronousSceneProcessing,
-                       params.enableUsdDrawModes)
+                       params.enableUsdDrawModes,
+                       params.externalHgi)
 {
 }
 
 WolfiHydraEngine::WolfiHydraEngine(const TfToken& rendererPluginId, const bool gpuEnabled)
     : WolfiHydraEngine(SdfPath::AbsoluteRootPath(), {}, {}, rendererPluginId, gpuEnabled)
+{
+}
+
+WolfiHydraEngine::WolfiHydraEngine(const TfToken& rendererPluginId, Hgi* externalHgi, const bool gpuEnabled)
+    : WolfiHydraEngine(SdfPath::AbsoluteRootPath(), {}, {}, rendererPluginId, gpuEnabled, false, false, true, externalHgi)
 {
 }
 
@@ -292,7 +298,8 @@ WolfiHydraEngine::WolfiHydraEngine(const SdfPath& rootPath,
                                    const bool gpuEnabled,
                                    const bool displayUnloadedPrimsWithBounds,
                                    const bool allowAsynchronousSceneProcessing,
-                                   const bool enableUsdDrawModes)
+                                   const bool enableUsdDrawModes,
+                                   Hgi* externalHgi)
     : _hgi(),
       _hgiDriver(HdDriver()),
       _displayUnloadedPrimsWithBounds(displayUnloadedPrimsWithBounds),
@@ -307,6 +314,11 @@ WolfiHydraEngine::WolfiHydraEngine(const SdfPath& rootPath,
       _allowAsynchronousSceneProcessing(allowAsynchronousSceneProcessing),
       _enableUsdDrawModes(enableUsdDrawModes)
 {
+  if (externalHgi != nullptr) {
+    _hgiDriver.name = HgiTokens->renderDriver;
+    _hgiDriver.driver = VtValue(externalHgi);
+  }
+
   if (!_gpuEnabled && _hgiDriver.name == HgiTokens->renderDriver && _hgiDriver.driver.IsHolding<Hgi*>()) {
     TF_WARN("Trying to share GPU resources while disabling the GPU.");
     _gpuEnabled = true;
@@ -1252,7 +1264,7 @@ bool WolfiHydraEngine::SetRendererPlugin(TfToken const& id)
 
   HdRendererCreateArgs rendererCreateArgs;
   rendererCreateArgs.gpuEnabled = _gpuEnabled;
-  rendererCreateArgs.hgi = _hgi.get();
+  rendererCreateArgs.hgi = _hgiDriver.driver.GetWithDefault<Hgi*>(_hgi.get());
 
   const TfToken resolvedId = id.IsEmpty() ? registry.GetDefaultPluginId(rendererCreateArgs) : id;
 
@@ -2044,6 +2056,9 @@ Hgi* WolfiHydraEngine::GetHgi()
     return nullptr;
   }
 
+  if (_hgiDriver.name == HgiTokens->renderDriver && _hgiDriver.driver.IsHolding<Hgi*>()) {
+    return _hgiDriver.driver.GetWithDefault<Hgi*>(nullptr);
+  }
   return _hgi.get();
 }
 

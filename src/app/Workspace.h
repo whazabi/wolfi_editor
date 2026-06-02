@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/VulkanContext.h"
+#include "render/VulkanDevice.h"
 #include "ui/Panel.h"
 #include "ui/View.h"
 
@@ -18,8 +18,8 @@ class Workspace {
   Workspace() = default;
   ~Workspace() = default;
 
-  void Init(GLFWwindow* window, int width = 0, int height = 0);
-  void Resize(int width, int height);
+  void Init(GLFWwindow* window, uint32_t width = 0, uint32_t height = 0);
+  void Resize(uint32_t width, uint32_t height);
   void Render();
   void ReleaseRenderResources();
   void OnCursorPos(double x, double y);
@@ -38,13 +38,14 @@ class Workspace {
   bool SwapViews(double firstCursorX, double firstCursorY, double secondCursorX, double secondCursorY);
 
  private:
-  void _UpdateLayout(int width, int height);
+  void _UpdateLayout(uint32_t width, uint32_t height);
   void _RebuildActivePanels();
+  void _ReleaseActivePanelRenderResources();
   [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);
 
   std::vector<ui::Panel*> _activePanels;
-  ui::PanelBounds _bounds{};
-  render::VulkanContext _vulkanContext;
+  VkRect2D _bounds{};
+  render::VulkanDevice _vulkanDevice;
   ui::View _viewStructure;
   ui::Panel* _pointerPanel = nullptr;
   double _cursorX = 0.0;

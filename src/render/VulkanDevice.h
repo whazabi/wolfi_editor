@@ -1,26 +1,37 @@
 #pragma once
 
-#include "render/Canvas.h"
+#include "render/DrawCommands.h"
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#if defined(_WIN32)
+#  if !defined(WIN32_LEAN_AND_MEAN)
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#    define VK_USE_PLATFORM_WIN32_KHR
+#  endif
+#  include <Windows.h>
+#  if defined(DrawText)
+#    undef DrawText
+#  endif
+#endif
+
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
-namespace wolfi::ui {
-class Panel;
-struct PanelBounds;
-}  // namespace wolfi::ui
+#include <pxr/imaging/hgiVulkan/hgi.h>
 
 namespace wolfi::render {
 
-class VulkanContext {
+class VulkanDevice {
  public:
-  VulkanContext() = default;
-  ~VulkanContext();
+  VulkanDevice() = default;
+  ~VulkanDevice();
 
   void Initialize(GLFWwindow* window,
                   const std::filesystem::path& shaderDirectory,
@@ -30,29 +41,48 @@ class VulkanContext {
   void Shutdown();
 
   [[nodiscard]] bool BeginFrame();
-  void RenderCanvas(Canvas& canvas);
-  void BeginCompositePass();
-  void ComposeCanvas(const Canvas& canvas, const wolfi::ui::PanelBounds& panelBounds);
+  void BeginRendering();
+  void EndRendering();
   void EndFrame();
   void Resize(uint32_t width, uint32_t height);
 
-  void EnsureCanvasResources(Canvas& canvas, uint32_t width, uint32_t height);
-  void DestroyCanvasResources(Canvas& canvas);
-  void CreatePixelTransferableImage(uint32_t width,
-                                    uint32_t height,
-                                    VkImage& image,
-                                    VkDeviceMemory& memory,
-                                    VkImageView& imageView);
-  void DestroyPixelTransferableImage(VkImage& image, VkDeviceMemory& memory, VkImageView& imageView);
-  [[nodiscard]] VkDescriptorSet CreateSampledImageDescriptorSet(VkImageView imageView);
-  void FreeDescriptorSet(VkDescriptorSet& descriptorSet);
-  void UploadImagePixels(VkImage image,
-                         VkImageLayout& layout,
-                         const void* rgba8Pixels,
-                         uint32_t width,
-                         uint32_t height);
+  [[nodiscard]] VkCommandBuffer AllocateSecondaryCommandBuffer();
+  void FreeSecondaryCommandBuffer(VkCommandBuffer commandBuffer);
+  void BeginSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
+  void RecordPanelCommands(VkCommandBuffer commandBuffer,
+                           const std::vector<RectCommand>& rectCommands,
+                           const std::vector<TextCommand>& textCommands,
+                           const VkViewport& viewport,
+                           const VkRect2D& scissor) const;
+  void EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
+  void ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
+  [[nodiscard]] VkDescriptorSet AllocateSampledImageDescriptorSet() const;
+  void FreeDescriptorSet(VkDescriptorSet descriptorSet) const;
+  void UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
+                                    VkImageView imageView,
+                                    VkImageLayout imageLayout) const;
+  void RecordImageBarrier(VkCommandBuffer commandBuffer,
+                          VkImage image,
+                          VkImageLayout oldLayout,
+                          VkImageLayout newLayout) const;
+  void RecordImageBarrier(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) const;
+  void RecordBlitImage(VkCommandBuffer commandBuffer,
+                       VkDescriptorSet descriptorSet,
+                       float width,
+                       float height) const;
 
+  [[nodiscard]] VkInstance GetInstance() const { return _instance; }
+  [[nodiscard]] VkDevice GetDevice() const { return _device; }
+  [[nodiscard]] VkPhysicalDevice GetPhysicalDevice() const { return _physicalDevice; }
+  [[nodiscard]] uint32_t GetGfxQueueFamilyIndex() const { return _queueFamilies.graphicsFamily; }
+  [[nodiscard]] VmaAllocator GetAllocator() const { return _allocator; }
+  [[nodiscard]] VkSurfaceKHR GetSurface() const { return _surface; }
+  [[nodiscard]] VkSwapchainKHR GetSwapchain() const { return _swapchain; }
+  [[nodiscard]] VkCommandPool GetCommandPool() const { return _commandPool; }
+  [[nodiscard]] VkDescriptorPool GetDescriptorPool() const { return _descriptorPool; }
   [[nodiscard]] float GetContentScale() const { return _contentScale; }
+  [[nodiscard]] pxr::Hgi* GetHgi() const { return _hgi.get(); }
+  [[nodiscard]] pxr::HgiVulkan* GetHgiVulkan() const { return _hgi.get(); }
 
  private:
   struct QueueFamilyIndices {
@@ -91,7 +121,7 @@ class VulkanContext {
 
   struct FontAtlas {
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
     VkImageView imageView = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
     uint32_t width = 0;
@@ -118,22 +148,19 @@ class VulkanContext {
     float padding = 0.0f;
   };
 
-  struct ComposePushConstants {
+  struct BlitPushConstants {
     float rect[4];
     float targetSize[2];
     float padding[2];
   };
 
-  void _CreateInstance();
+  void _CreateHgi();
+  void _AdoptHgiDevice();
   void _CreateSurface();
-  void _PickPhysicalDevice();
-  void _CreateLogicalDevice();
+  void _VerifyPresentationSupport();
   void _CreateSwapchain(uint32_t width, uint32_t height);
   void _DestroySwapchain();
-  void _CreateSwapchainRenderPass();
-  void _CreatePanelRenderPass();
   void _CreateSwapchainImageViews();
-  void _CreateSwapchainFramebuffers();
   void _CreateCommandPool();
   void _CreateCommandBuffer();
   void _CreateSyncObjects();
@@ -162,13 +189,13 @@ class VulkanContext {
                     VkFormat format,
                     VkImageUsageFlags usage,
                     VkImage& image,
-                    VkDeviceMemory& memory) const;
+                    VmaAllocation& allocation) const;
   [[nodiscard]] VkImageView _CreateImageView(VkImage image, VkFormat format) const;
   void _CreateBuffer(VkDeviceSize size,
                      VkBufferUsageFlags usage,
                      VkMemoryPropertyFlags properties,
                      VkBuffer& buffer,
-                     VkDeviceMemory& memory) const;
+                     VmaAllocation& allocation) const;
   void _CopyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const;
   void _TransitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout, VkImageLayout newLayout) const;
   void _RecordImageBarrier(VkCommandBuffer commandBuffer,
@@ -177,21 +204,18 @@ class VulkanContext {
                            VkImageLayout newLayout) const;
   void _BeginSingleUseCommands(VkCommandBuffer& commandBuffer) const;
   void _EndSingleUseCommands(VkCommandBuffer commandBuffer) const;
-  void _BeginRenderPass(VkCommandBuffer commandBuffer,
-                        VkRenderPass renderPass,
-                        VkFramebuffer framebuffer,
-                        VkExtent2D extent,
-                        const VkClearColorValue& clearColor) const;
-  void _RecordRectDraw(VkCommandBuffer commandBuffer, const Canvas& canvas, const RectCommand& command) const;
-  void _RecordTextDraw(VkCommandBuffer commandBuffer, const Canvas& canvas, const TextCommand& command) const;
+  void _RecordRectDraw(VkCommandBuffer commandBuffer, const VkExtent2D& targetSize, const RectCommand& command) const;
+  void _RecordTextDraw(VkCommandBuffer commandBuffer, const VkExtent2D& targetSize, const TextCommand& command) const;
 
   GLFWwindow* _window = nullptr;
   std::filesystem::path _shaderDirectory;
   float _contentScale = 1.0f;
+  std::unique_ptr<pxr::HgiVulkan> _hgi;
   VkInstance _instance = VK_NULL_HANDLE;
   VkSurfaceKHR _surface = VK_NULL_HANDLE;
   VkPhysicalDevice _physicalDevice = VK_NULL_HANDLE;
   VkDevice _device = VK_NULL_HANDLE;
+  VmaAllocator _allocator = nullptr;
   VkQueue _graphicsQueue = VK_NULL_HANDLE;
   VkQueue _presentQueue = VK_NULL_HANDLE;
   QueueFamilyIndices _queueFamilies{};
@@ -201,20 +225,17 @@ class VulkanContext {
   VkExtent2D _swapchainExtent{};
   std::vector<VkImage> _swapchainImages;
   std::vector<VkImageView> _swapchainImageViews;
-  std::vector<VkFramebuffer> _swapchainFramebuffers;
 
-  VkRenderPass _swapchainRenderPass = VK_NULL_HANDLE;
-  VkRenderPass _panelRenderPass = VK_NULL_HANDLE;
   VkDescriptorPool _descriptorPool = VK_NULL_HANDLE;
   VkDescriptorSetLayout _sampledImageDescriptorSetLayout = VK_NULL_HANDLE;
   VkSampler _linearSampler = VK_NULL_HANDLE;
 
   VkPipelineLayout _rectPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout _textPipelineLayout = VK_NULL_HANDLE;
-  VkPipelineLayout _composePipelineLayout = VK_NULL_HANDLE;
+  VkPipelineLayout _blitPipelineLayout = VK_NULL_HANDLE;
   VkPipeline _rectPipeline = VK_NULL_HANDLE;
   VkPipeline _textPipeline = VK_NULL_HANDLE;
-  VkPipeline _composePipeline = VK_NULL_HANDLE;
+  VkPipeline _blitPipeline = VK_NULL_HANDLE;
 
   VkCommandPool _commandPool = VK_NULL_HANDLE;
   VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;
@@ -223,7 +244,8 @@ class VulkanContext {
 
   uint32_t _activeSwapchainImageIndex = 0;
   bool _frameBegun = false;
-  bool _compositePassBegun = false;
+  bool _renderingBegun = false;
 };
 
 }  // namespace wolfi::render
+

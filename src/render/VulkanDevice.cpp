@@ -1,5 +1,8 @@
-#include "render/VulkanContext.h"
-#include "ui/Panel.h"
+#include "render/VulkanDevice.h"
+
+#include <pxr/imaging/hgiVulkan/commandQueue.h>
+#include <pxr/imaging/hgiVulkan/device.h>
+#include <pxr/imaging/hgiVulkan/instance.h>
 
 #include <algorithm>
 #include <array>
@@ -7,7 +10,6 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
-#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -17,7 +19,6 @@
 namespace wolfi::render {
 namespace {
 
-constexpr std::array<const char*, 1> kRequiredDeviceExtensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 constexpr VkFormat kPanelColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
 void CheckVk(VkResult result, const char* message)
@@ -25,6 +26,21 @@ void CheckVk(VkResult result, const char* message)
   if (result != VK_SUCCESS) {
     throw std::runtime_error(message);
   }
+}
+
+bool DeviceSupportsExtension(VkPhysicalDevice physicalDevice, const char* extensionName)
+{
+  uint32_t extensionCount = 0;
+  CheckVk(vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, nullptr),
+          "Failed to enumerate Vulkan device extensions");
+
+  std::vector<VkExtensionProperties> extensions(extensionCount);
+  CheckVk(vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, extensions.data()),
+          "Failed to enumerate Vulkan device extensions");
+
+  return std::any_of(extensions.begin(), extensions.end(), [extensionName](const VkExtensionProperties& extension) {
+    return std::strcmp(extension.extensionName, extensionName) == 0;
+  });
 }
 
 std::vector<char> ReadBinaryFile(const std::filesystem::path& path)
@@ -52,12 +68,12 @@ float Clamp01(float value)
 
 }  // namespace
 
-VulkanContext::~VulkanContext()
+VulkanDevice::~VulkanDevice()
 {
   Shutdown();
 }
 
-void VulkanContext::Initialize(GLFWwindow* window,
+void VulkanDevice::Initialize(GLFWwindow* window,
                                const std::filesystem::path& shaderDirectory,
                                const std::filesystem::path& fontPath,
                                uint32_t width,
@@ -73,42 +89,37 @@ void VulkanContext::Initialize(GLFWwindow* window,
   glfwGetWindowContentScale(window, &scaleX, &scaleY);
   _contentScale = scaleX > scaleY ? scaleX : scaleY;
 
-  _CreateInstance();
+  _CreateHgi();
+  _AdoptHgiDevice();
   _CreateSurface();
-  _PickPhysicalDevice();
-  _CreateLogicalDevice();
+  _VerifyPresentationSupport();
   _CreateCommandPool();
   _CreateCommandBuffer();
   _CreateDescriptorPool();
   _CreateDescriptorSetLayout();
   _CreateSampler();
-  _CreatePanelRenderPass();
   _CreateSwapchain(width, height);
-  _CreateSwapchainRenderPass();
   _CreateSwapchainImageViews();
   _CreatePipelines();
-  _CreateSwapchainFramebuffers();
   _CreateSyncObjects();
   _LoadFontAtlas(fontPath);
 }
 
-void VulkanContext::Shutdown()
+void VulkanDevice::Shutdown()
 {
-  if (_device == VK_NULL_HANDLE) {
+  if (_device == VK_NULL_HANDLE && _hgi == nullptr) {
     _window = nullptr;
     return;
   }
 
-  vkDeviceWaitIdle(_device);
+  if (_device != VK_NULL_HANDLE) {
+    vkDeviceWaitIdle(_device);
+  }
 
   _DestroyFontAtlas();
   _DestroyPipelines();
   _DestroySwapchain();
 
-  if (_panelRenderPass != VK_NULL_HANDLE) {
-    vkDestroyRenderPass(_device, _panelRenderPass, nullptr);
-    _panelRenderPass = VK_NULL_HANDLE;
-  }
   if (_linearSampler != VK_NULL_HANDLE) {
     vkDestroySampler(_device, _linearSampler, nullptr);
     _linearSampler = VK_NULL_HANDLE;
@@ -139,28 +150,26 @@ void VulkanContext::Shutdown()
     _frameSync.inFlight = VK_NULL_HANDLE;
   }
 
-  vkDestroyDevice(_device, nullptr);
-  _device = VK_NULL_HANDLE;
-
   if (_surface != VK_NULL_HANDLE) {
     vkDestroySurfaceKHR(_instance, _surface, nullptr);
     _surface = VK_NULL_HANDLE;
   }
-  if (_instance != VK_NULL_HANDLE) {
-    vkDestroyInstance(_instance, nullptr);
-    _instance = VK_NULL_HANDLE;
-  }
 
+  _hgi.reset();
+
+  _instance = VK_NULL_HANDLE;
+  _device = VK_NULL_HANDLE;
   _physicalDevice = VK_NULL_HANDLE;
+  _allocator = nullptr;
   _graphicsQueue = VK_NULL_HANDLE;
   _presentQueue = VK_NULL_HANDLE;
   _frameBegun = false;
-  _compositePassBegun = false;
+  _renderingBegun = false;
   _contentScale = 1.0f;
   _window = nullptr;
 }
 
-bool VulkanContext::BeginFrame()
+bool VulkanDevice::BeginFrame()
 {
   if (_device == VK_NULL_HANDLE) {
     return false;
@@ -189,150 +198,63 @@ bool VulkanContext::BeginFrame()
   CheckVk(vkBeginCommandBuffer(_commandBuffer, &beginInfo), "Failed to begin command buffer");
 
   _frameBegun = true;
-  _compositePassBegun = false;
+  _renderingBegun = false;
   return true;
 }
 
-void VulkanContext::RenderCanvas(Canvas& canvas)
+void VulkanDevice::BeginRendering()
 {
-  if (!_frameBegun || canvas._framebuffer == VK_NULL_HANDLE) {
+  if (!_frameBegun || _renderingBegun) {
     return;
   }
 
-  if (canvas._usesExternalImage && canvas._rectCommands.empty() && canvas._textCommands.empty()) {
-    return;
-  }
+  _RecordImageBarrier(_commandBuffer,
+                      _swapchainImages[_activeSwapchainImageIndex],
+                      VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-  _RecordImageBarrier(
-      _commandBuffer, canvas._colorImage, canvas._currentLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  VkRenderingAttachmentInfo colorAttachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  colorAttachment.imageView = _swapchainImageViews[_activeSwapchainImageIndex];
+  colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  colorAttachment.clearValue.color = {{0.05f, 0.06f, 0.08f, 1.0f}};
 
-  VkClearColorValue clearColor{};
-  _BeginRenderPass(
-      _commandBuffer, _panelRenderPass, canvas._framebuffer, VkExtent2D{canvas._width, canvas._height}, clearColor);
+  VkRenderingInfo renderingInfo{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  renderingInfo.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+  renderingInfo.renderArea = {{0, 0}, _swapchainExtent};
+  renderingInfo.layerCount = 1;
+  renderingInfo.colorAttachmentCount = 1;
+  renderingInfo.pColorAttachments = &colorAttachment;
 
-  VkViewport viewport{};
-  viewport.width = static_cast<float>(canvas._width);
-  viewport.height = static_cast<float>(canvas._height);
-  viewport.maxDepth = 1.0f;
-  vkCmdSetViewport(_commandBuffer, 0, 1, &viewport);
-
-  VkRect2D scissor{};
-  scissor.extent = {canvas._width, canvas._height};
-  vkCmdSetScissor(_commandBuffer, 0, 1, &scissor);
-
-  if (!canvas._rectCommands.empty()) {
-    vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _rectPipeline);
-    for (const RectCommand& command : canvas._rectCommands) {
-      _RecordRectDraw(_commandBuffer, canvas, command);
-    }
-  }
-
-  if (!canvas._textCommands.empty()) {
-    vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _textPipeline);
-    vkCmdBindDescriptorSets(_commandBuffer,
-                            VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            _textPipelineLayout,
-                            0,
-                            1,
-                            &_fontAtlas.descriptorSet,
-                            0,
-                            nullptr);
-    for (const TextCommand& command : canvas._textCommands) {
-      _RecordTextDraw(_commandBuffer, canvas, command);
-    }
-  }
-
-  vkCmdEndRenderPass(_commandBuffer);
-  canvas._currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  vkCmdBeginRendering(_commandBuffer, &renderingInfo);
+  _renderingBegun = true;
 }
 
-void VulkanContext::BeginCompositePass()
+void VulkanDevice::EndRendering()
 {
-  if (!_frameBegun || _compositePassBegun) {
+  if (!_renderingBegun) {
     return;
   }
 
-  const VkClearColorValue clearColor{{0.05f, 0.06f, 0.08f, 1.0f}};
-  _BeginRenderPass(_commandBuffer,
-                   _swapchainRenderPass,
-                   _swapchainFramebuffers[_activeSwapchainImageIndex],
-                   _swapchainExtent,
-                   clearColor);
-
-  VkViewport viewport{};
-  viewport.width = static_cast<float>(_swapchainExtent.width);
-  viewport.height = static_cast<float>(_swapchainExtent.height);
-  viewport.maxDepth = 1.0f;
-  vkCmdSetViewport(_commandBuffer, 0, 1, &viewport);
-
-  VkRect2D scissor{};
-  scissor.extent = _swapchainExtent;
-  vkCmdSetScissor(_commandBuffer, 0, 1, &scissor);
-
-  _compositePassBegun = true;
+  vkCmdEndRendering(_commandBuffer);
+  _RecordImageBarrier(_commandBuffer,
+                      _swapchainImages[_activeSwapchainImageIndex],
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+  _renderingBegun = false;
 }
 
-void VulkanContext::ComposeCanvas(const Canvas& canvas, const wolfi::ui::PanelBounds& panelBounds)
-{
-  if (!_compositePassBegun) {
-    return;
-  }
-
-  const auto drawDescriptor = [&](VkDescriptorSet descriptorSet) {
-    if (descriptorSet == VK_NULL_HANDLE) {
-      return;
-    }
-
-    vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _composePipeline);
-    vkCmdBindDescriptorSets(_commandBuffer,
-                            VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            _composePipelineLayout,
-                            0,
-                            1,
-                            &descriptorSet,
-                            0,
-                            nullptr);
-
-    ComposePushConstants pushConstants{};
-    pushConstants.rect[0] = static_cast<float>(panelBounds.x);
-    pushConstants.rect[1] = static_cast<float>(panelBounds.y);
-    pushConstants.rect[2] = static_cast<float>(panelBounds.width);
-    pushConstants.rect[3] = static_cast<float>(panelBounds.height);
-    pushConstants.targetSize[0] = static_cast<float>(_swapchainExtent.width);
-    pushConstants.targetSize[1] = static_cast<float>(_swapchainExtent.height);
-
-    vkCmdPushConstants(_commandBuffer,
-                       _composePipelineLayout,
-                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                       0,
-                       static_cast<uint32_t>(sizeof(ComposePushConstants)),
-                       &pushConstants);
-    vkCmdDraw(_commandBuffer, 6, 1, 0, 0);
-  };
-
-  if (canvas._usesExternalImage) {
-    drawDescriptor(canvas._descriptorSet);
-    if (!canvas._rectCommands.empty() || !canvas._textCommands.empty()) {
-      drawDescriptor(canvas._ownedDescriptorSet);
-    }
-    return;
-  }
-
-  drawDescriptor(canvas._descriptorSet);
-}
-
-void VulkanContext::EndFrame()
+void VulkanDevice::EndFrame()
 {
   if (!_frameBegun) {
     return;
   }
 
-  if (!_compositePassBegun) {
-    BeginCompositePass();
+  if (_renderingBegun) {
+    EndRendering();
   }
 
-  vkCmdEndRenderPass(_commandBuffer);
-  _compositePassBegun = false;
   CheckVk(vkEndCommandBuffer(_commandBuffer), "Failed to end command buffer");
 
   const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -370,7 +292,7 @@ void VulkanContext::EndFrame()
   _frameBegun = false;
 }
 
-void VulkanContext::Resize(uint32_t width, uint32_t height)
+void VulkanDevice::Resize(uint32_t width, uint32_t height)
 {
   if (_device == VK_NULL_HANDLE || width == 0 || height == 0) {
     return;
@@ -379,167 +301,113 @@ void VulkanContext::Resize(uint32_t width, uint32_t height)
   _RecreateSwapchain(width, height);
 }
 
-void VulkanContext::EnsureCanvasResources(Canvas& canvas, uint32_t width, uint32_t height)
+VkCommandBuffer VulkanDevice::AllocateSecondaryCommandBuffer()
 {
-  width = std::max(width, 1u);
-  height = std::max(height, 1u);
-
-  if (canvas._context == this && canvas._width == width && canvas._height == height &&
-      canvas._framebuffer != VK_NULL_HANDLE)
-  {
-    return;
-  }
-
-  DestroyCanvasResources(canvas);
-
-  canvas._context = this;
-  canvas._width = width;
-  canvas._height = height;
-
-  _CreateImage(width,
-               height,
-               kPanelColorFormat,
-               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-               canvas._colorImage,
-               canvas._colorImageMemory);
-  canvas._colorImageView = _CreateImageView(canvas._colorImage, kPanelColorFormat);
-
-  VkFramebufferCreateInfo framebufferInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-  framebufferInfo.renderPass = _panelRenderPass;
-  framebufferInfo.attachmentCount = 1;
-  framebufferInfo.pAttachments = &canvas._colorImageView;
-  framebufferInfo.width = width;
-  framebufferInfo.height = height;
-  framebufferInfo.layers = 1;
-  CheckVk(vkCreateFramebuffer(_device, &framebufferInfo, nullptr, &canvas._framebuffer),
-          "Failed to create panel framebuffer");
-
-  VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-  allocateInfo.descriptorPool = _descriptorPool;
-  allocateInfo.descriptorSetCount = 1;
-  allocateInfo.pSetLayouts = &_sampledImageDescriptorSetLayout;
-  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &canvas._ownedDescriptorSet),
-          "Failed to allocate panel descriptor set");
-  canvas._descriptorSet = canvas._ownedDescriptorSet;
-
-  VkDescriptorImageInfo imageInfo{};
-  imageInfo.sampler = _linearSampler;
-  imageInfo.imageView = canvas._colorImageView;
-  imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-  VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  write.dstSet = canvas._ownedDescriptorSet;
-  write.dstBinding = 0;
-  write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  write.pImageInfo = &imageInfo;
-  vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
-
-  canvas._currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+  VkCommandBufferAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  allocateInfo.commandPool = _commandPool;
+  allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+  allocateInfo.commandBufferCount = 1;
+  CheckVk(vkAllocateCommandBuffers(_device, &allocateInfo, &commandBuffer),
+          "Failed to allocate panel command buffer");
+  return commandBuffer;
 }
 
-void VulkanContext::DestroyCanvasResources(Canvas& canvas)
+void VulkanDevice::FreeSecondaryCommandBuffer(VkCommandBuffer commandBuffer)
 {
-  if (_device == VK_NULL_HANDLE) {
-    canvas._context = nullptr;
-    canvas._width = 0;
-    canvas._height = 0;
-    canvas._ownedDescriptorSet = VK_NULL_HANDLE;
-    canvas._descriptorSet = VK_NULL_HANDLE;
-    canvas._externalImage = VK_NULL_HANDLE;
-    canvas._externalImageView = VK_NULL_HANDLE;
-    canvas._usesExternalImage = false;
-    canvas._currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    return;
-  }
-
-  if (canvas._ownedDescriptorSet != VK_NULL_HANDLE) {
-    vkFreeDescriptorSets(_device, _descriptorPool, 1, &canvas._ownedDescriptorSet);
-    canvas._ownedDescriptorSet = VK_NULL_HANDLE;
-  }
-  canvas._descriptorSet = VK_NULL_HANDLE;
-
-  if (canvas._framebuffer != VK_NULL_HANDLE) {
-    vkDestroyFramebuffer(_device, canvas._framebuffer, nullptr);
-    canvas._framebuffer = VK_NULL_HANDLE;
-  }
-  if (canvas._colorImageView != VK_NULL_HANDLE) {
-    vkDestroyImageView(_device, canvas._colorImageView, nullptr);
-    canvas._colorImageView = VK_NULL_HANDLE;
-  }
-  if (canvas._colorImage != VK_NULL_HANDLE) {
-    vkDestroyImage(_device, canvas._colorImage, nullptr);
-    canvas._colorImage = VK_NULL_HANDLE;
-  }
-  if (canvas._colorImageMemory != VK_NULL_HANDLE) {
-    vkFreeMemory(_device, canvas._colorImageMemory, nullptr);
-    canvas._colorImageMemory = VK_NULL_HANDLE;
-  }
-
-  canvas._context = nullptr;
-  canvas._width = 0;
-  canvas._height = 0;
-  canvas._externalImage = VK_NULL_HANDLE;
-  canvas._externalImageView = VK_NULL_HANDLE;
-  canvas._usesExternalImage = false;
-  canvas._currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-}
-
-void VulkanContext::CreatePixelTransferableImage(uint32_t width,
-                                                 uint32_t height,
-                                                 VkImage& image,
-                                                 VkDeviceMemory& memory,
-                                                 VkImageView& imageView)
-{
-  width = std::max(width, 1u);
-  height = std::max(height, 1u);
-
-  _CreateImage(width,
-               height,
-               kPanelColorFormat,
-               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-               image,
-               memory);
-  imageView = _CreateImageView(image, kPanelColorFormat);
-}
-
-void VulkanContext::DestroyPixelTransferableImage(VkImage& image, VkDeviceMemory& memory, VkImageView& imageView)
-{
-  if (_device == VK_NULL_HANDLE) {
-    image = VK_NULL_HANDLE;
-    memory = VK_NULL_HANDLE;
-    imageView = VK_NULL_HANDLE;
-    return;
-  }
-
-  if (imageView != VK_NULL_HANDLE) {
-    vkDestroyImageView(_device, imageView, nullptr);
-    imageView = VK_NULL_HANDLE;
-  }
-  if (image != VK_NULL_HANDLE) {
-    vkDestroyImage(_device, image, nullptr);
-    image = VK_NULL_HANDLE;
-  }
-  if (memory != VK_NULL_HANDLE) {
-    vkFreeMemory(_device, memory, nullptr);
-    memory = VK_NULL_HANDLE;
+  if (_device != VK_NULL_HANDLE && _commandPool != VK_NULL_HANDLE && commandBuffer != VK_NULL_HANDLE) {
+    vkFreeCommandBuffers(_device, _commandPool, 1, &commandBuffer);
   }
 }
 
-VkDescriptorSet VulkanContext::CreateSampledImageDescriptorSet(VkImageView imageView)
+void VulkanDevice::BeginSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const
+{
+  VkCommandBufferInheritanceRenderingInfo inheritanceRendering{
+      VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO};
+  inheritanceRendering.colorAttachmentCount = 1;
+  inheritanceRendering.pColorAttachmentFormats = &_swapchainImageFormat;
+  inheritanceRendering.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+  VkCommandBufferInheritanceInfo inheritance{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+  inheritance.pNext = &inheritanceRendering;
+
+  VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+  beginInfo.pInheritanceInfo = &inheritance;
+  CheckVk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "Failed to begin panel command buffer");
+}
+
+void VulkanDevice::RecordPanelCommands(VkCommandBuffer commandBuffer,
+                                       const std::vector<RectCommand>& rectCommands,
+                                       const std::vector<TextCommand>& textCommands,
+                                       const VkViewport& viewport,
+                                       const VkRect2D& scissor) const
+{
+  vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+  vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+  const VkExtent2D targetSize{std::max(scissor.extent.width, 1u), std::max(scissor.extent.height, 1u)};
+
+  if (!rectCommands.empty()) {
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _rectPipeline);
+    for (const RectCommand& command : rectCommands) {
+      _RecordRectDraw(commandBuffer, targetSize, command);
+    }
+  }
+
+  if (!textCommands.empty()) {
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _textPipeline);
+    vkCmdBindDescriptorSets(commandBuffer,
+                            VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            _textPipelineLayout,
+                            0,
+                            1,
+                            &_fontAtlas.descriptorSet,
+                            0,
+                            nullptr);
+    for (const TextCommand& command : textCommands) {
+      _RecordTextDraw(commandBuffer, targetSize, command);
+    }
+  }
+}
+
+void VulkanDevice::EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const
+{
+  CheckVk(vkEndCommandBuffer(commandBuffer), "Failed to end panel command buffer");
+}
+
+void VulkanDevice::ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const
+{
+  vkCmdExecuteCommands(_commandBuffer, 1, &commandBuffer);
+}
+
+VkDescriptorSet VulkanDevice::AllocateSampledImageDescriptorSet() const
 {
   VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
-
   VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   allocateInfo.descriptorPool = _descriptorPool;
   allocateInfo.descriptorSetCount = 1;
   allocateInfo.pSetLayouts = &_sampledImageDescriptorSetLayout;
-  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &descriptorSet), "Failed to allocate image descriptor set");
+  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &descriptorSet),
+          "Failed to allocate sampled image descriptor set");
+  return descriptorSet;
+}
 
+void VulkanDevice::FreeDescriptorSet(VkDescriptorSet descriptorSet) const
+{
+  if (_device != VK_NULL_HANDLE && _descriptorPool != VK_NULL_HANDLE && descriptorSet != VK_NULL_HANDLE) {
+    vkFreeDescriptorSets(_device, _descriptorPool, 1, &descriptorSet);
+  }
+}
+
+void VulkanDevice::UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
+                                                VkImageView imageView,
+                                                VkImageLayout imageLayout) const
+{
   VkDescriptorImageInfo imageInfo{};
   imageInfo.sampler = _linearSampler;
   imageInfo.imageView = imageView;
-  imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  imageInfo.imageLayout = imageLayout;
 
   VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
   write.dstSet = descriptorSet;
@@ -548,148 +416,112 @@ VkDescriptorSet VulkanContext::CreateSampledImageDescriptorSet(VkImageView image
   write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   write.pImageInfo = &imageInfo;
   vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
-
-  return descriptorSet;
 }
 
-void VulkanContext::FreeDescriptorSet(VkDescriptorSet& descriptorSet)
+void VulkanDevice::RecordImageBarrier(VkCommandBuffer commandBuffer,
+                                      VkImage image,
+                                      VkImageLayout oldLayout,
+                                      VkImageLayout newLayout) const
 {
-  if (_device != VK_NULL_HANDLE && descriptorSet != VK_NULL_HANDLE) {
-    vkFreeDescriptorSets(_device, _descriptorPool, 1, &descriptorSet);
-  }
-  descriptorSet = VK_NULL_HANDLE;
+  _RecordImageBarrier(commandBuffer, image, oldLayout, newLayout);
 }
 
-void VulkanContext::UploadImagePixels(VkImage image,
-                                      VkImageLayout& layout,
-                                      const void* rgba8Pixels,
-                                      uint32_t width,
-                                      uint32_t height)
+void VulkanDevice::RecordImageBarrier(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) const
 {
-  if (image == VK_NULL_HANDLE || rgba8Pixels == nullptr || width == 0 || height == 0) {
+  _RecordImageBarrier(_commandBuffer, image, oldLayout, newLayout);
+}
+
+void VulkanDevice::RecordBlitImage(VkCommandBuffer commandBuffer,
+                                   VkDescriptorSet descriptorSet,
+                                   float width,
+                                   float height) const
+{
+  if (descriptorSet == VK_NULL_HANDLE || width <= 0.0f || height <= 0.0f) {
     return;
   }
 
-  const VkDeviceSize byteSize = static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) * 4;
+  vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _blitPipeline);
+  vkCmdBindDescriptorSets(commandBuffer,
+                          VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          _blitPipelineLayout,
+                          0,
+                          1,
+                          &descriptorSet,
+                          0,
+                          nullptr);
 
-  VkBuffer stagingBuffer = VK_NULL_HANDLE;
-  VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
-  _CreateBuffer(byteSize,
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                stagingBuffer,
-                stagingMemory);
+  BlitPushConstants pushConstants{};
+  pushConstants.rect[2] = width;
+  pushConstants.rect[3] = height;
+  pushConstants.targetSize[0] = width;
+  pushConstants.targetSize[1] = height;
 
-  void* mappedMemory = nullptr;
-  CheckVk(vkMapMemory(_device, stagingMemory, 0, byteSize, 0, &mappedMemory), "Failed to map image staging buffer");
-  std::memcpy(mappedMemory, rgba8Pixels, static_cast<size_t>(byteSize));
-  vkUnmapMemory(_device, stagingMemory);
-
-  _TransitionImageLayout(image, kPanelColorFormat, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-  _CopyBufferToImage(stagingBuffer, image, width, height);
-  _TransitionImageLayout(
-      image, kPanelColorFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-  layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-  vkDestroyBuffer(_device, stagingBuffer, nullptr);
-  vkFreeMemory(_device, stagingMemory, nullptr);
+  vkCmdPushConstants(commandBuffer,
+                     _blitPipelineLayout,
+                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                     0,
+                     static_cast<uint32_t>(sizeof(BlitPushConstants)),
+                     &pushConstants);
+  vkCmdDraw(commandBuffer, 6, 1, 0, 0);
 }
 
-void VulkanContext::_CreateInstance()
+void VulkanDevice::_CreateHgi()
 {
-  uint32_t extensionCount = 0;
-  const char** extensions = glfwGetRequiredInstanceExtensions(&extensionCount);
-  if (extensions == nullptr) {
-    throw std::runtime_error("Failed to query GLFW Vulkan extensions");
+  _hgi = std::make_unique<pxr::HgiVulkan>();
+  if (!_hgi || !_hgi->IsBackendSupported()) {
+    throw std::runtime_error("Failed to create a supported HgiVulkan backend");
   }
 
-  VkApplicationInfo applicationInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-  applicationInfo.pApplicationName = "WolfiKano";
-  applicationInfo.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
-  applicationInfo.pEngineName = "WolfiRenderer";
-  applicationInfo.engineVersion = VK_MAKE_VERSION(0, 1, 0);
-  applicationInfo.apiVersion = VK_API_VERSION_1_1;
-
-  VkInstanceCreateInfo createInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-  createInfo.pApplicationInfo = &applicationInfo;
-  createInfo.enabledExtensionCount = extensionCount;
-  createInfo.ppEnabledExtensionNames = extensions;
-
-  CheckVk(vkCreateInstance(&createInfo, nullptr, &_instance), "Failed to create Vulkan instance");
+  pxr::HgiVulkanInstance* hgiInstance = _hgi->GetVulkanInstance();
+  if (hgiInstance == nullptr || !hgiInstance->HasPresentation()) {
+    throw std::runtime_error("HgiVulkan instance was created without presentation support");
+  }
 }
 
-void VulkanContext::_CreateSurface()
+void VulkanDevice::_AdoptHgiDevice()
+{
+  pxr::HgiVulkanInstance* hgiInstance = _hgi != nullptr ? _hgi->GetVulkanInstance() : nullptr;
+  pxr::HgiVulkanDevice* hgiDevice = _hgi != nullptr ? _hgi->GetPrimaryDevice() : nullptr;
+  if (hgiInstance == nullptr || hgiDevice == nullptr) {
+    throw std::runtime_error("Failed to access HgiVulkan instance or device");
+  }
+
+  _instance = hgiInstance->GetVulkanInstance();
+  _physicalDevice = hgiDevice->GetVulkanPhysicalDevice();
+  _device = hgiDevice->GetVulkanDevice();
+  _allocator = hgiDevice->GetVulkanMemoryAllocator();
+
+  if (!DeviceSupportsExtension(_physicalDevice, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+    throw std::runtime_error("HgiVulkan device does not support VK_KHR_swapchain");
+  }
+
+  _queueFamilies.graphicsFamily = hgiDevice->GetGfxQueueFamilyIndex();
+  _queueFamilies.presentFamily = _queueFamilies.graphicsFamily;
+
+  pxr::HgiVulkanCommandQueue* commandQueue = hgiDevice->GetCommandQueue();
+  if (commandQueue == nullptr) {
+    throw std::runtime_error("Failed to access HgiVulkan command queue");
+  }
+  _graphicsQueue = commandQueue->GetVulkanGraphicsQueue();
+  _presentQueue = _graphicsQueue;
+}
+
+void VulkanDevice::_CreateSurface()
 {
   CheckVk(glfwCreateWindowSurface(_instance, _window, nullptr, &_surface), "Failed to create GLFW Vulkan surface");
 }
 
-void VulkanContext::_PickPhysicalDevice()
+void VulkanDevice::_VerifyPresentationSupport()
 {
-  uint32_t deviceCount = 0;
-  CheckVk(vkEnumeratePhysicalDevices(_instance, &deviceCount, nullptr), "Failed to enumerate physical devices");
-  if (deviceCount == 0) {
-    throw std::runtime_error("No Vulkan physical devices found");
+  VkBool32 presentSupport = VK_FALSE;
+  vkGetPhysicalDeviceSurfaceSupportKHR(
+      _physicalDevice, _queueFamilies.graphicsFamily, _surface, &presentSupport);
+  if (presentSupport != VK_TRUE) {
+    throw std::runtime_error("HgiVulkan graphics queue does not support presenting to this surface");
   }
-
-  std::vector<VkPhysicalDevice> devices(deviceCount);
-  CheckVk(vkEnumeratePhysicalDevices(_instance, &deviceCount, devices.data()), "Failed to fetch physical devices");
-
-  for (VkPhysicalDevice device : devices) {
-    const QueueFamilyIndices indices = _FindQueueFamilies(device);
-    const SwapchainSupportDetails swapchainSupport = _QuerySwapchainSupport(device);
-
-    uint32_t extensionCount = 0;
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
-    std::vector<VkExtensionProperties> availableExtensions(extensionCount);
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, availableExtensions.data());
-
-    std::set<std::string> requiredExtensions(kRequiredDeviceExtensions.begin(), kRequiredDeviceExtensions.end());
-    for (const VkExtensionProperties& extension : availableExtensions) {
-      requiredExtensions.erase(extension.extensionName);
-    }
-
-    if (indices.IsComplete() && requiredExtensions.empty() && !swapchainSupport.formats.empty() &&
-        !swapchainSupport.presentModes.empty())
-    {
-      _physicalDevice = device;
-      _queueFamilies = indices;
-      return;
-    }
-  }
-
-  throw std::runtime_error("Failed to find a suitable Vulkan physical device");
 }
 
-void VulkanContext::_CreateLogicalDevice()
-{
-  std::set<uint32_t> queueFamilies = {_queueFamilies.graphicsFamily, _queueFamilies.presentFamily};
-  std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
-  float queuePriority = 1.0f;
-
-  for (uint32_t queueFamily : queueFamilies) {
-    VkDeviceQueueCreateInfo queueCreateInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    queueCreateInfo.queueFamilyIndex = queueFamily;
-    queueCreateInfo.queueCount = 1;
-    queueCreateInfo.pQueuePriorities = &queuePriority;
-    queueCreateInfos.push_back(queueCreateInfo);
-  }
-
-  VkPhysicalDeviceFeatures deviceFeatures{};
-
-  VkDeviceCreateInfo createInfo{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-  createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
-  createInfo.pQueueCreateInfos = queueCreateInfos.data();
-  createInfo.pEnabledFeatures = &deviceFeatures;
-  createInfo.enabledExtensionCount = static_cast<uint32_t>(kRequiredDeviceExtensions.size());
-  createInfo.ppEnabledExtensionNames = kRequiredDeviceExtensions.data();
-
-  CheckVk(vkCreateDevice(_physicalDevice, &createInfo, nullptr, &_device), "Failed to create Vulkan device");
-  vkGetDeviceQueue(_device, _queueFamilies.graphicsFamily, 0, &_graphicsQueue);
-  vkGetDeviceQueue(_device, _queueFamilies.presentFamily, 0, &_presentQueue);
-}
-
-void VulkanContext::_CreateSwapchain(uint32_t width, uint32_t height)
+void VulkanDevice::_CreateSwapchain(uint32_t width, uint32_t height)
 {
   const SwapchainSupportDetails support = _QuerySwapchainSupport(_physicalDevice);
   const VkSurfaceFormatKHR surfaceFormat = _ChooseSurfaceFormat(support.formats);
@@ -736,18 +568,8 @@ void VulkanContext::_CreateSwapchain(uint32_t width, uint32_t height)
   _swapchainImageFormat = surfaceFormat.format;
 }
 
-void VulkanContext::_DestroySwapchain()
+void VulkanDevice::_DestroySwapchain()
 {
-  for (VkFramebuffer framebuffer : _swapchainFramebuffers) {
-    vkDestroyFramebuffer(_device, framebuffer, nullptr);
-  }
-  _swapchainFramebuffers.clear();
-
-  if (_swapchainRenderPass != VK_NULL_HANDLE) {
-    vkDestroyRenderPass(_device, _swapchainRenderPass, nullptr);
-    _swapchainRenderPass = VK_NULL_HANDLE;
-  }
-
   for (VkImageView imageView : _swapchainImageViews) {
     vkDestroyImageView(_device, imageView, nullptr);
   }
@@ -760,95 +582,7 @@ void VulkanContext::_DestroySwapchain()
   }
 }
 
-void VulkanContext::_CreateSwapchainRenderPass()
-{
-  VkAttachmentDescription attachment{};
-  attachment.format = _swapchainImageFormat;
-  attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-  attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-  attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-  attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  attachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-  VkAttachmentReference attachmentRef{};
-  attachmentRef.attachment = 0;
-  attachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-  VkSubpassDescription subpass{};
-  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-  subpass.colorAttachmentCount = 1;
-  subpass.pColorAttachments = &attachmentRef;
-
-  VkSubpassDependency dependency{};
-  dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-  dependency.dstSubpass = 0;
-  dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-  VkRenderPassCreateInfo renderPassInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-  renderPassInfo.attachmentCount = 1;
-  renderPassInfo.pAttachments = &attachment;
-  renderPassInfo.subpassCount = 1;
-  renderPassInfo.pSubpasses = &subpass;
-  renderPassInfo.dependencyCount = 1;
-  renderPassInfo.pDependencies = &dependency;
-
-  CheckVk(vkCreateRenderPass(_device, &renderPassInfo, nullptr, &_swapchainRenderPass),
-          "Failed to create swapchain render pass");
-}
-
-void VulkanContext::_CreatePanelRenderPass()
-{
-  VkAttachmentDescription attachment{};
-  attachment.format = kPanelColorFormat;
-  attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-  attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-  attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-  attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-  VkAttachmentReference attachmentRef{};
-  attachmentRef.attachment = 0;
-  attachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-  VkSubpassDescription subpass{};
-  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-  subpass.colorAttachmentCount = 1;
-  subpass.pColorAttachments = &attachmentRef;
-
-  std::array<VkSubpassDependency, 2> dependencies{};
-  dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
-  dependencies[0].dstSubpass = 0;
-  dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-  dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-  dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-  dependencies[1].srcSubpass = 0;
-  dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-  dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-  dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-  VkRenderPassCreateInfo renderPassInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-  renderPassInfo.attachmentCount = 1;
-  renderPassInfo.pAttachments = &attachment;
-  renderPassInfo.subpassCount = 1;
-  renderPassInfo.pSubpasses = &subpass;
-  renderPassInfo.dependencyCount = static_cast<uint32_t>(dependencies.size());
-  renderPassInfo.pDependencies = dependencies.data();
-
-  CheckVk(vkCreateRenderPass(_device, &renderPassInfo, nullptr, &_panelRenderPass),
-          "Failed to create panel render pass");
-}
-
-void VulkanContext::_CreateSwapchainImageViews()
+void VulkanDevice::_CreateSwapchainImageViews()
 {
   _swapchainImageViews.clear();
   _swapchainImageViews.reserve(_swapchainImages.size());
@@ -858,28 +592,7 @@ void VulkanContext::_CreateSwapchainImageViews()
   }
 }
 
-void VulkanContext::_CreateSwapchainFramebuffers()
-{
-  _swapchainFramebuffers.clear();
-  _swapchainFramebuffers.reserve(_swapchainImageViews.size());
-
-  for (VkImageView imageView : _swapchainImageViews) {
-    VkFramebufferCreateInfo framebufferInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    framebufferInfo.renderPass = _swapchainRenderPass;
-    framebufferInfo.attachmentCount = 1;
-    framebufferInfo.pAttachments = &imageView;
-    framebufferInfo.width = _swapchainExtent.width;
-    framebufferInfo.height = _swapchainExtent.height;
-    framebufferInfo.layers = 1;
-
-    VkFramebuffer framebuffer = VK_NULL_HANDLE;
-    CheckVk(vkCreateFramebuffer(_device, &framebufferInfo, nullptr, &framebuffer),
-            "Failed to create swapchain framebuffer");
-    _swapchainFramebuffers.push_back(framebuffer);
-  }
-}
-
-void VulkanContext::_CreateCommandPool()
+void VulkanDevice::_CreateCommandPool()
 {
   VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -887,7 +600,7 @@ void VulkanContext::_CreateCommandPool()
   CheckVk(vkCreateCommandPool(_device, &poolInfo, nullptr, &_commandPool), "Failed to create command pool");
 }
 
-void VulkanContext::_CreateCommandBuffer()
+void VulkanDevice::_CreateCommandBuffer()
 {
   VkCommandBufferAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   allocateInfo.commandPool = _commandPool;
@@ -896,7 +609,7 @@ void VulkanContext::_CreateCommandBuffer()
   CheckVk(vkAllocateCommandBuffers(_device, &allocateInfo, &_commandBuffer), "Failed to allocate command buffer");
 }
 
-void VulkanContext::_CreateSyncObjects()
+void VulkanDevice::_CreateSyncObjects()
 {
   VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -909,7 +622,7 @@ void VulkanContext::_CreateSyncObjects()
   CheckVk(vkCreateFence(_device, &fenceInfo, nullptr, &_frameSync.inFlight), "Failed to create in-flight fence");
 }
 
-void VulkanContext::_CreateDescriptorPool()
+void VulkanDevice::_CreateDescriptorPool()
 {
   VkDescriptorPoolSize poolSize{};
   poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -924,7 +637,7 @@ void VulkanContext::_CreateDescriptorPool()
   CheckVk(vkCreateDescriptorPool(_device, &createInfo, nullptr, &_descriptorPool), "Failed to create descriptor pool");
 }
 
-void VulkanContext::_CreateDescriptorSetLayout()
+void VulkanDevice::_CreateDescriptorSetLayout()
 {
   VkDescriptorSetLayoutBinding binding{};
   binding.binding = 0;
@@ -940,7 +653,7 @@ void VulkanContext::_CreateDescriptorSetLayout()
           "Failed to create descriptor set layout");
 }
 
-void VulkanContext::_CreateSampler()
+void VulkanDevice::_CreateSampler()
 {
   VkSamplerCreateInfo createInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   createInfo.magFilter = VK_FILTER_LINEAR;
@@ -954,7 +667,7 @@ void VulkanContext::_CreateSampler()
   CheckVk(vkCreateSampler(_device, &createInfo, nullptr, &_linearSampler), "Failed to create sampler");
 }
 
-void VulkanContext::_CreatePipelines()
+void VulkanDevice::_CreatePipelines()
 {
   auto createLayout = [this](VkPipelineLayout& layout, VkDescriptorSetLayout descriptorSetLayout, uint32_t pushSize) {
     VkPushConstantRange pushRange{};
@@ -973,11 +686,10 @@ void VulkanContext::_CreatePipelines()
 
   createLayout(_rectPipelineLayout, VK_NULL_HANDLE, sizeof(RectPushConstants));
   createLayout(_textPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(TextPushConstants));
-  createLayout(_composePipelineLayout, _sampledImageDescriptorSetLayout, sizeof(ComposePushConstants));
+  createLayout(_blitPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(BlitPushConstants));
 
   auto createPipeline = [this](const std::filesystem::path& vertPath,
                                const std::filesystem::path& fragPath,
-                               VkRenderPass renderPass,
                                VkPipelineLayout layout,
                                VkPipeline& pipeline) {
     const VkShaderModule vertModule = _CreateShaderModule(vertPath);
@@ -1030,7 +742,12 @@ void VulkanContext::_CreatePipelines()
     dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
     dynamicState.pDynamicStates = dynamicStates.data();
 
+    VkPipelineRenderingCreateInfo pipelineRendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    pipelineRendering.colorAttachmentCount = 1;
+    pipelineRendering.pColorAttachmentFormats = &_swapchainImageFormat;
+
     VkGraphicsPipelineCreateInfo createInfo{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    createInfo.pNext = &pipelineRendering;
     createInfo.stageCount = static_cast<uint32_t>(shaderStages.size());
     createInfo.pStages = shaderStages.data();
     createInfo.pVertexInputState = &vertexInput;
@@ -1041,7 +758,7 @@ void VulkanContext::_CreatePipelines()
     createInfo.pColorBlendState = &colorBlend;
     createInfo.pDynamicState = &dynamicState;
     createInfo.layout = layout;
-    createInfo.renderPass = renderPass;
+    createInfo.renderPass = VK_NULL_HANDLE;
     createInfo.subpass = 0;
 
     CheckVk(vkCreateGraphicsPipelines(_device, VK_NULL_HANDLE, 1, &createInfo, nullptr, &pipeline),
@@ -1052,26 +769,23 @@ void VulkanContext::_CreatePipelines()
 
   createPipeline(_shaderDirectory / "panel_rect.vert.spv",
                  _shaderDirectory / "panel_rect.frag.spv",
-                 _panelRenderPass,
                  _rectPipelineLayout,
                  _rectPipeline);
   createPipeline(_shaderDirectory / "panel_text.vert.spv",
                  _shaderDirectory / "panel_text.frag.spv",
-                 _panelRenderPass,
                  _textPipelineLayout,
                  _textPipeline);
   createPipeline(_shaderDirectory / "composite.vert.spv",
                  _shaderDirectory / "composite.frag.spv",
-                 _swapchainRenderPass,
-                 _composePipelineLayout,
-                 _composePipeline);
+                 _blitPipelineLayout,
+                 _blitPipeline);
 }
 
-void VulkanContext::_DestroyPipelines()
+void VulkanDevice::_DestroyPipelines()
 {
-  if (_composePipeline != VK_NULL_HANDLE) {
-    vkDestroyPipeline(_device, _composePipeline, nullptr);
-    _composePipeline = VK_NULL_HANDLE;
+  if (_blitPipeline != VK_NULL_HANDLE) {
+    vkDestroyPipeline(_device, _blitPipeline, nullptr);
+    _blitPipeline = VK_NULL_HANDLE;
   }
   if (_textPipeline != VK_NULL_HANDLE) {
     vkDestroyPipeline(_device, _textPipeline, nullptr);
@@ -1081,9 +795,9 @@ void VulkanContext::_DestroyPipelines()
     vkDestroyPipeline(_device, _rectPipeline, nullptr);
     _rectPipeline = VK_NULL_HANDLE;
   }
-  if (_composePipelineLayout != VK_NULL_HANDLE) {
-    vkDestroyPipelineLayout(_device, _composePipelineLayout, nullptr);
-    _composePipelineLayout = VK_NULL_HANDLE;
+  if (_blitPipelineLayout != VK_NULL_HANDLE) {
+    vkDestroyPipelineLayout(_device, _blitPipelineLayout, nullptr);
+    _blitPipelineLayout = VK_NULL_HANDLE;
   }
   if (_textPipelineLayout != VK_NULL_HANDLE) {
     vkDestroyPipelineLayout(_device, _textPipelineLayout, nullptr);
@@ -1095,7 +809,7 @@ void VulkanContext::_DestroyPipelines()
   }
 }
 
-void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
+void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
 {
   using namespace msdfgen;
 
@@ -1209,25 +923,25 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
   deinitializeFreetype(freetype);
 
   VkBuffer stagingBuffer = VK_NULL_HANDLE;
-  VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
+  VmaAllocation stagingAllocation = nullptr;
   _CreateBuffer(static_cast<VkDeviceSize>(atlasPixels.size()),
                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                 stagingBuffer,
-                stagingMemory);
+                stagingAllocation);
 
   void* mappedMemory = nullptr;
-  CheckVk(vkMapMemory(_device, stagingMemory, 0, VK_WHOLE_SIZE, 0, &mappedMemory),
+  CheckVk(vmaMapMemory(_allocator, stagingAllocation, &mappedMemory),
           "Failed to map font atlas staging buffer");
   std::memcpy(mappedMemory, atlasPixels.data(), atlasPixels.size());
-  vkUnmapMemory(_device, stagingMemory);
+  vmaUnmapMemory(_allocator, stagingAllocation);
 
   _CreateImage(_fontAtlas.width,
                _fontAtlas.height,
                kPanelColorFormat,
                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                _fontAtlas.image,
-               _fontAtlas.memory);
+               _fontAtlas.allocation);
   _TransitionImageLayout(
       _fontAtlas.image, kPanelColorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   _CopyBufferToImage(stagingBuffer, _fontAtlas.image, _fontAtlas.width, _fontAtlas.height);
@@ -1236,8 +950,7 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-  vkDestroyBuffer(_device, stagingBuffer, nullptr);
-  vkFreeMemory(_device, stagingMemory, nullptr);
+  vmaDestroyBuffer(_allocator, stagingBuffer, stagingAllocation);
 
   _fontAtlas.imageView = _CreateImageView(_fontAtlas.image, kPanelColorFormat);
 
@@ -1262,7 +975,7 @@ void VulkanContext::_LoadFontAtlas(const std::filesystem::path& fontPath)
   vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
 }
 
-void VulkanContext::_DestroyFontAtlas()
+void VulkanDevice::_DestroyFontAtlas()
 {
   if (_device == VK_NULL_HANDLE) {
     _fontAtlas = FontAtlas{};
@@ -1278,16 +991,13 @@ void VulkanContext::_DestroyFontAtlas()
     vkDestroyImageView(_device, _fontAtlas.imageView, nullptr);
   }
   if (_fontAtlas.image != VK_NULL_HANDLE) {
-    vkDestroyImage(_device, _fontAtlas.image, nullptr);
-  }
-  if (_fontAtlas.memory != VK_NULL_HANDLE) {
-    vkFreeMemory(_device, _fontAtlas.memory, nullptr);
+    vmaDestroyImage(_allocator, _fontAtlas.image, _fontAtlas.allocation);
   }
 
   _fontAtlas = FontAtlas{};
 }
 
-void VulkanContext::_RecreateSwapchain(uint32_t width, uint32_t height)
+void VulkanDevice::_RecreateSwapchain(uint32_t width, uint32_t height)
 {
   if (_window != nullptr) {
     float scaleX = 1.0f;
@@ -1300,13 +1010,11 @@ void VulkanContext::_RecreateSwapchain(uint32_t width, uint32_t height)
   _DestroyPipelines();
   _DestroySwapchain();
   _CreateSwapchain(width, height);
-  _CreateSwapchainRenderPass();
   _CreateSwapchainImageViews();
   _CreatePipelines();
-  _CreateSwapchainFramebuffers();
 }
 
-VulkanContext::QueueFamilyIndices VulkanContext::_FindQueueFamilies(VkPhysicalDevice device) const
+VulkanDevice::QueueFamilyIndices VulkanDevice::_FindQueueFamilies(VkPhysicalDevice device) const
 {
   QueueFamilyIndices indices{};
 
@@ -1334,7 +1042,7 @@ VulkanContext::QueueFamilyIndices VulkanContext::_FindQueueFamilies(VkPhysicalDe
   return indices;
 }
 
-VulkanContext::SwapchainSupportDetails VulkanContext::_QuerySwapchainSupport(VkPhysicalDevice device) const
+VulkanDevice::SwapchainSupportDetails VulkanDevice::_QuerySwapchainSupport(VkPhysicalDevice device) const
 {
   SwapchainSupportDetails details{};
   vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, _surface, &details.capabilities);
@@ -1356,7 +1064,7 @@ VulkanContext::SwapchainSupportDetails VulkanContext::_QuerySwapchainSupport(VkP
   return details;
 }
 
-uint32_t VulkanContext::_FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const
+uint32_t VulkanDevice::_FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const
 {
   VkPhysicalDeviceMemoryProperties memoryProperties{};
   vkGetPhysicalDeviceMemoryProperties(_physicalDevice, &memoryProperties);
@@ -1372,7 +1080,7 @@ uint32_t VulkanContext::_FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFla
   throw std::runtime_error("Failed to find suitable Vulkan memory type");
 }
 
-VkShaderModule VulkanContext::_CreateShaderModule(const std::filesystem::path& shaderPath) const
+VkShaderModule VulkanDevice::_CreateShaderModule(const std::filesystem::path& shaderPath) const
 {
   const std::vector<char> shaderBytes = ReadBinaryFile(shaderPath);
 
@@ -1385,7 +1093,7 @@ VkShaderModule VulkanContext::_CreateShaderModule(const std::filesystem::path& s
   return shaderModule;
 }
 
-VkExtent2D VulkanContext::_ChooseSwapchainExtent(uint32_t width,
+VkExtent2D VulkanDevice::_ChooseSwapchainExtent(uint32_t width,
                                                  uint32_t height,
                                                  const VkSurfaceCapabilitiesKHR& capabilities) const
 {
@@ -1399,7 +1107,7 @@ VkExtent2D VulkanContext::_ChooseSwapchainExtent(uint32_t width,
   return extent;
 }
 
-VkSurfaceFormatKHR VulkanContext::_ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& formats) const
+VkSurfaceFormatKHR VulkanDevice::_ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& formats) const
 {
   for (const VkSurfaceFormatKHR& format : formats) {
     if (format.format == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
@@ -1410,7 +1118,7 @@ VkSurfaceFormatKHR VulkanContext::_ChooseSurfaceFormat(const std::vector<VkSurfa
   return formats.front();
 }
 
-VkPresentModeKHR VulkanContext::_ChoosePresentMode(const std::vector<VkPresentModeKHR>& presentModes) const
+VkPresentModeKHR VulkanDevice::_ChoosePresentMode(const std::vector<VkPresentModeKHR>& presentModes) const
 {
   for (VkPresentModeKHR presentMode : presentModes) {
     if (presentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
@@ -1421,7 +1129,7 @@ VkPresentModeKHR VulkanContext::_ChoosePresentMode(const std::vector<VkPresentMo
   return VK_PRESENT_MODE_FIFO_KHR;
 }
 
-VulkanContext::GlyphInfo VulkanContext::_ResolveGlyph(char codepoint) const
+VulkanDevice::GlyphInfo VulkanDevice::_ResolveGlyph(char codepoint) const
 {
   if (const auto iterator = _fontAtlas.glyphs.find(codepoint); iterator != _fontAtlas.glyphs.end()) {
     return iterator->second;
@@ -1432,12 +1140,12 @@ VulkanContext::GlyphInfo VulkanContext::_ResolveGlyph(char codepoint) const
   return GlyphInfo{};
 }
 
-void VulkanContext::_CreateImage(uint32_t width,
+void VulkanDevice::_CreateImage(uint32_t width,
                                  uint32_t height,
                                  VkFormat format,
                                  VkImageUsageFlags usage,
                                  VkImage& image,
-                                 VkDeviceMemory& memory) const
+                                 VmaAllocation& allocation) const
 {
   VkImageCreateInfo createInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   createInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -1451,21 +1159,15 @@ void VulkanContext::_CreateImage(uint32_t width,
   createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
   createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-  CheckVk(vkCreateImage(_device, &createInfo, nullptr, &image), "Failed to create image");
+  VmaAllocationCreateInfo allocationInfo{};
+  allocationInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+  allocationInfo.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 
-  VkMemoryRequirements memoryRequirements{};
-  vkGetImageMemoryRequirements(_device, image, &memoryRequirements);
-
-  VkMemoryAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-  allocateInfo.allocationSize = memoryRequirements.size;
-  allocateInfo.memoryTypeIndex = _FindMemoryType(memoryRequirements.memoryTypeBits,
-                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-
-  CheckVk(vkAllocateMemory(_device, &allocateInfo, nullptr, &memory), "Failed to allocate image memory");
-  CheckVk(vkBindImageMemory(_device, image, memory, 0), "Failed to bind image memory");
+  CheckVk(vmaCreateImage(_allocator, &createInfo, &allocationInfo, &image, &allocation, nullptr),
+          "Failed to create image");
 }
 
-VkImageView VulkanContext::_CreateImageView(VkImage image, VkFormat format) const
+VkImageView VulkanDevice::_CreateImageView(VkImage image, VkFormat format) const
 {
   VkImageViewCreateInfo createInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
   createInfo.image = image;
@@ -1480,31 +1182,29 @@ VkImageView VulkanContext::_CreateImageView(VkImage image, VkFormat format) cons
   return imageView;
 }
 
-void VulkanContext::_CreateBuffer(VkDeviceSize size,
+void VulkanDevice::_CreateBuffer(VkDeviceSize size,
                                   VkBufferUsageFlags usage,
                                   VkMemoryPropertyFlags properties,
                                   VkBuffer& buffer,
-                                  VkDeviceMemory& memory) const
+                                  VmaAllocation& allocation) const
 {
   VkBufferCreateInfo createInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   createInfo.size = size;
   createInfo.usage = usage;
   createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-  CheckVk(vkCreateBuffer(_device, &createInfo, nullptr, &buffer), "Failed to create buffer");
+  VmaAllocationCreateInfo allocationInfo{};
+  allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
+  allocationInfo.requiredFlags = properties;
+  if ((properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) {
+    allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+  }
 
-  VkMemoryRequirements memoryRequirements{};
-  vkGetBufferMemoryRequirements(_device, buffer, &memoryRequirements);
-
-  VkMemoryAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-  allocateInfo.allocationSize = memoryRequirements.size;
-  allocateInfo.memoryTypeIndex = _FindMemoryType(memoryRequirements.memoryTypeBits, properties);
-
-  CheckVk(vkAllocateMemory(_device, &allocateInfo, nullptr, &memory), "Failed to allocate buffer memory");
-  CheckVk(vkBindBufferMemory(_device, buffer, memory, 0), "Failed to bind buffer memory");
+  CheckVk(vmaCreateBuffer(_allocator, &createInfo, &allocationInfo, &buffer, &allocation, nullptr),
+          "Failed to create buffer");
 }
 
-void VulkanContext::_CopyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const
+void VulkanDevice::_CopyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const
 {
   VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
   _BeginSingleUseCommands(commandBuffer);
@@ -1519,7 +1219,7 @@ void VulkanContext::_CopyBufferToImage(VkBuffer buffer, VkImage image, uint32_t 
   _EndSingleUseCommands(commandBuffer);
 }
 
-void VulkanContext::_TransitionImageLayout(VkImage image,
+void VulkanDevice::_TransitionImageLayout(VkImage image,
                                            VkFormat,
                                            VkImageLayout oldLayout,
                                            VkImageLayout newLayout) const
@@ -1530,7 +1230,7 @@ void VulkanContext::_TransitionImageLayout(VkImage image,
   _EndSingleUseCommands(commandBuffer);
 }
 
-void VulkanContext::_RecordImageBarrier(VkCommandBuffer commandBuffer,
+void VulkanDevice::_RecordImageBarrier(VkCommandBuffer commandBuffer,
                                         VkImage image,
                                         VkImageLayout oldLayout,
                                         VkImageLayout newLayout) const
@@ -1570,6 +1270,22 @@ void VulkanContext::_RecordImageBarrier(VkCommandBuffer commandBuffer,
     sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
   }
+  else if (newLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
+    if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+      barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    }
+    else if (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+      barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    }
+    else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+      barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+      sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    }
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  }
   else if ((oldLayout == VK_IMAGE_LAYOUT_UNDEFINED || oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) &&
            newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
   {
@@ -1577,6 +1293,12 @@ void VulkanContext::_RecordImageBarrier(VkCommandBuffer commandBuffer,
     barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     sourceStage = oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT :
                                                                           VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    destinationStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  }
+  else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     destinationStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   }
   else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
@@ -1587,6 +1309,11 @@ void VulkanContext::_RecordImageBarrier(VkCommandBuffer commandBuffer,
     sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
   }
+  else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    destinationStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+  }
   else {
     sourceStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     destinationStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -1595,7 +1322,7 @@ void VulkanContext::_RecordImageBarrier(VkCommandBuffer commandBuffer,
   vkCmdPipelineBarrier(commandBuffer, sourceStage, destinationStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-void VulkanContext::_BeginSingleUseCommands(VkCommandBuffer& commandBuffer) const
+void VulkanDevice::_BeginSingleUseCommands(VkCommandBuffer& commandBuffer) const
 {
   VkCommandBufferAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   allocateInfo.commandPool = _commandPool;
@@ -1609,7 +1336,7 @@ void VulkanContext::_BeginSingleUseCommands(VkCommandBuffer& commandBuffer) cons
   CheckVk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "Failed to begin single-use command buffer");
 }
 
-void VulkanContext::_EndSingleUseCommands(VkCommandBuffer commandBuffer) const
+void VulkanDevice::_EndSingleUseCommands(VkCommandBuffer commandBuffer) const
 {
   CheckVk(vkEndCommandBuffer(commandBuffer), "Failed to end single-use command buffer");
 
@@ -1622,27 +1349,8 @@ void VulkanContext::_EndSingleUseCommands(VkCommandBuffer commandBuffer) const
   vkFreeCommandBuffers(_device, _commandPool, 1, &commandBuffer);
 }
 
-void VulkanContext::_BeginRenderPass(VkCommandBuffer commandBuffer,
-                                     VkRenderPass renderPass,
-                                     VkFramebuffer framebuffer,
-                                     VkExtent2D extent,
-                                     const VkClearColorValue& clearColor) const
-{
-  VkClearValue clearValue{};
-  clearValue.color = clearColor;
-
-  VkRenderPassBeginInfo beginInfo{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-  beginInfo.renderPass = renderPass;
-  beginInfo.framebuffer = framebuffer;
-  beginInfo.renderArea.extent = extent;
-  beginInfo.clearValueCount = 1;
-  beginInfo.pClearValues = &clearValue;
-
-  vkCmdBeginRenderPass(commandBuffer, &beginInfo, VK_SUBPASS_CONTENTS_INLINE);
-}
-
-void VulkanContext::_RecordRectDraw(VkCommandBuffer commandBuffer,
-                                    const Canvas& canvas,
+void VulkanDevice::_RecordRectDraw(VkCommandBuffer commandBuffer,
+                                    const VkExtent2D& targetSize,
                                     const RectCommand& command) const
 {
   RectPushConstants pushConstants{};
@@ -1654,8 +1362,8 @@ void VulkanContext::_RecordRectDraw(VkCommandBuffer commandBuffer,
   pushConstants.color[1] = command.color.g;
   pushConstants.color[2] = command.color.b;
   pushConstants.color[3] = command.color.a;
-  pushConstants.canvasSize[0] = static_cast<float>(canvas._width);
-  pushConstants.canvasSize[1] = static_cast<float>(canvas._height);
+  pushConstants.canvasSize[0] = static_cast<float>(targetSize.width);
+  pushConstants.canvasSize[1] = static_cast<float>(targetSize.height);
 
   vkCmdPushConstants(commandBuffer,
                      _rectPipelineLayout,
@@ -1666,8 +1374,8 @@ void VulkanContext::_RecordRectDraw(VkCommandBuffer commandBuffer,
   vkCmdDraw(commandBuffer, 6, 1, 0, 0);
 }
 
-void VulkanContext::_RecordTextDraw(VkCommandBuffer commandBuffer,
-                                    const Canvas& canvas,
+void VulkanDevice::_RecordTextDraw(VkCommandBuffer commandBuffer,
+                                    const VkExtent2D& targetSize,
                                     const TextCommand& command) const
 {
   float penX = command.x;
@@ -1698,8 +1406,8 @@ void VulkanContext::_RecordTextDraw(VkCommandBuffer commandBuffer,
       pushConstants.color[1] = command.color.g;
       pushConstants.color[2] = command.color.b;
       pushConstants.color[3] = command.color.a;
-      pushConstants.canvasSize[0] = static_cast<float>(canvas._width);
-      pushConstants.canvasSize[1] = static_cast<float>(canvas._height);
+      pushConstants.canvasSize[0] = static_cast<float>(targetSize.width);
+      pushConstants.canvasSize[1] = static_cast<float>(targetSize.height);
       pushConstants.pxRange = _fontAtlas.pxRange;
 
       vkCmdPushConstants(commandBuffer,
@@ -1716,3 +1424,4 @@ void VulkanContext::_RecordTextDraw(VkCommandBuffer commandBuffer,
 }
 
 }  // namespace wolfi::render
+

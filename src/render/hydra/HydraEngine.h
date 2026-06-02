@@ -112,6 +112,8 @@ class WolfiHydraEngine {
     /// \p enableUsdDrawModes enables the UsdGeomModelAPI draw mode
     /// feature.
     bool enableUsdDrawModes = true;
+    /// Optional app-owned Hgi shared through HdDriver.
+    Hgi* externalHgi = nullptr;
   };
 
   // ---------------------------------------------------------------------
@@ -131,6 +133,9 @@ class WolfiHydraEngine {
   WolfiHydraEngine(const TfToken& rendererPluginId = TfToken(), bool gpuEnabled = true);
 
   WOLFIHYDRA_API
+  WolfiHydraEngine(const TfToken& rendererPluginId, Hgi* externalHgi, bool gpuEnabled = true);
+
+  WOLFIHYDRA_API
   WolfiHydraEngine(const SdfPath& rootPath,
                    const SdfPathVector& excludedPaths,
                    const SdfPathVector& invisedPaths = SdfPathVector(),
@@ -138,7 +143,8 @@ class WolfiHydraEngine {
                    const bool gpuEnabled = true,
                    const bool displayUnloadedPrimsWithBounds = false,
                    const bool allowAsynchronousSceneProcessing = false,
-                   const bool enableUsdDrawModes = true);
+                   const bool enableUsdDrawModes = true,
+                   Hgi* externalHgi = nullptr);
 
   // Disallow copies
   WolfiHydraEngine(const WolfiHydraEngine&) = delete;

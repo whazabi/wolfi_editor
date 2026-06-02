@@ -1,11 +1,11 @@
 #pragma once
 
-#include "render/Canvas.h"
-
 #include <functional>
 #include <string>
 
 namespace wolfi::ui {
+
+class Panel;
 
 struct ButtonLabel {
   std::string icon;
@@ -22,7 +22,7 @@ class Button {
   ButtonLabel label;
   std::function<void()> onClick;
 
-  void Draw(render::Canvas& canvas) const;
+  void Draw(Panel& panel) const;
   void OnCursorPos(float cursorX, float cursorY);
   void OnMouseButton(int button, int action);
 

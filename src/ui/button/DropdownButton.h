@@ -13,7 +13,7 @@ class DropdownButton : public Button {
   std::vector<std::string> options;
   std::function<void(int)> onSelect;
 
-  void Draw(render::Canvas& canvas) const;
+  void Draw(Panel& panel) const;
   void OnCursorPos(float cursorX, float cursorY);
   void OnMouseButton(int button, int action);
   [[nodiscard]] bool IsOpen() const;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/Canvas.h"
+#include "render/DrawCommands.h"
 
 #include <pxr/usd/usd/stage.h>
 
@@ -10,19 +10,16 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
+
+#include <vulkan/vulkan.h>
 
 namespace wolfi::render {
-class VulkanContext;
+class VulkanDevice;
 }  // namespace wolfi::render
 
 namespace wolfi::ui {
-
-struct PanelBounds {
-  int x = 0;
-  int y = 0;
-  int width = 0;
-  int height = 0;
-};
 
 struct PanelHeader {
   std::string label;
@@ -33,22 +30,32 @@ class Panel {
  public:
   Panel() = default;
   Panel(int x, int y, int width, int height);
-  explicit Panel(const PanelBounds& bounds);
+  explicit Panel(const VkRect2D& bounds);
   virtual ~Panel();
 
   void SetBounds(int x, int y, int width, int height);
-  void SetBounds(const PanelBounds& bounds);
+  void SetBounds(const VkRect2D& bounds);
 
   [[nodiscard]] int GetX() const;
   [[nodiscard]] int GetY() const;
   [[nodiscard]] int GetWidth() const;
   [[nodiscard]] int GetHeight() const;
-  [[nodiscard]] const PanelBounds& GetBounds() const;
+  [[nodiscard]] const VkRect2D& GetBounds() const;
+  [[nodiscard]] float GetContentScale() const;
+  [[nodiscard]] float GetContentWidth() const;
+  [[nodiscard]] float GetContentHeight() const;
+  [[nodiscard]] VkCommandBuffer GetCommandBuffer() const;
+  [[nodiscard]] const std::vector<render::RectCommand>& GetRectCommands() const;
+  [[nodiscard]] const std::vector<render::TextCommand>& GetTextCommands() const;
 
-  [[nodiscard]] render::Canvas& EnsureCanvas(render::VulkanContext& context);
-  [[nodiscard]] render::Canvas* GetCanvas();
-  [[nodiscard]] const render::Canvas* GetCanvas() const;
-  virtual void ReleaseCanvas();
+  void EnsureRenderResources(render::VulkanDevice& device);
+  virtual void ReleaseRenderResources(render::VulkanDevice& device);
+  void ResetCommands();
+  void Draw(float x, float y, float width, float height, const render::Color& color);
+  void Draw(const render::RectCommand& command);
+  void DrawText(std::string_view text, float x, float y, float pixelSize, const render::Color& color);
+  [[nodiscard]] VkViewport GetViewport() const;
+  [[nodiscard]] VkRect2D GetScissor() const;
 
   virtual void SetStage(pxr::UsdStageRefPtr stage);
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
@@ -57,7 +64,9 @@ class Panel {
     return _header.label;
   }
 
-  virtual void OnCanvasReady(render::VulkanContext& context);
+  virtual void OnRenderResourcesReady(render::VulkanDevice& device);
+  virtual void RenderContent(render::VulkanDevice& device);
+  virtual void RecordRenderCommands(render::VulkanDevice& device);
   virtual void Draw();
   virtual void OnCursorPos(double x, double y);
   virtual void OnMouseButton(int button, int action);
@@ -66,8 +75,11 @@ class Panel {
  protected:
   pxr::UsdStageRefPtr _stage;
   PanelHeader _header;
-  PanelBounds _bounds{};
-  std::unique_ptr<render::Canvas> _canvas;
+  VkRect2D _bounds{};
+  render::VulkanDevice* _device = nullptr;
+  VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;
+  std::vector<render::RectCommand> _rectCommands;
+  std::vector<render::TextCommand> _textCommands;
 };
 
 }  // namespace wolfi::ui

@@ -1,9 +1,9 @@
 #include "Workspace.h"
-#include "render/VulkanContext.h"
 #include "ui/LogPanel.h"
 #include "ui/PropertiesPanel.h"
 #include "ui/Viewport.h"
 
+#include <algorithm>
 #include <filesystem>
 
 namespace wolfi::app {
@@ -26,11 +26,12 @@ const std::filesystem::path kFontPath =
 
 }  // namespace
 
-void Workspace::Init(GLFWwindow* window, int width, int height)
+void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 {
   _window = window;
   _stage = pxr::UsdStage::CreateInMemory();
   _viewStructure = ui::View();
+  // Update size of workspace and the layout of the view. Needs to be done everytime the window is resized.
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
@@ -59,19 +60,24 @@ void Workspace::Init(GLFWwindow* window, int width, int height)
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
-  _vulkanContext.Initialize(
-      _window, kShaderDirectory, kFontPath, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+  _vulkanDevice.Initialize(_window, kShaderDirectory, kFontPath, width, height);
 }
 
-void Workspace::Resize(int width, int height)
+void Workspace::Resize(uint32_t width, uint32_t height)
 {
   _UpdateLayout(width, height);
-  _vulkanContext.Resize(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+  _vulkanDevice.Resize(width, height);
 }
 
 void Workspace::Render()
 {
-  if (!_vulkanContext.BeginFrame()) {
+  for (ui::Panel* panel : _activePanels) {
+    if (panel != nullptr) {
+      panel->EnsureRenderResources(_vulkanDevice);
+    }
+  }
+
+  if (!_vulkanDevice.BeginFrame()) {
     return;
   }
 
@@ -80,32 +86,34 @@ void Workspace::Render()
       continue;
     }
 
-    render::Canvas& canvas = panel->EnsureCanvas(_vulkanContext);
-    canvas.Reset();
-    panel->Draw();
-    _vulkanContext.RenderCanvas(canvas);
-  }
-
-  _vulkanContext.BeginCompositePass();
-  for (ui::Panel* panel : _activePanels) {
-    if (panel == nullptr || panel->GetCanvas() == nullptr) {
+    if (panel->GetCommandBuffer() == VK_NULL_HANDLE) {
       continue;
     }
 
-    _vulkanContext.ComposeCanvas(*panel->GetCanvas(), panel->GetBounds());
+    panel->ResetCommands();
+    panel->RenderContent(_vulkanDevice);
+    panel->Draw();
   }
-  _vulkanContext.EndFrame();
+
+  _vulkanDevice.BeginRendering();
+  for (ui::Panel* panel : _activePanels) {
+    if (panel == nullptr || panel->GetCommandBuffer() == VK_NULL_HANDLE) {
+      continue;
+    }
+
+    _vulkanDevice.BeginSecondaryCommandBuffer(panel->GetCommandBuffer());
+    panel->RecordRenderCommands(_vulkanDevice);
+    _vulkanDevice.EndSecondaryCommandBuffer(panel->GetCommandBuffer());
+    _vulkanDevice.ExecuteSecondaryCommandBuffer(panel->GetCommandBuffer());
+  }
+  _vulkanDevice.EndRendering();
+  _vulkanDevice.EndFrame();
 }
 
 void Workspace::ReleaseRenderResources()
 {
-  for (ui::Panel* panel : _activePanels) {
-    if (panel != nullptr) {
-      panel->ReleaseCanvas();
-    }
-  }
-
-  _vulkanContext.Shutdown();
+  _ReleaseActivePanelRenderResources();
+  _vulkanDevice.Shutdown();
 }
 
 void Workspace::OnCursorPos(double x, double y)
@@ -148,9 +156,9 @@ void Workspace::OnScroll(double yoffset)
   }
 }
 
-void Workspace::_UpdateLayout(int width, int height)
+void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
 {
-  _bounds = ui::PanelBounds{0, 0, width, height};
+  _bounds = VkRect2D{{0, 0}, {width, height}};
   _viewStructure.UpdateLayout(_bounds);
 }
 
@@ -162,6 +170,18 @@ void Workspace::_RebuildActivePanels()
   for (ui::Panel* panel : _activePanels) {
     if (panel != nullptr) {
       panel->SetStage(_stage);
+    }
+  }
+}
+
+void Workspace::_ReleaseActivePanelRenderResources()
+{
+  std::vector<ui::Panel*> panels;
+  _viewStructure.CollectActivePanels(panels);
+
+  for (ui::Panel* panel : panels) {
+    if (panel != nullptr) {
+      panel->ReleaseRenderResources(_vulkanDevice);
     }
   }
 }
@@ -199,6 +219,7 @@ std::array<ui::View*, 2> Workspace::SplitView(double cursorX, double cursorY, ui
     return {nullptr, nullptr};
   }
 
+  _ReleaseActivePanelRenderResources();
   const std::array<ui::View*, 2> splitViews = view->Split(direction, ratio);
   if (splitViews[0] == nullptr || splitViews[1] == nullptr) {
     return {nullptr, nullptr};
@@ -212,10 +233,14 @@ std::array<ui::View*, 2> Workspace::SplitView(double cursorX, double cursorY, ui
 bool Workspace::CollapseView(double cursorX, double cursorY)
 {
   ui::View* view = _FindView(cursorX, cursorY);
-  if (view == nullptr || !view->CollapseToLeaf()) {
+  if (view == nullptr) {
     return false;
   }
 
+  _ReleaseActivePanelRenderResources();
+  if (!view->CollapseToLeaf()) {
+    return false;
+  }
   _viewStructure.UpdateLayout(_bounds);
   _RebuildActivePanels();
   return true;
@@ -240,6 +265,7 @@ bool Workspace::SwapViews(double firstCursorX, double firstCursorY, double secon
     return false;
   }
 
+  _ReleaseActivePanelRenderResources();
   firstView->SwapWith(*secondView);
   _viewStructure.UpdateLayout(_bounds);
   _RebuildActivePanels();

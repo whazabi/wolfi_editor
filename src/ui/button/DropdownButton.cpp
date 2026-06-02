@@ -1,6 +1,7 @@
 #include "ui/button/DropdownButton.h"
 
-#include "render/Canvas.h"
+#include "render/DrawCommands.h"
+#include "ui/Panel.h"
 
 #include <GLFW/glfw3.h>
 
@@ -19,9 +20,9 @@ constexpr render::Color kTextColor{0.95f, 0.97f, 0.98f, 1.0f};
 
 }  // namespace
 
-void DropdownButton::Draw(render::Canvas& canvas) const
+void DropdownButton::Draw(Panel& panel) const
 {
-  Button::Draw(canvas);
+  Button::Draw(panel);
 
   if (!_open) {
     return;
@@ -30,22 +31,22 @@ void DropdownButton::Draw(render::Canvas& canvas) const
   const float popupY = y + height;
   const size_t optionCount = std::max<size_t>(options.size(), 1);
   const float popupHeight = height * static_cast<float>(optionCount);
-  canvas.Draw(x, popupY, width, popupHeight, kPopupBackground);
+  panel.Draw(x, popupY, width, popupHeight, kPopupBackground);
 
   for (size_t index = 0; index < optionCount; ++index) {
     const float optionY = popupY + height * static_cast<float>(index);
     if (!options.empty() && _hoveredOption == static_cast<int>(index)) {
-      canvas.Draw(x, optionY, width, height, kPopupHover);
+      panel.Draw(x, optionY, width, height, kPopupHover);
     }
 
     const std::string& text = options.empty() ? std::string("No renderers") : options[index];
-    canvas.DrawText(text, x + kTextPadding, optionY + (height - kTextSize) * 0.5f, kTextSize, kTextColor);
+    panel.DrawText(text, x + kTextPadding, optionY + (height - kTextSize) * 0.5f, kTextSize, kTextColor);
   }
 
-  canvas.Draw(x, popupY, width, kBorder, kPopupBorder);
-  canvas.Draw(x, popupY + popupHeight - kBorder, width, kBorder, kPopupBorder);
-  canvas.Draw(x, popupY, kBorder, popupHeight, kPopupBorder);
-  canvas.Draw(x + width - kBorder, popupY, kBorder, popupHeight, kPopupBorder);
+  panel.Draw(x, popupY, width, kBorder, kPopupBorder);
+  panel.Draw(x, popupY + popupHeight - kBorder, width, kBorder, kPopupBorder);
+  panel.Draw(x, popupY, kBorder, popupHeight, kPopupBorder);
+  panel.Draw(x + width - kBorder, popupY, kBorder, popupHeight, kPopupBorder);
 }
 
 void DropdownButton::OnCursorPos(float cursorX, float cursorY)
