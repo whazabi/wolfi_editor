@@ -123,6 +123,7 @@ add_executable(wolfi-editor
     src/ui/panels/Viewport.h
     src/ui/panels/Viewport.cpp
     src/ui/panels/PropertiesPanel.h
+    src/ui/panels/PropertiesPanel.cpp
     src/ui/button/Button.h
     src/ui/button/Button.cpp
     src/ui/button/DropdownButton.h
