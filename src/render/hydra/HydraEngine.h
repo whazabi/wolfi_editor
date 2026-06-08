@@ -12,18 +12,14 @@
 
 #include "pxr/imaging/hd/cachingSceneIndex.h"
 #include "pxr/imaging/hd/driver.h"
-#include "pxr/imaging/hd/engine.h"
 #include "pxr/imaging/hd/mergingSceneIndex.h"
 #include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
-#include "pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h"
 #include "pxr/imaging/hd/pluginRendererUniqueHandle.h"
-#include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/rprimCollection.h"
 #include "pxr/imaging/hd/sceneIndex.h"
 
 #include "pxr/imaging/hdx/renderSetupTask.h"
 #include "pxr/imaging/hdx/selectionTracker.h"
-#include "pxr/imaging/hdx/taskController.h"
 #include "pxr/imaging/hdx/taskControllerSceneIndex.h"
 
 #include "pxr/imaging/hgi/hgi.h"
@@ -64,12 +60,10 @@ using pxr::GlfSimpleLightingContextRefPtr;
 using pxr::HdCachingSceneIndexRefPtr;
 using pxr::HdMergingSceneIndexRefPtr;
 using pxr::HdNoticeBatchingSceneIndexRefPtr;
-using pxr::HdRenderIndex;
 using pxr::HdSceneIndexBaseRefPtr;
 using pxr::HdsiLegacyDisplayStyleOverrideSceneIndexRefPtr;
 using pxr::HdsiPrimTypeAndPathPruningSceneIndexRefPtr;
 using pxr::HdsiSceneGlobalsSceneIndexRefPtr;
-using pxr::HdxTaskController;
 using pxr::HdxTaskControllerSceneIndexRefPtr;
 using pxr::UsdImagingDelegate;
 using pxr::UsdImagingRootOverridesSceneIndexRefPtr;
@@ -675,11 +669,6 @@ class WolfiHydraEngine {
   /// Open some protected methods for whitebox testing.
   friend class WolfiHydra_UnitTestGLDrawing;
 
-  /// Returns the render index of the engine, if any.  This is only used for
-  /// whitebox testing.
-  WOLFIHYDRA_API
-  HdRenderIndex* _GetRenderIndex() const;
-
   WOLFIHYDRA_API
   void _Execute(const WolfiHydraRenderParams& params, const SdfPathVector& taskPaths);
 
@@ -722,17 +711,7 @@ class WolfiHydraEngine {
   void _InitializeHgiIfNecessary();
 
   WOLFIHYDRA_API
-  void _SetRenderDelegateAndRestoreState(HdPluginRenderDelegateUniqueHandle&&,
-                                         HdContainerDataSourceHandle const& sceneIndexInputArgs);
-
-  WOLFIHYDRA_API
-  void _SetRenderDelegate(HdPluginRenderDelegateUniqueHandle&&, HdContainerDataSourceHandle const& sceneIndexInputArgs);
-
-  WOLFIHYDRA_API
   SdfPath _ComputeControllerPath(const TfToken& pluginId);
-
-  WOLFIHYDRA_API
-  SdfPath _ComputeControllerPath(const HdPluginRenderDelegateUniqueHandle&);
 
   WOLFIHYDRA_API
   static TfToken _GetDefaultRendererPluginId();
@@ -744,14 +723,6 @@ class WolfiHydraEngine {
   ///             deletion.
   WOLFIHYDRA_API
   UsdImagingDelegate* _GetSceneDelegate() const;
-
-  WOLFIHYDRA_API
-  HdEngine* _GetHdEngine();
-
-  /// \deprecated The HdxTaskController is replaced by the
-  ///             HdxTaskControllerSceneIndex.
-  WOLFIHYDRA_API
-  HdxTaskController* _GetTaskController() const;
 
   WOLFIHYDRA_API
   HdSelectionSharedPtr _GetSelection() const;
@@ -774,15 +745,8 @@ class WolfiHydraEngine {
   bool _displayUnloadedPrimsWithBounds;
   bool _gpuEnabled;
 
-  /* Hydra 2.0 */
-
   HdPluginRendererUniqueHandle _renderer;
   HdxTaskControllerSceneIndexRefPtr _taskControllerSceneIndex;
-
-  /* Hydra 1.0 */
-  HdPluginRenderDelegateUniqueHandle _renderDelegate;
-  std::unique_ptr<HdRenderIndex> _renderIndex;
-  std::unique_ptr<HdxTaskController> _taskController;
 
   HdxSelectionTrackerSharedPtr _selTracker;
   HdRprimCollection _renderCollection;
@@ -814,8 +778,6 @@ class WolfiHydraEngine {
 
   SdfPath _GetInstancerForPrim(const SdfPath& sceneIndexPath) const;
 
-  // Note that we'll only ever use one of _sceneIndex
-  // at a time.
   UsdImagingStageSceneIndexRefPtr _stageSceneIndex;
   HdNoticeBatchingSceneIndexRefPtr _postInstancingNoticeBatchingSceneIndex;
   UsdImagingSelectionSceneIndexRefPtr _selectionSceneIndex;
@@ -829,9 +791,6 @@ class WolfiHydraEngine {
   HdMergingSceneIndexRefPtr _mergingSceneIndex;
   HdCachingSceneIndexRefPtr _cachingSceneIndex;
   HdSceneIndexBaseRefPtr _terminalSceneIndex;
-
-  /* Hydra 1.0 */
-  std::unique_ptr<HdEngine> _engine;
 
   bool _allowAsynchronousSceneProcessing = false;
   bool _enableUsdDrawModes = true;

@@ -197,7 +197,6 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   if (!_aovInitialized) {
     _hydraEngine->SetRendererAov(pxr::HdAovTokens->color);
     _aovInitialized = true;
-    wolfi::logging::Logger::Log("AOV color initialized (" + std::to_string(width) + "x" + std::to_string(height) + ")");
   }
 
   // Set up framing to cover the full render buffer.
@@ -242,11 +241,9 @@ void Viewport::RenderContent(render::VulkanDevice& device)
 
   hydra::WolfiHydraRenderParams params;
   params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
-  wolfi::logging::Logger::Log("RenderContent: calling Render()");
   device.GetHgi()->StartFrame();
   _hydraEngine->Render(_stage->GetPseudoRoot(), params);
   device.GetHgi()->EndFrame();
-  wolfi::logging::Logger::Log("RenderContent: Render() returned");
 
   pxr::HgiTextureHandle texture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->color);
   if (!texture) {
@@ -263,10 +260,6 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   _hydraImage = vulkanTexture->GetImage();
   _hydraImageLayout = vulkanTexture->GetImageLayout();
   _hydraImageView = vulkanTexture->GetImageView();
-
-  wolfi::logging::Logger::Log("RenderContent: got hydra image, layout=" +
-                              std::to_string(static_cast<int>(_hydraImageLayout)) +
-                              " view=" + std::to_string(reinterpret_cast<uintptr_t>(_hydraImageView)));
 
   if (_hydraDescriptorSet == VK_NULL_HANDLE) {
     _hydraDescriptorSet = device.AllocateSampledImageDescriptorSet();
