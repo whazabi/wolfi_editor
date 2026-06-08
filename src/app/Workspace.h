@@ -49,6 +49,10 @@ class Workspace {
   render::VulkanDevice _vulkanDevice;
   ui::View _viewStructure;
   ui::Panel* _pointerPanel = nullptr;
+  ui::View* _hoveredSplit = nullptr;
+  ui::View* _draggingSplit = nullptr;
+  GLFWcursor* _hResizeCursor = nullptr;
+  GLFWcursor* _vResizeCursor = nullptr;
   double _cursorX = 0.0;
   double _cursorY = 0.0;
 

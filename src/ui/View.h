@@ -28,6 +28,8 @@ class View {
   [[nodiscard]] bool ContainsPoint(double cursorX, double cursorY) const;
   [[nodiscard]] View* FindViewAt(double cursorX, double cursorY);
   [[nodiscard]] const View* FindViewAt(double cursorX, double cursorY) const;
+  [[nodiscard]] View* FindSplitAt(double cursorX, double cursorY, double hitThickness = 6.0);
+  [[nodiscard]] const VkRect2D& GetBounds() const;
 
   std::vector<Panel*> GetActivePanels();
   void CollectActivePanels(std::vector<Panel*>& out);
@@ -58,6 +60,7 @@ class View {
   static float _NormalizeSplitRatio(float ratio);
   void _EnsureSplitInvariant();
 
+  VkRect2D _bounds{};
   std::unique_ptr<ui::Panel> _panel = nullptr;
   SplitDirection _splitDirection = SplitDirection::None;
   float _splitRatio = 0.5f;  // Ratio for splitting the view (0.0 to 1.0)

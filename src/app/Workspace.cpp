@@ -63,6 +63,9 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
+  _hResizeCursor = glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
+  _vResizeCursor = glfwCreateStandardCursor(GLFW_VRESIZE_CURSOR);
+
   _vulkanDevice.Initialize(_window, kShaderDirectory, kFontPath, width, height);
 }
 
@@ -121,12 +124,57 @@ void Workspace::ReleaseRenderResources()
 {
   _ReleaseActivePanelRenderResources();
   _vulkanDevice.Shutdown();
+
+  if (_hResizeCursor != nullptr) {
+    glfwDestroyCursor(_hResizeCursor);
+    _hResizeCursor = nullptr;
+  }
+  if (_vResizeCursor != nullptr) {
+    glfwDestroyCursor(_vResizeCursor);
+    _vResizeCursor = nullptr;
+  }
 }
 
 void Workspace::OnCursorPos(double x, double y)
 {
   _cursorX = x;
   _cursorY = y;
+
+  // While dragging a split border, recompute the ratio from the cursor position.
+  if (_draggingSplit != nullptr) {
+    const VkRect2D& bounds = _draggingSplit->GetBounds();
+    float newRatio = 0.5f;
+    if (_draggingSplit->GetSplitDirection() == ui::SplitDirection::Vertical) {
+      if (bounds.extent.width > 0) {
+        newRatio = static_cast<float>(x - static_cast<double>(bounds.offset.x)) /
+                   static_cast<float>(bounds.extent.width);
+      }
+    }
+    else {
+      if (bounds.extent.height > 0) {
+        newRatio = static_cast<float>(y - static_cast<double>(bounds.offset.y)) /
+                   static_cast<float>(bounds.extent.height);
+      }
+    }
+    _draggingSplit->SetSplitRatio(newRatio);
+    _viewStructure.UpdateLayout(_bounds);
+    return;
+  }
+
+  // Hover: detect whether cursor is over a split border and update cursor shape.
+  ui::View* splitHit = _viewStructure.FindSplitAt(x, y);
+  if (splitHit != _hoveredSplit) {
+    _hoveredSplit = splitHit;
+    if (splitHit == nullptr) {
+      glfwSetCursor(_window, nullptr);
+    }
+    else if (splitHit->GetSplitDirection() == ui::SplitDirection::Vertical) {
+      glfwSetCursor(_window, _hResizeCursor);
+    }
+    else {
+      glfwSetCursor(_window, _vResizeCursor);
+    }
+  }
 
   if (_pointerPanel != nullptr) {
     _pointerPanel->OnCursorPos(x, y);
@@ -140,6 +188,17 @@ void Workspace::OnCursorPos(double x, double y)
 
 void Workspace::OnMouseButton(int button, int action)
 {
+  if (button == GLFW_MOUSE_BUTTON_LEFT) {
+    if (action == GLFW_PRESS && _hoveredSplit != nullptr) {
+      _draggingSplit = _hoveredSplit;
+      return;
+    }
+    if (action == GLFW_RELEASE && _draggingSplit != nullptr) {
+      _draggingSplit = nullptr;
+      return;
+    }
+  }
+
   if (action == GLFW_PRESS) {
     _pointerPanel = nullptr;
     if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr) {

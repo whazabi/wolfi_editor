@@ -56,8 +56,7 @@ bool View::ContainsPoint(double cursorX, double cursorY) const
 {
   const VkRect2D bounds = IsLeaf() && _panel != nullptr ? _panel->GetBounds() : VkRect2D{};
 
-  return cursorX >= static_cast<double>(bounds.offset.x) &&
-         cursorY >= static_cast<double>(bounds.offset.y) &&
+  return cursorX >= static_cast<double>(bounds.offset.x) && cursorY >= static_cast<double>(bounds.offset.y) &&
          cursorX < static_cast<double>(bounds.offset.x) + static_cast<double>(bounds.extent.width) &&
          cursorY < static_cast<double>(bounds.offset.y) + static_cast<double>(bounds.extent.height);
 }
@@ -143,8 +142,56 @@ void View::CollectActivePanels(std::vector<const Panel*>& out) const
   }
 }
 
+const VkRect2D& View::GetBounds() const
+{
+  return _bounds;
+}
+
+View* View::FindSplitAt(double cursorX, double cursorY, double hitThickness)
+{
+  if (IsLeaf()) {
+    return nullptr;
+  }
+
+  // Check children first so the innermost (deepest) split wins.
+  if (_firstChild != nullptr) {
+    if (View* hit = _firstChild->FindSplitAt(cursorX, cursorY, hitThickness); hit != nullptr) {
+      return hit;
+    }
+  }
+  if (_secondChild != nullptr) {
+    if (View* hit = _secondChild->FindSplitAt(cursorX, cursorY, hitThickness); hit != nullptr) {
+      return hit;
+    }
+  }
+
+  // Check whether the cursor is near this node's own split line.
+  const double x0 = static_cast<double>(_bounds.offset.x);
+  const double y0 = static_cast<double>(_bounds.offset.y);
+  const double w = static_cast<double>(_bounds.extent.width);
+  const double h = static_cast<double>(_bounds.extent.height);
+  const double half = hitThickness * 0.5;
+
+  if (_splitDirection == SplitDirection::Vertical) {
+    const double splitX = x0 + w * static_cast<double>(_splitRatio);
+    if (cursorX >= splitX - half && cursorX < splitX + half && cursorY >= y0 && cursorY < y0 + h) {
+      return this;
+    }
+  }
+  else {
+    const double splitY = y0 + h * static_cast<double>(_splitRatio);
+    if (cursorY >= splitY - half && cursorY < splitY + half && cursorX >= x0 && cursorX < x0 + w) {
+      return this;
+    }
+  }
+
+  return nullptr;
+}
+
 void View::UpdateLayout(const VkRect2D& bounds)
 {
+  _bounds = bounds;
+
   if (IsLeaf()) {
     if (_panel == nullptr) {
       _panel = std::make_unique<Panel>();
