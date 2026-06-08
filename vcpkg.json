@@ -5,6 +5,7 @@
     "glfw3",
     "glm",
     "msdfgen",
+    "vulkan-memory-allocator",
     {
       "name": "usd",
       "version>=": "26.3",

@@ -159,7 +159,7 @@ target_link_libraries(wolfi-editor PRIVATE
     ${PXR_LIBRARIES}
 )
 
-if(WIN32)
+if(WIN32 OR (UNIX AND NOT APPLE))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
@@ -168,12 +168,33 @@ if(WIN32)
     )
 endif()
 
-if(WIN32 AND (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
+if((WIN32 OR (UNIX AND NOT APPLE)) AND (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>plugin/usd"
             "$<TARGET_FILE_DIR:wolfi-editor>/usd"
         COMMENT "Copying USD renderer plugin data to output directory"
+    )
+endif()
+
+# On Linux, plugInfo.json files use relative LibraryPaths that resolve to the
+# binary directory (e.g. "../../libusd_sdf.so").  Create symlinks (not copies)
+# so that dlopen resolves to the same canonical inode already loaded via
+# RUNPATH, avoiding duplicate-symbol crashes.
+if(UNIX AND NOT APPLE)
+    file(WRITE "${CMAKE_BINARY_DIR}/cmake/link_usd_libs.cmake"
+        "file(GLOB _libs \"\${USD_LIB_DIR}/libusd*.so*\")\n"
+        "foreach(_lib \${_libs})\n"
+        "  get_filename_component(_name \"\${_lib}\" NAME)\n"
+        "  execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink \"\${_lib}\" \"\${OUT_DIR}/\${_name}\")\n"
+        "endforeach()\n"
+    )
+    add_custom_command(TARGET wolfi-editor POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            "-DUSD_LIB_DIR=${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib"
+            "-DOUT_DIR=$<TARGET_FILE_DIR:wolfi-editor>"
+            -P "${CMAKE_BINARY_DIR}/cmake/link_usd_libs.cmake"
+        COMMENT "Creating USD shared library symlinks in output directory"
     )
 endif()
 

@@ -89,6 +89,13 @@ int EditorApplication::Run()
 
 void EditorApplication::_InitializeWindow()
 {
+#if defined(__linux__)
+  // HgiVulkan creates the VkInstance with VK_KHR_xlib_surface.  On a Wayland
+  // session GLFW 3.4+ defaults to a Wayland window, which needs
+  // VK_KHR_wayland_surface instead, causing glfwCreateWindowSurface to fail.
+  // Force X11 so the surface extension matches what HgiVulkan enables.
+  glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+#endif
   if (glfwInit() == GLFW_FALSE) {
     throw std::runtime_error("Failed to initialize GLFW");
   }
@@ -117,7 +124,7 @@ void EditorApplication::_InitializeWindow()
 #if defined(GLFW_EXPOSE_NATIVE_WIN32)
   HWND hwnd = glfwGetWin32Window(_window);
   SetWindowLongPtr(hwnd, GWL_STYLE, GetWindowLongPtrA(hwnd, GWL_STYLE));
-  
+
   _windowHandle = (void*)hwnd;
 #elif defined(GLFW_EXPOSE_NATIVE_X11)
   Display* display = glfwGetX11Display();

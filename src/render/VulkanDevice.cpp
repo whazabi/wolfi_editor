@@ -4,6 +4,14 @@
 #include <pxr/imaging/hgiVulkan/device.h>
 #include <pxr/imaging/hgiVulkan/instance.h>
 
+#include <GLFW/glfw3.h>
+#if defined(__linux__)
+#  define GLFW_EXPOSE_NATIVE_X11
+#  include <GLFW/glfw3native.h>
+#  define VK_USE_PLATFORM_XLIB_KHR
+#  include <vulkan/vulkan_xlib.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,7 +32,7 @@ constexpr VkFormat kPanelColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 void CheckVk(VkResult result, const char* message)
 {
   if (result != VK_SUCCESS) {
-    throw std::runtime_error(message);
+    throw std::runtime_error(std::string(message) + " (VkResult=" + std::to_string(static_cast<int>(result)) + ")");
   }
 }
 
@@ -74,10 +82,10 @@ VulkanDevice::~VulkanDevice()
 }
 
 void VulkanDevice::Initialize(GLFWwindow* window,
-                               const std::filesystem::path& shaderDirectory,
-                               const std::filesystem::path& fontPath,
-                               uint32_t width,
-                               uint32_t height)
+                              const std::filesystem::path& shaderDirectory,
+                              const std::filesystem::path& fontPath,
+                              uint32_t width,
+                              uint32_t height)
 {
   Shutdown();
 
@@ -308,8 +316,7 @@ VkCommandBuffer VulkanDevice::AllocateSecondaryCommandBuffer()
   allocateInfo.commandPool = _commandPool;
   allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
   allocateInfo.commandBufferCount = 1;
-  CheckVk(vkAllocateCommandBuffers(_device, &allocateInfo, &commandBuffer),
-          "Failed to allocate panel command buffer");
+  CheckVk(vkAllocateCommandBuffers(_device, &allocateInfo, &commandBuffer), "Failed to allocate panel command buffer");
   return commandBuffer;
 }
 
@@ -441,14 +448,8 @@ void VulkanDevice::RecordBlitImage(VkCommandBuffer commandBuffer,
   }
 
   vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _blitPipeline);
-  vkCmdBindDescriptorSets(commandBuffer,
-                          VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          _blitPipelineLayout,
-                          0,
-                          1,
-                          &descriptorSet,
-                          0,
-                          nullptr);
+  vkCmdBindDescriptorSets(
+      commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _blitPipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
 
   BlitPushConstants pushConstants{};
   pushConstants.rect[2] = width;
@@ -508,14 +509,33 @@ void VulkanDevice::_AdoptHgiDevice()
 
 void VulkanDevice::_CreateSurface()
 {
-  CheckVk(glfwCreateWindowSurface(_instance, _window, nullptr, &_surface), "Failed to create GLFW Vulkan surface");
+#if defined(VK_USE_PLATFORM_XLIB_KHR)
+  // HgiVulkan loads VK_KHR_xlib_surface (not VK_KHR_xcb_surface).
+  // GLFW's X11 platform prefers XCB for surface creation, which would fail
+  // with the HGI instance.  Create the surface via vkCreateXlibSurfaceKHR
+  // directly so the extension matches what HgiVulkan actually enabled.
+  Display* xdisplay = glfwGetX11Display();
+  ::Window xwindow = glfwGetX11Window(_window);
+  VkXlibSurfaceCreateInfoKHR createInfo{VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR};
+  createInfo.dpy = xdisplay;
+  createInfo.window = xwindow;
+  CheckVk(vkCreateXlibSurfaceKHR(_instance, &createInfo, nullptr, &_surface), "Failed to create Xlib Vulkan surface");
+#else
+  const VkResult result = glfwCreateWindowSurface(_instance, _window, nullptr, &_surface);
+  if (result != VK_SUCCESS) {
+    const char* glfwDescription = nullptr;
+    const int glfwError = glfwGetError(&glfwDescription);
+    throw std::runtime_error(std::string("Failed to create GLFW Vulkan surface (VkResult=") +
+                             std::to_string(static_cast<int>(result)) + ", GLFW error=" + std::to_string(glfwError) +
+                             ": " + (glfwDescription != nullptr ? glfwDescription : "none") + ")");
+  }
+#endif
 }
 
 void VulkanDevice::_VerifyPresentationSupport()
 {
   VkBool32 presentSupport = VK_FALSE;
-  vkGetPhysicalDeviceSurfaceSupportKHR(
-      _physicalDevice, _queueFamilies.graphicsFamily, _surface, &presentSupport);
+  vkGetPhysicalDeviceSurfaceSupportKHR(_physicalDevice, _queueFamilies.graphicsFamily, _surface, &presentSupport);
   if (presentSupport != VK_TRUE) {
     throw std::runtime_error("HgiVulkan graphics queue does not support presenting to this surface");
   }
@@ -860,8 +880,7 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
 
     GlyphInfo glyphInfo{};
     glyphInfo.advance = static_cast<float>(advance);
-    glyphInfo.u0 = static_cast<float>(static_cast<double>(cellX) + glyphUvInset) /
-                   static_cast<float>(_fontAtlas.width);
+    glyphInfo.u0 = static_cast<float>(static_cast<double>(cellX) + glyphUvInset) / static_cast<float>(_fontAtlas.width);
     glyphInfo.v0 = static_cast<float>(static_cast<double>(cellY) + glyphUvInset) /
                    static_cast<float>(_fontAtlas.height);
     glyphInfo.u1 = static_cast<float>(static_cast<double>(cellX + glyphCellSize) - glyphUvInset) /
@@ -880,10 +899,10 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
       double top = 0.0;
       {
         const msdfgen::Shape::Bounds b = shape.getBounds();
-        left   = b.l;
+        left = b.l;
         bottom = b.b;
-        right  = b.r;
-        top    = b.t;
+        right = b.r;
+        top = b.t;
       }
 
       const double glyphWidth = std::max(right - left, 1e-4);
@@ -895,10 +914,10 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
 
       glyphInfo.planeLeft = static_cast<float>(left - (glyphPadding - glyphUvInset) / scale);
       glyphInfo.planeBottom = static_cast<float>(bottom - (glyphPadding - glyphUvInset) / scale);
-      glyphInfo.planeRight =
-          static_cast<float>(left + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
-      glyphInfo.planeTop =
-          static_cast<float>(bottom + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
+      glyphInfo.planeRight = static_cast<float>(
+          left + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
+      glyphInfo.planeTop = static_cast<float>(
+          bottom + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
 
       Bitmap<float, 3> bitmap(glyphCellSize, glyphCellSize);
       generateMSDF(bitmap, shape, transformation);
@@ -931,8 +950,7 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
                 stagingAllocation);
 
   void* mappedMemory = nullptr;
-  CheckVk(vmaMapMemory(_allocator, stagingAllocation, &mappedMemory),
-          "Failed to map font atlas staging buffer");
+  CheckVk(vmaMapMemory(_allocator, stagingAllocation, &mappedMemory), "Failed to map font atlas staging buffer");
   std::memcpy(mappedMemory, atlasPixels.data(), atlasPixels.size());
   vmaUnmapMemory(_allocator, stagingAllocation);
 
@@ -1094,8 +1112,8 @@ VkShaderModule VulkanDevice::_CreateShaderModule(const std::filesystem::path& sh
 }
 
 VkExtent2D VulkanDevice::_ChooseSwapchainExtent(uint32_t width,
-                                                 uint32_t height,
-                                                 const VkSurfaceCapabilitiesKHR& capabilities) const
+                                                uint32_t height,
+                                                const VkSurfaceCapabilitiesKHR& capabilities) const
 {
   if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
     return capabilities.currentExtent;
@@ -1141,11 +1159,11 @@ VulkanDevice::GlyphInfo VulkanDevice::_ResolveGlyph(char codepoint) const
 }
 
 void VulkanDevice::_CreateImage(uint32_t width,
-                                 uint32_t height,
-                                 VkFormat format,
-                                 VkImageUsageFlags usage,
-                                 VkImage& image,
-                                 VmaAllocation& allocation) const
+                                uint32_t height,
+                                VkFormat format,
+                                VkImageUsageFlags usage,
+                                VkImage& image,
+                                VmaAllocation& allocation) const
 {
   VkImageCreateInfo createInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   createInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -1183,10 +1201,10 @@ VkImageView VulkanDevice::_CreateImageView(VkImage image, VkFormat format) const
 }
 
 void VulkanDevice::_CreateBuffer(VkDeviceSize size,
-                                  VkBufferUsageFlags usage,
-                                  VkMemoryPropertyFlags properties,
-                                  VkBuffer& buffer,
-                                  VmaAllocation& allocation) const
+                                 VkBufferUsageFlags usage,
+                                 VkMemoryPropertyFlags properties,
+                                 VkBuffer& buffer,
+                                 VmaAllocation& allocation) const
 {
   VkBufferCreateInfo createInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   createInfo.size = size;
@@ -1220,9 +1238,9 @@ void VulkanDevice::_CopyBufferToImage(VkBuffer buffer, VkImage image, uint32_t w
 }
 
 void VulkanDevice::_TransitionImageLayout(VkImage image,
-                                           VkFormat,
-                                           VkImageLayout oldLayout,
-                                           VkImageLayout newLayout) const
+                                          VkFormat,
+                                          VkImageLayout oldLayout,
+                                          VkImageLayout newLayout) const
 {
   VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
   _BeginSingleUseCommands(commandBuffer);
@@ -1231,9 +1249,9 @@ void VulkanDevice::_TransitionImageLayout(VkImage image,
 }
 
 void VulkanDevice::_RecordImageBarrier(VkCommandBuffer commandBuffer,
-                                        VkImage image,
-                                        VkImageLayout oldLayout,
-                                        VkImageLayout newLayout) const
+                                       VkImage image,
+                                       VkImageLayout oldLayout,
+                                       VkImageLayout newLayout) const
 {
   if (oldLayout == newLayout) {
     return;
@@ -1256,9 +1274,7 @@ void VulkanDevice::_RecordImageBarrier(VkCommandBuffer commandBuffer,
     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
   }
-  else if (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
-           newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-  {
+  else if (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
     barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
@@ -1350,8 +1366,8 @@ void VulkanDevice::_EndSingleUseCommands(VkCommandBuffer commandBuffer) const
 }
 
 void VulkanDevice::_RecordRectDraw(VkCommandBuffer commandBuffer,
-                                    const VkExtent2D& targetSize,
-                                    const RectCommand& command) const
+                                   const VkExtent2D& targetSize,
+                                   const RectCommand& command) const
 {
   RectPushConstants pushConstants{};
   pushConstants.rect[0] = command.x;
@@ -1375,8 +1391,8 @@ void VulkanDevice::_RecordRectDraw(VkCommandBuffer commandBuffer,
 }
 
 void VulkanDevice::_RecordTextDraw(VkCommandBuffer commandBuffer,
-                                    const VkExtent2D& targetSize,
-                                    const TextCommand& command) const
+                                   const VkExtent2D& targetSize,
+                                   const TextCommand& command) const
 {
   float penX = command.x;
   float penY = command.y + command.pixelSize * _fontAtlas.ascender;
@@ -1424,4 +1440,3 @@ void VulkanDevice::_RecordTextDraw(VkCommandBuffer commandBuffer,
 }
 
 }  // namespace wolfi::render
-
