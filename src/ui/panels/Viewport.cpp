@@ -173,9 +173,6 @@ void Viewport::OnRenderResourcesReady(render::VulkanDevice& device)
 void Viewport::RenderContent(render::VulkanDevice& device)
 {
   static int frameCount = 0;
-  if (frameCount < 3) {
-    wolfi::logging::Logger::Log("RenderContent frame " + std::to_string(frameCount));
-  }
   ++frameCount;
 
   _EnsureEngine(&device);
