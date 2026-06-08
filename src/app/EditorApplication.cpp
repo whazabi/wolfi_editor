@@ -1,4 +1,5 @@
 #include "EditorApplication.h"
+#include "app/PluginPathResolver.h"
 #include "logging/Logger.h"
 
 #include <cstdlib>
@@ -149,6 +150,7 @@ void EditorApplication::_InitializeWindow()
   _framebufferHeight = 0;
   glfwGetFramebufferSize(_window, &_framebufferWidth, &_framebufferHeight);
 
+  PluginPathResolver::Initialize();
   _workspace.Init(_window, _framebufferWidth, _framebufferHeight);
 }
 

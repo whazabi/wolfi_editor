@@ -30,6 +30,7 @@
 #include "pxr/imaging/hd/retainedDataSource.h"
 #include "pxr/imaging/hd/sceneIndexPluginRegistry.h"
 #include "pxr/imaging/hd/systemMessages.h"
+#include "pxr/imaging/hd/tokens.h"
 #include "pxr/imaging/hd/utils.h"
 #include "pxr/imaging/hdsi/domeLightCameraVisibilitySceneIndex.h"
 #include "pxr/imaging/hdsi/legacyDisplayStyleOverrideSceneIndex.h"
@@ -287,7 +288,8 @@ WolfiHydraEngine::WolfiHydraEngine(const TfToken& rendererPluginId, const bool g
 }
 
 WolfiHydraEngine::WolfiHydraEngine(const TfToken& rendererPluginId, Hgi* externalHgi, const bool gpuEnabled)
-    : WolfiHydraEngine(SdfPath::AbsoluteRootPath(), {}, {}, rendererPluginId, gpuEnabled, false, false, true, externalHgi)
+    : WolfiHydraEngine(
+          SdfPath::AbsoluteRootPath(), {}, {}, rendererPluginId, gpuEnabled, false, false, true, externalHgi)
 {
 }
 
@@ -490,8 +492,13 @@ void WolfiHydraEngine::_PrepareRender(const WolfiHydraRenderParams& params)
     _taskControllerSceneIndex->SetRenderTags(renderTags);
     _taskControllerSceneIndex->SetRenderParams(_MakeHydraWolfiHydraRenderParams(params));
   }
+  else if (_taskController) {
+    _taskController->SetFreeCameraClipPlanes(params.clipPlanes);
+    _taskController->SetRenderTags(renderTags);
+    _taskController->SetRenderParams(_MakeHydraWolfiHydraRenderParams(params));
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -606,8 +613,11 @@ void WolfiHydraEngine::_SetBBoxParams(const BBoxVector& bboxes, const GfVec4f& b
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetBBoxParams(params);
   }
+  else if (_taskController) {
+    _taskController->SetBBoxParams(params);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -623,8 +633,11 @@ void WolfiHydraEngine::RenderBatch(const SdfPathVector& paths, const WolfiHydraR
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetCollection(_renderCollection);
   }
+  else if (_taskController) {
+    _taskController->SetCollection(_renderCollection);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 
   _PrepareRender(params);
@@ -637,12 +650,24 @@ void WolfiHydraEngine::RenderBatch(const SdfPathVector& paths, const WolfiHydraR
   // XXX App sets the clear color via 'params' instead of setting up Aovs
   // that has clearColor in their descriptor. So for now we must pass this
   // clear color to the color AOV.
-  _taskControllerSceneIndex->SetEnableSelection(params.highlight);
+  HdAovDescriptor colorAovDesc;
+  if (_taskControllerSceneIndex) {
+    _taskControllerSceneIndex->SetEnableSelection(params.highlight);
+    colorAovDesc = _taskControllerSceneIndex->GetRenderOutputSettings(HdAovTokens->color);
+  }
+  else if (_taskController) {
+    _taskController->SetEnableSelection(params.highlight);
+    colorAovDesc = _taskController->GetRenderOutputSettings(HdAovTokens->color);
+  }
 
-  HdAovDescriptor colorAovDesc = _taskControllerSceneIndex->GetRenderOutputSettings(HdAovTokens->color);
   if (colorAovDesc.format != HdFormatInvalid) {
     colorAovDesc.clearValue = VtValue(params.clearColor);
-    _taskControllerSceneIndex->SetRenderOutputSettings(HdAovTokens->color, colorAovDesc);
+    if (_taskControllerSceneIndex) {
+      _taskControllerSceneIndex->SetRenderOutputSettings(HdAovTokens->color, colorAovDesc);
+    }
+    else if (_taskController) {
+      _taskController->SetRenderOutputSettings(HdAovTokens->color, colorAovDesc);
+    }
   }
 
   _UpdateDomeLightCameraVisibility();
@@ -656,7 +681,15 @@ void WolfiHydraEngine::RenderBatch(const SdfPathVector& paths, const WolfiHydraR
   else if (_engine) {
     _engine->SetTaskContextData(HdxTokens->selectionState, selectionValue);
   }
-  _Execute(params, _taskControllerSceneIndex->GetRenderingTaskPaths());
+  if (_taskControllerSceneIndex) {
+    _Execute(params, _taskControllerSceneIndex->GetRenderingTaskPaths());
+  }
+  else if (_taskController) {
+    _Execute(params, _taskController->GetRenderingTaskPaths());
+  }
+  else {
+    TF_CODING_ERROR("No task controller.");
+  }
 }
 
 void WolfiHydraEngine::Render(const UsdPrim& root, const WolfiHydraRenderParams& params)
@@ -693,8 +726,11 @@ bool WolfiHydraEngine::IsConverged() const
     if (_taskControllerSceneIndex) {
       return _engine->AreTasksConverged(_renderIndex.get(), _taskControllerSceneIndex->GetRenderingTaskPaths());
     }
+    else if (_taskController) {
+      return _engine->AreTasksConverged(_renderIndex.get(), _taskController->GetRenderingTaskPaths());
+    }
     else {
-      TF_CODING_ERROR("No task controller scene index.");
+      TF_CODING_ERROR("No task controller.");
       return true;
     }
   }
@@ -743,8 +779,11 @@ void WolfiHydraEngine::SetRenderViewport(GfVec4d const& viewport)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetRenderViewport(viewport);
   }
+  else if (_taskController) {
+    _taskController->SetRenderViewport(viewport);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -759,8 +798,11 @@ void WolfiHydraEngine::SetFraming(CameraUtilFraming const& framing)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetFraming(framing);
   }
+  else if (_taskController) {
+    _taskController->SetFraming(framing);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -775,8 +817,11 @@ void WolfiHydraEngine::SetOverrideWindowPolicy(const std::optional<CameraUtilCon
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetOverrideWindowPolicy(policy);
   }
+  else if (_taskController) {
+    _taskController->SetOverrideWindowPolicy(policy);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -791,8 +836,11 @@ void WolfiHydraEngine::SetRenderBufferSize(GfVec2i const& size)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetRenderBufferSize(size);
   }
+  else if (_taskController) {
+    _taskController->SetRenderBufferSize(size);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -821,8 +869,11 @@ void WolfiHydraEngine::SetCameraPath(SdfPath const& id)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetCameraPath(id);
   }
+  else if (_taskController) {
+    _taskController->SetCameraPath(id);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 
   // The camera that is set for viewing will also be used for
@@ -847,8 +898,11 @@ void WolfiHydraEngine::SetCameraState(const GfMatrix4d& viewMatrix, const GfMatr
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetFreeCameraMatrices(viewMatrix, projectionMatrix);
   }
+  else if (_taskController) {
+    _taskController->SetFreeCameraMatrices(viewMatrix, projectionMatrix);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -863,8 +917,11 @@ void WolfiHydraEngine::SetLightingState(GlfSimpleLightingContextPtr const& src)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetLightingState(src);
   }
+  else if (_taskController) {
+    _taskController->SetLightingState(src);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -891,8 +948,11 @@ void WolfiHydraEngine::SetLightingState(GlfSimpleLightVector const& lights,
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetLightingState(_lightingContextForOpenGLState);
   }
+  else if (_taskController) {
+    _taskController->SetLightingState(_lightingContextForOpenGLState);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -962,8 +1022,11 @@ void WolfiHydraEngine::SetSelectionColor(GfVec4f const& color)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetSelectionColor(_selectionColor);
   }
+  else if (_taskController) {
+    _taskController->SetSelectionColor(_selectionColor);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -1082,8 +1145,11 @@ bool WolfiHydraEngine::TestIntersection(const PickParams& pickParams,
   if (_taskControllerSceneIndex) {
     _Execute(params, _taskControllerSceneIndex->GetPickingTaskPaths());
   }
+  else if (_taskController) {
+    _Execute(params, _taskController->GetPickingTaskPaths());
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 
   // return false if there were no hits
@@ -1290,11 +1356,20 @@ bool WolfiHydraEngine::SetRendererPlugin(TfToken const& id)
                   HdRetainedTypedSampledDataSource<bool>::New(_displayUnloadedPrimsWithBounds))
               .Build()));
 
-  if (_renderer && _renderer.GetPluginId() == resolvedId) {
+  if ((_renderer && _renderer.GetPluginId() == resolvedId) ||
+      (_renderDelegate && _renderDelegate.GetPluginId() == resolvedId))
+  {
     return true;
   }
 
   TF_PY_ALLOW_THREADS_IN_SCOPE();
+
+  HdRenderSettingsMap renderDelegateSettings;
+  renderDelegateSettings[HdRenderSettingsTokens->rendererCreateArgs] = VtValue(rendererCreateArgs);
+  if (HdPluginRenderDelegateUniqueHandle renderDelegate = plugin->CreateDelegate(renderDelegateSettings)) {
+    _SetRenderDelegateAndRestoreState(std::move(renderDelegate), sceneIndexInputArgs);
+    return true;
+  }
 
   return _CreateSceneIndicesAndRenderer(plugin, sceneIndexInputArgs);
 }
@@ -1348,6 +1423,13 @@ bool WolfiHydraEngine::_CreateSceneIndicesAndRenderer(HdRendererPluginHandle con
           .Build());
 
   if (!_renderer) {
+    return false;
+  }
+
+  if (!_renderer->GetLegacyRenderControl()) {
+    TF_CODING_ERROR("Renderer plugin %s did not provide a legacy render control interface.",
+                    plugin->GetPluginId().GetText());
+    _DestroyHydraObjects();
     return false;
   }
 
@@ -1411,8 +1493,11 @@ void WolfiHydraEngine::_SetRenderDelegateAndRestoreState(HdPluginRenderDelegateU
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetSelectionColor(_selectionColor);
   }
+  else if (_taskController) {
+    _taskController->SetSelectionColor(_selectionColor);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -1504,17 +1589,8 @@ void WolfiHydraEngine::_SetRenderDelegate(HdPluginRenderDelegateUniqueHandle&& r
   }
 
   const SdfPath taskControllerPath = _ComputeControllerPath(_renderDelegate);
-  HdxTaskControllerSceneIndex::Parameters params{taskControllerPath,
-                                                 [renderDelegate = _renderDelegate.Get()](const TfToken& name) {
-                                                   return renderDelegate->GetDefaultAovDescriptor(name);
-                                                 },
-                                                 _renderIndex.get()->GetRenderDelegate()->RequiresStormTasks(),
-                                                 _gpuEnabled};
-  _taskControllerSceneIndex = HdxTaskControllerSceneIndex::New(params);
-  _taskControllerSceneIndex->SetSelectionColor(_selectionColor);
-  _renderIndex->InsertSceneIndex(_taskControllerSceneIndex,
-                                 taskControllerPath,
-                                 /* needsPrefixing = */ false);
+  _taskController = std::make_unique<HdxTaskController>(_renderIndex.get(), taskControllerPath, _gpuEnabled);
+  _taskController->SetSelectionColor(_selectionColor);
 
   // The task context holds on to resources in the render
   // deletegate, so we want to destroy it first and thus
@@ -1578,8 +1654,11 @@ bool WolfiHydraEngine::SetRendererAov(TfToken const& id)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetRenderOutputs({id});
   }
+  else if (_taskController) {
+    _taskController->SetRenderOutputs({id});
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
   return true;
 }
@@ -1601,8 +1680,11 @@ bool WolfiHydraEngine::SetRendererAovs(TfTokenVector const& ids)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetRenderOutputs(ids);
   }
+  else if (_taskController) {
+    _taskController->SetRenderOutputs(ids);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
   return true;
 }
@@ -1650,8 +1732,11 @@ HdRenderBuffer* WolfiHydraEngine::GetAovRenderBuffer(TfToken const& name) const
       const SdfPath path = _taskControllerSceneIndex->GetRenderBufferPath(name);
       return dynamic_cast<HdRenderBuffer*>(_renderIndex->GetBprim(HdPrimTypeTokens->renderBuffer, path));
     }
+    else if (_taskController) {
+      return _taskController->GetRenderOutput(name);
+    }
     else {
-      TF_CODING_ERROR("No task controller scene index.");
+      TF_CODING_ERROR("No task controller.");
       return nullptr;
     }
   }
@@ -1842,8 +1927,11 @@ void WolfiHydraEngine::SetEnablePresentation(bool enabled)
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetEnablePresentation(enabled);
   }
+  else if (_taskController) {
+    _taskController->SetEnablePresentation(enabled);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -1859,8 +1947,11 @@ void WolfiHydraEngine::SetPresentationOutput(TfToken const& api, VtValue const& 
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetPresentationOutput(api, framebuffer);
   }
+  else if (_taskController) {
+    _taskController->SetPresentationOutput(api, framebuffer);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 
@@ -2022,8 +2113,11 @@ void WolfiHydraEngine::SetColorCorrectionSettings(TfToken const& colorCorrection
   if (_taskControllerSceneIndex) {
     _taskControllerSceneIndex->SetColorCorrectionParams(hdParams);
   }
+  else if (_taskController) {
+    _taskController->SetColorCorrectionParams(hdParams);
+  }
   else {
-    TF_CODING_ERROR("No task controller scene index.");
+    TF_CODING_ERROR("No task controller.");
   }
 }
 

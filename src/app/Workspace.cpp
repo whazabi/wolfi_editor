@@ -1,7 +1,10 @@
 #include "Workspace.h"
-#include "ui/LogPanel.h"
-#include "ui/PropertiesPanel.h"
-#include "ui/Viewport.h"
+#include "ui/panels/LogPanel.h"
+#include "ui/panels/PropertiesPanel.h"
+#include "ui/panels/Viewport.h"
+
+#include <pxr/usd/usdGeom/sphere.h>
+#include <pxr/usd/usdGeom/xform.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -29,7 +32,7 @@ const std::filesystem::path kFontPath =
 void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 {
   _window = window;
-  _stage = pxr::UsdStage::CreateInMemory();
+  _stage = _CreateDefaultScene();
   _viewStructure = ui::View();
   // Update size of workspace and the layout of the view. Needs to be done everytime the window is resized.
   _UpdateLayout(width, height);
@@ -77,21 +80,25 @@ void Workspace::Render()
     }
   }
 
+  // Render off-screen content (e.g. Hydra) before acquiring the swapchain image,
+  // to avoid conflicts with Storm's internal Vulkan submissions.
+  for (ui::Panel* panel : _activePanels) {
+    if (panel == nullptr || panel->GetCommandBuffer() == VK_NULL_HANDLE) {
+      continue;
+    }
+    panel->RenderContent(_vulkanDevice);
+  }
+
   if (!_vulkanDevice.BeginFrame()) {
     return;
   }
 
   for (ui::Panel* panel : _activePanels) {
-    if (panel == nullptr) {
-      continue;
-    }
-
-    if (panel->GetCommandBuffer() == VK_NULL_HANDLE) {
+    if (panel == nullptr || panel->GetCommandBuffer() == VK_NULL_HANDLE) {
       continue;
     }
 
     panel->ResetCommands();
-    panel->RenderContent(_vulkanDevice);
     panel->Draw();
   }
 
@@ -275,6 +282,15 @@ bool Workspace::SwapViews(double firstCursorX, double firstCursorY, double secon
 ui::View* Workspace::_FindView(double cursorX, double cursorY)
 {
   return _viewStructure.FindViewAt(cursorX, cursorY);
+}
+
+pxr::UsdStageRefPtr Workspace::_CreateDefaultScene()
+{
+  pxr::UsdStageRefPtr stage = pxr::UsdStage::CreateInMemory();
+  pxr::UsdGeomXform::Define(stage, pxr::SdfPath("/World"));
+  pxr::UsdGeomSphere sphere = pxr::UsdGeomSphere::Define(stage, pxr::SdfPath("/World/Sphere"));
+  sphere.GetRadiusAttr().Set(1.0);
+  return stage;
 }
 
 }  // namespace wolfi::app

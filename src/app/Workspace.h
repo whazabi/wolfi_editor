@@ -42,6 +42,7 @@ class Workspace {
   void _RebuildActivePanels();
   void _ReleaseActivePanelRenderResources();
   [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);
+  [[nodiscard]] static pxr::UsdStageRefPtr _CreateDefaultScene();
 
   std::vector<ui::Panel*> _activePanels;
   VkRect2D _bounds{};

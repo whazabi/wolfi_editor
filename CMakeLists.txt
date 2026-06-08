@@ -101,6 +101,8 @@ add_executable(wolfi-editor
     src/app/EditorApplication.cpp
     src/app/Workspace.cpp
     src/app/EditorApplication.h
+    src/app/PluginPathResolver.cpp
+    src/app/PluginPathResolver.h
     src/app/Workspace.h
     src/render/DrawCommands.h
     src/render/Vma.cpp
@@ -116,11 +118,11 @@ add_executable(wolfi-editor
     src/ui/View.h
     src/ui/Panel.cpp
     src/ui/Panel.h
-    src/ui/LogPanel.cpp
-    src/ui/LogPanel.h
-    src/ui/Viewport.h
-    src/ui/Viewport.cpp
-    src/ui/PropertiesPanel.h
+    src/ui/panels/LogPanel.cpp
+    src/ui/panels/LogPanel.h
+    src/ui/panels/Viewport.h
+    src/ui/panels/Viewport.cpp
+    src/ui/panels/PropertiesPanel.h
     src/ui/button/Button.h
     src/ui/button/Button.cpp
     src/ui/button/DropdownButton.h
@@ -163,6 +165,15 @@ if(WIN32)
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
             "$<TARGET_FILE_DIR:wolfi-editor>/usd"
         COMMENT "Copying USD plugin data to output directory"
+    )
+endif()
+
+if(WIN32 AND (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
+    add_custom_command(TARGET wolfi-editor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>plugin/usd"
+            "$<TARGET_FILE_DIR:wolfi-editor>/usd"
+        COMMENT "Copying USD renderer plugin data to output directory"
     )
 endif()
 
