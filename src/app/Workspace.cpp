@@ -7,8 +7,10 @@
 #include <pxr/usd/usdGeom/xform.h>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 namespace wolfi::app {
@@ -28,6 +30,17 @@ const std::filesystem::path kFontPath =
 #else
     std::filesystem::path("assets") / "fonts" / "SourceSans3-Regular.ttf";
 #endif
+
+constexpr float kSplitContextMenuWidth = 132.0f;
+constexpr float kSplitContextMenuItemHeight = 26.0f;
+constexpr float kSplitContextMenuBorder = 2.0f;
+constexpr float kSplitContextMenuTextPadding = 10.0f;
+constexpr float kSplitContextMenuTextSize = 14.0f;
+constexpr std::array<std::string_view, 2> kSplitContextMenuItems = {"Split", "Unify"};
+constexpr render::Color kSplitContextMenuBackground{0.13f, 0.15f, 0.20f, 1.0f};
+constexpr render::Color kSplitContextMenuBorderColor{0.28f, 0.33f, 0.42f, 1.0f};
+constexpr render::Color kSplitContextMenuHover{0.24f, 0.28f, 0.36f, 1.0f};
+constexpr render::Color kSplitContextMenuTextColor{0.95f, 0.97f, 0.98f, 1.0f};
 
 }  // namespace
 
@@ -78,6 +91,9 @@ void Workspace::Render()
       panel->EnsureRenderResources(_vulkanDevice);
     }
   }
+  if (_splitContextMenuOpen) {
+    _splitContextMenuPanel.EnsureRenderResources(_vulkanDevice);
+  }
 
   // Render off-screen content (e.g. Hydra) before acquiring the swapchain image,
   // to avoid conflicts with Storm's internal Vulkan submissions.
@@ -112,12 +128,22 @@ void Workspace::Render()
     _vulkanDevice.EndSecondaryCommandBuffer(panel->GetCommandBuffer());
     _vulkanDevice.ExecuteSecondaryCommandBuffer(panel->GetCommandBuffer());
   }
+  if (_splitContextMenuOpen && _splitContextMenuPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
+    _splitContextMenuPanel.ResetCommands();
+    _DrawSplitContextMenu();
+    _vulkanDevice.BeginSecondaryCommandBuffer(_splitContextMenuPanel.GetCommandBuffer());
+    _splitContextMenuPanel.RecordRenderCommands(_vulkanDevice);
+    _vulkanDevice.EndSecondaryCommandBuffer(_splitContextMenuPanel.GetCommandBuffer());
+    _vulkanDevice.ExecuteSecondaryCommandBuffer(_splitContextMenuPanel.GetCommandBuffer());
+  }
   _vulkanDevice.EndRendering();
   _vulkanDevice.EndFrame();
 }
 
 void Workspace::ReleaseRenderResources()
 {
+  _CloseSplitContextMenu();
+  _splitContextMenuPanel.ReleaseRenderResources(_vulkanDevice);
   _ReleaseActivePanelRenderResources();
   _vulkanDevice.Shutdown();
 
@@ -135,6 +161,11 @@ void Workspace::OnCursorPos(double x, double y)
 {
   _cursorX = x;
   _cursorY = y;
+
+  if (_splitContextMenuOpen) {
+    _UpdateSplitContextMenuHover(x, y);
+    return;
+  }
 
   // While dragging a split border, recompute the ratio from the cursor position.
   if (_draggingSplit != nullptr) {
@@ -184,6 +215,10 @@ void Workspace::OnCursorPos(double x, double y)
 
 void Workspace::OnMouseButton(int button, int action)
 {
+  if (_HandleSplitContextMenuMouseButton(button, action)) {
+    return;
+  }
+
   if (button == GLFW_MOUSE_BUTTON_LEFT) {
     if (action == GLFW_PRESS && _hoveredSplit != nullptr) {
       _draggingSplit = _hoveredSplit;
@@ -226,6 +261,7 @@ void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
 {
   _bounds = VkRect2D{{0, 0}, {width, height}};
   _viewStructure.UpdateLayout(_bounds);
+  _splitContextMenuPanel.SetBounds(_bounds);
 }
 
 void Workspace::_ConfigurePanel(ui::Panel& panel)
@@ -281,6 +317,165 @@ void Workspace::_ReleaseActivePanelRenderResources()
       panel->ReleaseRenderResources(_vulkanDevice);
     }
   }
+}
+
+void Workspace::_DrawSplitContextMenu()
+{
+  const float menuHeight = kSplitContextMenuItemHeight * static_cast<float>(kSplitContextMenuItems.size());
+  _splitContextMenuPanel.Draw(
+      _splitContextMenuX, _splitContextMenuY, kSplitContextMenuWidth, menuHeight, kSplitContextMenuBackground);
+
+  for (size_t index = 0; index < kSplitContextMenuItems.size(); ++index) {
+    const float itemY = _splitContextMenuY + kSplitContextMenuItemHeight * static_cast<float>(index);
+    if (_splitContextMenuHoveredOption == static_cast<int>(index)) {
+      _splitContextMenuPanel.Draw(
+          _splitContextMenuX, itemY, kSplitContextMenuWidth, kSplitContextMenuItemHeight, kSplitContextMenuHover);
+    }
+
+    _splitContextMenuPanel.DrawText(kSplitContextMenuItems[index],
+                                    _splitContextMenuX + kSplitContextMenuTextPadding,
+                                    itemY + (kSplitContextMenuItemHeight - kSplitContextMenuTextSize) * 0.5f,
+                                    kSplitContextMenuTextSize,
+                                    kSplitContextMenuTextColor);
+  }
+
+  _splitContextMenuPanel.Draw(
+      _splitContextMenuX, _splitContextMenuY, kSplitContextMenuWidth, kSplitContextMenuBorder, kSplitContextMenuBorderColor);
+  _splitContextMenuPanel.Draw(_splitContextMenuX,
+                              _splitContextMenuY + menuHeight - kSplitContextMenuBorder,
+                              kSplitContextMenuWidth,
+                              kSplitContextMenuBorder,
+                              kSplitContextMenuBorderColor);
+  _splitContextMenuPanel.Draw(
+      _splitContextMenuX, _splitContextMenuY, kSplitContextMenuBorder, menuHeight, kSplitContextMenuBorderColor);
+  _splitContextMenuPanel.Draw(_splitContextMenuX + kSplitContextMenuWidth - kSplitContextMenuBorder,
+                              _splitContextMenuY,
+                              kSplitContextMenuBorder,
+                              menuHeight,
+                              kSplitContextMenuBorderColor);
+}
+
+void Workspace::_OpenSplitContextMenu(ui::View& split, double cursorX, double cursorY)
+{
+  _splitContextMenuTarget = &split;
+  _splitContextMenuOpen = true;
+  _pointerPanel = nullptr;
+  _draggingSplit = nullptr;
+
+  const float menuHeight = kSplitContextMenuItemHeight * static_cast<float>(kSplitContextMenuItems.size());
+  const float contentWidth = std::max(_splitContextMenuPanel.GetContentWidth(), kSplitContextMenuWidth);
+  const float contentHeight = std::max(_splitContextMenuPanel.GetContentHeight(), menuHeight);
+  _splitContextMenuX = std::clamp(static_cast<float>(cursorX), 0.0f, contentWidth - kSplitContextMenuWidth);
+  _splitContextMenuY = std::clamp(static_cast<float>(cursorY), 0.0f, contentHeight - menuHeight);
+  _UpdateSplitContextMenuHover(cursorX, cursorY);
+}
+
+void Workspace::_CloseSplitContextMenu()
+{
+  _splitContextMenuOpen = false;
+  _splitContextMenuTarget = nullptr;
+  _splitContextMenuHoveredOption = -1;
+}
+
+void Workspace::_UpdateSplitContextMenuHover(double cursorX, double cursorY)
+{
+  _splitContextMenuHoveredOption = _SplitContextMenuOptionAt(cursorX, cursorY);
+}
+
+bool Workspace::_HandleSplitContextMenuMouseButton(int button, int action)
+{
+  if (action != GLFW_PRESS) {
+    return _splitContextMenuOpen;
+  }
+
+  if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+    if (ui::View* splitHit = _viewStructure.FindSplitAt(_cursorX, _cursorY); splitHit != nullptr) {
+      _OpenSplitContextMenu(*splitHit, _cursorX, _cursorY);
+      return true;
+    }
+
+    if (_splitContextMenuOpen) {
+      _CloseSplitContextMenu();
+      return true;
+    }
+    return false;
+  }
+
+  if (!_splitContextMenuOpen) {
+    return false;
+  }
+
+  if (button == GLFW_MOUSE_BUTTON_LEFT) {
+    const int option = _SplitContextMenuOptionAt(_cursorX, _cursorY);
+    if (option >= 0) {
+      (void)_ExecuteSplitContextMenuOption(option);
+    }
+    else {
+      _CloseSplitContextMenu();
+    }
+    return true;
+  }
+
+  if (!_SplitContextMenuContains(_cursorX, _cursorY)) {
+    _CloseSplitContextMenu();
+  }
+  return true;
+}
+
+bool Workspace::_ExecuteSplitContextMenuOption(int option)
+{
+  if (_splitContextMenuTarget == nullptr) {
+    _CloseSplitContextMenu();
+    return false;
+  }
+
+  ui::View* target = _splitContextMenuTarget;
+  _ReleaseActivePanelRenderResources();
+
+  bool changed = false;
+  if (option == 0) {
+    changed = target->InsertViewAtSplitBorderPreferLargerSide();
+  }
+  else if (option == 1) {
+    changed = target->CollapseToFirstChild();
+  }
+
+  _pointerPanel = nullptr;
+  _hoveredSplit = nullptr;
+  _draggingSplit = nullptr;
+  _CloseSplitContextMenu();
+
+  if (!changed) {
+    return false;
+  }
+
+  _viewStructure.UpdateLayout(_bounds);
+  _RebuildActivePanels();
+  return true;
+}
+
+int Workspace::_SplitContextMenuOptionAt(double cursorX, double cursorY) const
+{
+  if (!_SplitContextMenuContains(cursorX, cursorY)) {
+    return -1;
+  }
+
+  return std::clamp(static_cast<int>((static_cast<float>(cursorY) - _splitContextMenuY) / kSplitContextMenuItemHeight),
+                    0,
+                    static_cast<int>(kSplitContextMenuItems.size()) - 1);
+}
+
+bool Workspace::_SplitContextMenuContains(double cursorX, double cursorY) const
+{
+  if (!_splitContextMenuOpen) {
+    return false;
+  }
+
+  const float menuHeight = kSplitContextMenuItemHeight * static_cast<float>(kSplitContextMenuItems.size());
+  const float x = static_cast<float>(cursorX);
+  const float y = static_cast<float>(cursorY);
+  return x >= _splitContextMenuX && x <= _splitContextMenuX + kSplitContextMenuWidth && y >= _splitContextMenuY &&
+         y <= _splitContextMenuY + menuHeight;
 }
 
 void Workspace::SetStage(pxr::UsdStageRefPtr stage)

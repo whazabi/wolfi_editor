@@ -35,6 +35,8 @@ class View {
   void UpdateLayout(const VkRect2D& bounds);
   std::array<View*, 2> Split(SplitDirection direction, float ratio = 0.5f);
   bool CollapseToLeaf();
+  bool CollapseToFirstChild();
+  bool InsertViewAtSplitBorderPreferLargerSide();
   bool SetSplitRatio(float ratio);
   bool SetPanel(std::unique_ptr<Panel> panel);
   void SwapWith(View& other) noexcept;

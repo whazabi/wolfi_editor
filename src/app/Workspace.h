@@ -43,6 +43,14 @@ class Workspace {
   bool _InstallRequestedPanelReplacement(ui::View& view);
   void _RebuildActivePanels();
   void _ReleaseActivePanelRenderResources();
+  void _DrawSplitContextMenu();
+  void _OpenSplitContextMenu(ui::View& split, double cursorX, double cursorY);
+  void _CloseSplitContextMenu();
+  void _UpdateSplitContextMenuHover(double cursorX, double cursorY);
+  bool _HandleSplitContextMenuMouseButton(int button, int action);
+  bool _ExecuteSplitContextMenuOption(int option);
+  [[nodiscard]] int _SplitContextMenuOptionAt(double cursorX, double cursorY) const;
+  [[nodiscard]] bool _SplitContextMenuContains(double cursorX, double cursorY) const;
   [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);
   [[nodiscard]] static pxr::UsdStageRefPtr _CreateDefaultScene();
 
@@ -50,13 +58,19 @@ class Workspace {
   VkRect2D _bounds{};
   render::VulkanDevice _vulkanDevice;
   ui::View _viewStructure;
+  ui::Panel _splitContextMenuPanel;
   ui::Panel* _pointerPanel = nullptr;
   ui::View* _hoveredSplit = nullptr;
   ui::View* _draggingSplit = nullptr;
+  ui::View* _splitContextMenuTarget = nullptr;
   GLFWcursor* _hResizeCursor = nullptr;
   GLFWcursor* _vResizeCursor = nullptr;
   double _cursorX = 0.0;
   double _cursorY = 0.0;
+  float _splitContextMenuX = 0.0f;
+  float _splitContextMenuY = 0.0f;
+  int _splitContextMenuHoveredOption = -1;
+  bool _splitContextMenuOpen = false;
 
   pxr::UsdStageRefPtr _stage;
   GLFWwindow* _window = nullptr;

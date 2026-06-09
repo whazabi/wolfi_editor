@@ -253,6 +253,52 @@ bool View::CollapseToLeaf()
   return true;
 }
 
+bool View::CollapseToFirstChild()
+{
+  if (IsLeaf() || _firstChild == nullptr) {
+    return false;
+  }
+
+  std::unique_ptr<View> keptChild = std::move(_firstChild);
+  _secondChild.reset();
+
+  _panel = std::move(keptChild->_panel);
+  _splitDirection = keptChild->_splitDirection;
+  _splitRatio = keptChild->_splitRatio;
+  _firstChild = std::move(keptChild->_firstChild);
+  _secondChild = std::move(keptChild->_secondChild);
+  return true;
+}
+
+bool View::InsertViewAtSplitBorderPreferLargerSide()
+{
+  if (IsLeaf() || _splitDirection == SplitDirection::None || _firstChild == nullptr || _secondChild == nullptr) {
+    return false;
+  }
+
+  const bool splitFirstChild =
+      _splitDirection == SplitDirection::Vertical ? _firstChild->GetBounds().extent.width > _secondChild->GetBounds().extent.width :
+                                                    _firstChild->GetBounds().extent.height > _secondChild->GetBounds().extent.height;
+
+  std::unique_ptr<View>& targetChild = splitFirstChild ? _firstChild : _secondChild;
+  auto wrapped = std::make_unique<View>();
+  wrapped->_splitDirection = _splitDirection;
+  wrapped->_splitRatio = kDefaultSplitRatio;
+  wrapped->_panel.reset();
+
+  if (splitFirstChild) {
+    wrapped->_firstChild = std::move(targetChild);
+    wrapped->_secondChild = std::make_unique<View>();
+  }
+  else {
+    wrapped->_firstChild = std::make_unique<View>();
+    wrapped->_secondChild = std::move(targetChild);
+  }
+
+  targetChild = std::move(wrapped);
+  return true;
+}
+
 bool View::SetSplitRatio(float ratio)
 {
   if (IsLeaf()) {
