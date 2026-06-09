@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/DrawCommands.h"
+#include "ui/button/DropdownButton.h"
 
 #include <pxr/usd/usd/stage.h>
 
@@ -9,6 +10,7 @@
 #endif
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +23,8 @@ class VulkanDevice;
 
 namespace wolfi::ui {
 
+enum class PanelType { Base, Viewport, Log, Properties };
+
 struct PanelHeader {
   std::string label;
   float size = 28.0f;
@@ -28,7 +32,7 @@ struct PanelHeader {
 
 class Panel {
  public:
-  Panel() = default;
+  Panel();
   Panel(int x, int y, int width, int height);
   explicit Panel(const VkRect2D& bounds);
   virtual ~Panel();
@@ -47,6 +51,8 @@ class Panel {
   [[nodiscard]] VkCommandBuffer GetCommandBuffer() const;
   [[nodiscard]] const std::vector<render::RectCommand>& GetRectCommands() const;
   [[nodiscard]] const std::vector<render::TextCommand>& GetTextCommands() const;
+  [[nodiscard]] virtual PanelType GetPanelType() const;
+  [[nodiscard]] std::unique_ptr<Panel> TakeRequestedPanelReplacement();
 
   void EnsureRenderResources(render::VulkanDevice& device);
   virtual void ReleaseRenderResources(render::VulkanDevice& device);
@@ -73,6 +79,11 @@ class Panel {
   virtual void OnScroll(double yoffset);
 
  protected:
+  void DrawHeader();
+  void DrawHeaderDropdown();
+  void UpdateHeaderDropdownHover(double x, double y);
+  [[nodiscard]] bool HandleHeaderMouseButton(int button, int action);
+
   pxr::UsdStageRefPtr _stage;
   PanelHeader _header;
   VkRect2D _bounds{};
@@ -80,6 +91,23 @@ class Panel {
   VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;
   std::vector<render::RectCommand> _rectCommands;
   std::vector<render::TextCommand> _textCommands;
+
+ private:
+  struct PanelTypeOption {
+    PanelType type;
+    std::string_view label;
+  };
+
+  void _ConfigureHeaderDropdown();
+  void _LayoutHeaderDropdown();
+  [[nodiscard]] bool _HeaderDropdownHasPointer() const;
+  [[nodiscard]] static const std::vector<PanelTypeOption>& _AvailablePanelTypes();
+  [[nodiscard]] static std::unique_ptr<Panel> _CreatePanel(PanelType type);
+
+  DropdownButton _headerDropdown;
+  std::optional<PanelType> _requestedPanelType;
+  float _lastLocalX = -1.0f;
+  float _lastLocalY = -1.0f;
 };
 
 }  // namespace wolfi::ui

@@ -1,8 +1,12 @@
 #include "ui/Panel.h"
 
 #include "render/VulkanDevice.h"
+#include "ui/panels/LogPanel.h"
+#include "ui/panels/PropertiesPanel.h"
+#include "ui/panels/Viewport.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace wolfi::ui {
 
@@ -18,9 +22,23 @@ VkRect2D MakeRect(int x, int y, int width, int height)
 
 }  // namespace
 
-Panel::Panel(int x, int y, int width, int height) : _bounds(MakeRect(x, y, width, height)) {}
+Panel::Panel()
+{
+  _header.label = "Panel";
+  _ConfigureHeaderDropdown();
+}
 
-Panel::Panel(const VkRect2D& bounds) : _bounds(bounds) {}
+Panel::Panel(int x, int y, int width, int height) : _bounds(MakeRect(x, y, width, height))
+{
+  _header.label = "Panel";
+  _ConfigureHeaderDropdown();
+}
+
+Panel::Panel(const VkRect2D& bounds) : _bounds(bounds)
+{
+  _header.label = "Panel";
+  _ConfigureHeaderDropdown();
+}
 
 Panel::~Panel() = default;
 
@@ -87,6 +105,33 @@ const std::vector<render::RectCommand>& Panel::GetRectCommands() const
 const std::vector<render::TextCommand>& Panel::GetTextCommands() const
 {
   return _textCommands;
+}
+
+PanelType Panel::GetPanelType() const
+{
+  return PanelType::Base;
+}
+
+std::unique_ptr<Panel> Panel::TakeRequestedPanelReplacement()
+{
+  if (!_requestedPanelType.has_value()) {
+    return nullptr;
+  }
+
+  const PanelType requestedType = *_requestedPanelType;
+  _requestedPanelType.reset();
+
+  if (requestedType == GetPanelType()) {
+    return nullptr;
+  }
+
+  std::unique_ptr<Panel> panel = _CreatePanel(requestedType);
+  if (panel == nullptr) {
+    return nullptr;
+  }
+
+  panel->SetStage(_stage);
+  return panel;
 }
 
 void Panel::EnsureRenderResources(render::VulkanDevice& device)
@@ -176,16 +221,135 @@ void Panel::Draw()
   Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
   Draw(0.0f, 0.0f, border, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
 
-  if (!_header.label.empty()) {
-    Draw(0.0f, 0.0f, width, _header.size, render::Color{0.15f, 0.18f, 0.23f, 1.0f});
-    DrawText(_header.label.c_str(), 12.0f, 6.0f, 18.0f, render::Color{0.95f, 0.97f, 0.98f, 1.0f});
-  }
+  DrawHeader();
 }
 
-void Panel::OnCursorPos(double, double) {}
+void Panel::DrawHeader()
+{
+  const float width = GetContentWidth();
+  const float border = 2.0f;
 
-void Panel::OnMouseButton(int, int) {}
+  Draw(0.0f, 0.0f, width, _header.size, render::Color{0.15f, 0.18f, 0.23f, 1.0f});
+  Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
+  Draw(0.0f, 0.0f, border, _header.size, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
+
+  DrawHeaderDropdown();
+}
+
+void Panel::DrawHeaderDropdown()
+{
+  _LayoutHeaderDropdown();
+  _headerDropdown.Draw(*this);
+}
+
+void Panel::UpdateHeaderDropdownHover(double x, double y)
+{
+  const float scale = std::max(GetContentScale(), 1.0f);
+  _lastLocalX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
+  _lastLocalY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
+
+  _LayoutHeaderDropdown();
+  _headerDropdown.OnCursorPos(_lastLocalX, _lastLocalY);
+}
+
+bool Panel::HandleHeaderMouseButton(int button, int action)
+{
+  _LayoutHeaderDropdown();
+
+  const bool capturesClick = _HeaderDropdownHasPointer() || _headerDropdown.IsOpen();
+  _headerDropdown.OnMouseButton(button, action);
+  return capturesClick;
+}
+
+void Panel::OnCursorPos(double x, double y)
+{
+  UpdateHeaderDropdownHover(x, y);
+}
+
+void Panel::OnMouseButton(int button, int action)
+{
+  (void)HandleHeaderMouseButton(button, action);
+}
 
 void Panel::OnScroll(double) {}
+
+void Panel::_ConfigureHeaderDropdown()
+{
+  _headerDropdown.options.clear();
+  for (const PanelTypeOption& option : _AvailablePanelTypes()) {
+    _headerDropdown.options.emplace_back(option.label);
+  }
+
+  _headerDropdown.onSelect = [this](int index) {
+    const auto& options = _AvailablePanelTypes();
+    if (index < 0 || index >= static_cast<int>(options.size())) {
+      return;
+    }
+
+    const PanelType selectedType = options[static_cast<size_t>(index)].type;
+    if (selectedType != GetPanelType()) {
+      _requestedPanelType = selectedType;
+    }
+  };
+}
+
+void Panel::_LayoutHeaderDropdown()
+{
+  const float panelWidth = GetContentWidth();
+  _headerDropdown.x = 8.0f;
+  _headerDropdown.y = 3.0f;
+  _headerDropdown.width = std::max(80.0f, std::min(160.0f, panelWidth - 16.0f));
+  _headerDropdown.height = std::max(20.0f, _header.size - 6.0f);
+  _headerDropdown.label.text = _header.label;
+}
+
+bool Panel::_HeaderDropdownHasPointer() const
+{
+  if (_lastLocalX < 0.0f || _lastLocalY < 0.0f) {
+    return false;
+  }
+
+  const bool overButton = _lastLocalX >= _headerDropdown.x && _lastLocalX <= _headerDropdown.x + _headerDropdown.width &&
+                          _lastLocalY >= _headerDropdown.y && _lastLocalY <= _headerDropdown.y + _headerDropdown.height;
+  if (overButton) {
+    return true;
+  }
+
+  if (!_headerDropdown.IsOpen()) {
+    return false;
+  }
+
+  const float popupY = _headerDropdown.y + _headerDropdown.height;
+  const float popupHeight = _headerDropdown.height * static_cast<float>(_headerDropdown.options.size());
+  return _lastLocalX >= _headerDropdown.x && _lastLocalX <= _headerDropdown.x + _headerDropdown.width &&
+         _lastLocalY >= popupY && _lastLocalY <= popupY + popupHeight;
+}
+
+const std::vector<Panel::PanelTypeOption>& Panel::_AvailablePanelTypes()
+{
+  static const std::vector<PanelTypeOption> kTypes = {
+      {PanelType::Base, "Panel"},
+      {PanelType::Viewport, "Viewport"},
+      {PanelType::Log, "Log"},
+      {PanelType::Properties, "Properties"},
+  };
+  return kTypes;
+}
+
+std::unique_ptr<Panel> Panel::_CreatePanel(PanelType type)
+{
+  switch (type) {
+    case PanelType::Base:
+      return std::make_unique<Panel>();
+    case PanelType::Viewport:
+      return std::make_unique<Viewport>();
+    case PanelType::Log:
+      return std::make_unique<LogPanel>();
+    case PanelType::Properties:
+      return std::make_unique<PropertiesPanel>();
+  }
+
+  return nullptr;
+}
 
 }  // namespace wolfi::ui

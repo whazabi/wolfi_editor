@@ -23,9 +23,6 @@ constexpr render::Color kTextColor{0.88f, 0.90f, 0.93f, 1.0f};
 constexpr render::Color kTypeColor{0.50f, 0.58f, 0.70f, 1.0f};
 constexpr render::Color kToggleColor{0.65f, 0.72f, 0.85f, 1.0f};
 constexpr render::Color kHoverColor{0.18f, 0.22f, 0.30f, 1.0f};
-constexpr render::Color kHeaderBg{0.15f, 0.18f, 0.23f, 1.0f};
-constexpr render::Color kHeaderText{0.95f, 0.97f, 0.98f, 1.0f};
-constexpr render::Color kBorderColor{0.28f, 0.33f, 0.42f, 1.0f};
 constexpr render::Color kDimText{0.45f, 0.50f, 0.58f, 1.0f};
 
 }  // namespace
@@ -172,11 +169,7 @@ void PropertiesPanel::Draw()
   }
 
   // Re-draw the header on top so scrolled content cannot appear over it.
-  const float border = 2.0f;
-  Draw(0.0f, 0.0f, contentWidth, _header.size, kHeaderBg);
-  DrawText(_header.label, 12.0f, 6.0f, 18.0f, kHeaderText);
-  Draw(0.0f, 0.0f, contentWidth, border, kBorderColor);
-  Draw(0.0f, 0.0f, border, _header.size, kBorderColor);
+  DrawHeader();
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +178,8 @@ void PropertiesPanel::Draw()
 
 void PropertiesPanel::OnCursorPos(double x, double y)
 {
+  Panel::OnCursorPos(x, y);
+
   const float scale = std::max(GetContentScale(), 1.0f);
   _hoverX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
   _hoverY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
@@ -192,6 +187,10 @@ void PropertiesPanel::OnCursorPos(double x, double y)
 
 void PropertiesPanel::OnMouseButton(int button, int action)
 {
+  if (HandleHeaderMouseButton(button, action)) {
+    return;
+  }
+
   if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS)
     return;
 

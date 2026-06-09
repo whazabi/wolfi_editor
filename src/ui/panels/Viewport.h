@@ -22,6 +22,7 @@ class Viewport : public Panel {
 
   std::function<void(pxr::UsdStageRefPtr)> onStageLoaded;
 
+  [[nodiscard]] PanelType GetPanelType() const override { return PanelType::Viewport; }
   void SetStage(pxr::UsdStageRefPtr stage) override;
   void ReleaseRenderResources(render::VulkanDevice& device) override;
   void OnRenderResourcesReady(render::VulkanDevice& device) override;

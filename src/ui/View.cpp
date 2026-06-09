@@ -263,6 +263,21 @@ bool View::SetSplitRatio(float ratio)
   return true;
 }
 
+bool View::SetPanel(std::unique_ptr<Panel> panel)
+{
+  if (!IsLeaf()) {
+    return false;
+  }
+
+  if (panel == nullptr) {
+    panel = std::make_unique<Panel>();
+  }
+
+  panel->SetBounds(_bounds);
+  _panel = std::move(panel);
+  return true;
+}
+
 void View::SwapWith(View& other) noexcept
 {
   using std::swap;

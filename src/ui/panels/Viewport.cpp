@@ -291,18 +291,18 @@ void Viewport::Draw()
   Panel::Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
   Panel::Draw(0.0f, 0.0f, border, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
 
-  if (!_header.label.empty()) {
-    Panel::Draw(0.0f, 0.0f, width, _header.size, render::Color{0.15f, 0.18f, 0.23f, 1.0f});
-    DrawText(_header.label.c_str(), 12.0f, 6.0f, 18.0f, render::Color{0.95f, 0.97f, 0.98f, 1.0f});
-  }
+  DrawHeader();
 
   _LayoutControls();
   _openButton.Draw(*this);
   _rendererButton.Draw(*this);
+  DrawHeaderDropdown();
 }
 
 void Viewport::OnCursorPos(double x, double y)
 {
+  Panel::OnCursorPos(x, y);
+
   const float scale = std::max(GetContentScale(), 1.0f);
   const float localX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
   const float localY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
@@ -313,6 +313,10 @@ void Viewport::OnCursorPos(double x, double y)
 
 void Viewport::OnMouseButton(int button, int action)
 {
+  if (HandleHeaderMouseButton(button, action)) {
+    return;
+  }
+
   const bool rendererWasOpen = _rendererButton.IsOpen();
   _rendererButton.OnMouseButton(button, action);
   if (!rendererWasOpen) {

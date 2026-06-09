@@ -10,6 +10,7 @@ class LogPanel : public Panel {
 
   LogPanel() { _header.label = "Log"; }
 
+  [[nodiscard]] PanelType GetPanelType() const override { return PanelType::Log; }
   void Draw() override;
 };
 

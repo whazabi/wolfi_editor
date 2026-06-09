@@ -19,6 +19,7 @@ class PropertiesPanel : public Panel {
 
   using Panel::Draw;  // bring base rect/command overloads into scope
 
+  [[nodiscard]] PanelType GetPanelType() const override { return PanelType::Properties; }
   void SetStage(pxr::UsdStageRefPtr stage) override;
   void Draw() override;
   void OnCursorPos(double x, double y) override;

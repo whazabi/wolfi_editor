@@ -4,8 +4,6 @@
 
 #include <array>
 #include <memory>
-#include <type_traits>
-#include <utility>
 #include <vector>
 
 namespace wolfi::ui {
@@ -38,23 +36,8 @@ class View {
   std::array<View*, 2> Split(SplitDirection direction, float ratio = 0.5f);
   bool CollapseToLeaf();
   bool SetSplitRatio(float ratio);
+  bool SetPanel(std::unique_ptr<Panel> panel);
   void SwapWith(View& other) noexcept;
-
-  template<typename TPanel, typename... TArgs> bool SetPanelType(TArgs&&... args)
-  {
-    static_assert(std::is_base_of_v<Panel, TPanel>, "TPanel must derive from wolfi::ui::Panel");
-
-    if (!IsLeaf()) {
-      return false;
-    }
-
-    const VkRect2D bounds = _panel != nullptr ? _panel->GetBounds() : VkRect2D{};
-
-    auto panel = std::make_unique<TPanel>(std::forward<TArgs>(args)...);
-    panel->SetBounds(bounds);
-    _panel = std::move(panel);
-    return true;
-  }
 
  private:
   static float _NormalizeSplitRatio(float ratio);

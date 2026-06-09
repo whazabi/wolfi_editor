@@ -39,6 +39,8 @@ class Workspace {
 
  private:
   void _UpdateLayout(uint32_t width, uint32_t height);
+  void _ConfigurePanel(ui::Panel& panel);
+  bool _InstallRequestedPanelReplacement(ui::View& view);
   void _RebuildActivePanels();
   void _ReleaseActivePanelRenderResources();
   [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);

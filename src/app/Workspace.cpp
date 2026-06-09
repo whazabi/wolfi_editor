@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <memory>
+#include <utility>
 
 namespace wolfi::app {
 
@@ -40,24 +42,18 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 
   std::array<ui::View*, 2> splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Horizontal, 0.8f);
   if (splitViews[0] != nullptr) {
-    splitViews[0]->SetPanelType<ui::Viewport>();
-    if (auto* vp = dynamic_cast<ui::Viewport*>(splitViews[0]->GetPanel())) {
-      vp->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
-    }
+    splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
   }
   if (splitViews[1] != nullptr) {
-    splitViews[1]->SetPanelType<ui::LogPanel>();
+    splitViews[1]->SetPanel(std::make_unique<ui::LogPanel>());
   }
 
   splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Vertical, 0.7f);
   if (splitViews[0] != nullptr) {
-    splitViews[0]->SetPanelType<ui::Viewport>();
-    if (auto* vp = dynamic_cast<ui::Viewport*>(splitViews[0]->GetPanel())) {
-      vp->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
-    }
+    splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
   }
   if (splitViews[1] != nullptr) {
-    splitViews[1]->SetPanelType<ui::PropertiesPanel>();
+    splitViews[1]->SetPanel(std::make_unique<ui::PropertiesPanel>());
   }
 
   _UpdateLayout(width, height);
@@ -210,6 +206,10 @@ void Workspace::OnMouseButton(int button, int action)
     _pointerPanel->OnMouseButton(button, action);
   }
 
+  if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr && _InstallRequestedPanelReplacement(*view)) {
+    _pointerPanel = nullptr;
+  }
+
   if (action == GLFW_RELEASE) {
     _pointerPanel = nullptr;
   }
@@ -228,6 +228,37 @@ void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
   _viewStructure.UpdateLayout(_bounds);
 }
 
+void Workspace::_ConfigurePanel(ui::Panel& panel)
+{
+  panel.SetStage(_stage);
+
+  if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
+    viewport->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
+  }
+}
+
+bool Workspace::_InstallRequestedPanelReplacement(ui::View& view)
+{
+  ui::Panel* currentPanel = view.GetPanel();
+  if (currentPanel == nullptr) {
+    return false;
+  }
+
+  std::unique_ptr<ui::Panel> replacement = currentPanel->TakeRequestedPanelReplacement();
+  if (replacement == nullptr) {
+    return false;
+  }
+
+  currentPanel->ReleaseRenderResources(_vulkanDevice);
+  if (!view.SetPanel(std::move(replacement))) {
+    return false;
+  }
+
+  _viewStructure.UpdateLayout(_bounds);
+  _RebuildActivePanels();
+  return true;
+}
+
 void Workspace::_RebuildActivePanels()
 {
   _activePanels.clear();
@@ -235,7 +266,7 @@ void Workspace::_RebuildActivePanels()
 
   for (ui::Panel* panel : _activePanels) {
     if (panel != nullptr) {
-      panel->SetStage(_stage);
+      _ConfigurePanel(*panel);
     }
   }
 }
