@@ -23,8 +23,9 @@ class Workspace {
   void Render();
   void ReleaseRenderResources();
   void OnCursorPos(double x, double y);
-  void OnMouseButton(int button, int action);
+  void OnMouseButton(int button, int action, int mods);
   void OnScroll(double yoffset);
+  void OnKey(int key, int action, int mods);
 
   [[nodiscard]] const std::vector<ui::Panel*>& GetActivePanels() const;
   [[nodiscard]] ui::View& GetRootView();
@@ -40,6 +41,7 @@ class Workspace {
  private:
   void _UpdateLayout(uint32_t width, uint32_t height);
   void _ConfigurePanel(ui::Panel& panel);
+  void _ReleaseCursorCapture();
   bool _InstallRequestedPanelReplacement(ui::View& view);
   void _RebuildActivePanels();
   void _ReleaseActivePanelRenderResources();
@@ -60,6 +62,8 @@ class Workspace {
   ui::View _viewStructure;
   ui::Panel _splitContextMenuPanel;
   ui::Panel* _pointerPanel = nullptr;
+  ui::Panel* _focusedPanel = nullptr;
+  ui::Panel* _capturedPanel = nullptr;
   ui::View* _hoveredSplit = nullptr;
   ui::View* _draggingSplit = nullptr;
   ui::View* _splitContextMenuTarget = nullptr;
@@ -71,6 +75,7 @@ class Workspace {
   float _splitContextMenuY = 0.0f;
   int _splitContextMenuHoveredOption = -1;
   bool _splitContextMenuOpen = false;
+  double _lastFrameTime = 0.0;
 
   pxr::UsdStageRefPtr _stage;
   GLFWwindow* _window = nullptr;

@@ -114,6 +114,8 @@ add_executable(wolfi-editor
     src/render/hydra/rendererSettings.h
     src/render/hydra/api.h
     src/render/hydra/version.h
+    src/scene/StageSelection.cpp
+    src/scene/StageSelection.h
     src/ui/View.cpp
     src/ui/View.h
     src/ui/Panel.cpp

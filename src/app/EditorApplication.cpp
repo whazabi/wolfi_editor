@@ -181,14 +181,13 @@ void EditorApplication::_CharCallback(GLFWwindow* window, unsigned int codepoint
   (void)codepoint;
 }
 
-void EditorApplication::_KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods*/)
+void EditorApplication::_KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int mods)
 {
   auto* app = static_cast<EditorApplication*>(glfwGetWindowUserPointer(window));
   if (app == nullptr) {
     return;
   }
-  (void)key;
-  (void)action;
+  app->_workspace.OnKey(key, action, mods);
 }
 
 void EditorApplication::_CursorPosCallback(GLFWwindow* window, double xpos, double ypos)
@@ -201,7 +200,7 @@ void EditorApplication::_CursorPosCallback(GLFWwindow* window, double xpos, doub
   app->_workspace.OnCursorPos(framebufferX, framebufferY);
 }
 
-void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*/)
+void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 {
   auto* app = static_cast<EditorApplication*>(glfwGetWindowUserPointer(window));
   if (app == nullptr) {
@@ -209,7 +208,7 @@ void EditorApplication::_MouseButtonCallback(GLFWwindow* window, int button, int
   }
   const auto [xpos, ypos] = GetFramebufferCursorPosition(window);
   app->_workspace.OnCursorPos(xpos, ypos);
-  app->_workspace.OnMouseButton(button, action);
+  app->_workspace.OnMouseButton(button, action, mods);
 }
 
 }  // namespace wolfi::app

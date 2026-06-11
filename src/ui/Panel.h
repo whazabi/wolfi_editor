@@ -75,14 +75,16 @@ class Panel {
   virtual void RecordRenderCommands(render::VulkanDevice& device);
   virtual void Draw();
   virtual void OnCursorPos(double x, double y);
-  virtual void OnMouseButton(int button, int action);
+  virtual void OnMouseButton(int button, int action, int mods);
   virtual void OnScroll(double yoffset);
+  virtual void OnKey(int key, int action, int mods);
+  virtual void OnTick(double deltaSeconds);
 
  protected:
   void DrawHeader();
   void DrawHeaderDropdown();
   void UpdateHeaderDropdownHover(double x, double y);
-  [[nodiscard]] bool HandleHeaderMouseButton(int button, int action);
+  [[nodiscard]] bool HandleHeaderMouseButton(int button, int action, int mods);
 
   pxr::UsdStageRefPtr _stage;
   PanelHeader _header;

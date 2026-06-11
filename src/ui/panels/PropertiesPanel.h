@@ -23,7 +23,7 @@ class PropertiesPanel : public Panel {
   void SetStage(pxr::UsdStageRefPtr stage) override;
   void Draw() override;
   void OnCursorPos(double x, double y) override;
-  void OnMouseButton(int button, int action) override;
+  void OnMouseButton(int button, int action, int mods) override;
   void OnScroll(double yoffset) override;
 
  private:
@@ -39,9 +39,13 @@ class PropertiesPanel : public Panel {
   void _RebuildVisibleRows();
   [[nodiscard]] int _RowAt(float localY) const;
   [[nodiscard]] float _MaxScroll() const;
+  void _SyncSelectedPrimFromStage();
+  void _ExpandAncestors(const pxr::SdfPath& path);
+  void _ScrollToPath(const pxr::SdfPath& path);
 
   std::unordered_map<std::string, bool> _expandedPaths;
   std::vector<PrimRow> _visibleRows;
+  pxr::SdfPath _lastSelectedPath;
   float _scrollY = 0.0f;
   float _hoverX = -1.0f;
   float _hoverY = -1.0f;

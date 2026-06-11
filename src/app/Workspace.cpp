@@ -74,6 +74,7 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 
   _hResizeCursor = glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
   _vResizeCursor = glfwCreateStandardCursor(GLFW_VRESIZE_CURSOR);
+  _lastFrameTime = glfwGetTime();
 
   _vulkanDevice.Initialize(_window, kShaderDirectory, kFontPath, width, height);
 }
@@ -86,6 +87,16 @@ void Workspace::Resize(uint32_t width, uint32_t height)
 
 void Workspace::Render()
 {
+  const double now = glfwGetTime();
+  const double deltaSeconds = _lastFrameTime > 0.0 ? std::max(0.0, now - _lastFrameTime) : 0.0;
+  _lastFrameTime = now;
+
+  for (ui::Panel* panel : _activePanels) {
+    if (panel != nullptr) {
+      panel->OnTick(deltaSeconds);
+    }
+  }
+
   for (ui::Panel* panel : _activePanels) {
     if (panel != nullptr) {
       panel->EnsureRenderResources(_vulkanDevice);
@@ -142,6 +153,7 @@ void Workspace::Render()
 
 void Workspace::ReleaseRenderResources()
 {
+  _ReleaseCursorCapture();
   _CloseSplitContextMenu();
   _splitContextMenuPanel.ReleaseRenderResources(_vulkanDevice);
   _ReleaseActivePanelRenderResources();
@@ -161,6 +173,11 @@ void Workspace::OnCursorPos(double x, double y)
 {
   _cursorX = x;
   _cursorY = y;
+
+  if (_capturedPanel != nullptr) {
+    _capturedPanel->OnCursorPos(x, y);
+    return;
+  }
 
   if (_splitContextMenuOpen) {
     _UpdateSplitContextMenuHover(x, y);
@@ -213,7 +230,7 @@ void Workspace::OnCursorPos(double x, double y)
   }
 }
 
-void Workspace::OnMouseButton(int button, int action)
+void Workspace::OnMouseButton(int button, int action, int mods)
 {
   if (_HandleSplitContextMenuMouseButton(button, action)) {
     return;
@@ -234,11 +251,12 @@ void Workspace::OnMouseButton(int button, int action)
     _pointerPanel = nullptr;
     if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr) {
       _pointerPanel = view->GetPanel();
+      _focusedPanel = _pointerPanel;
     }
   }
 
   if (_pointerPanel != nullptr) {
-    _pointerPanel->OnMouseButton(button, action);
+    _pointerPanel->OnMouseButton(button, action, mods);
   }
 
   if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr && _InstallRequestedPanelReplacement(*view)) {
@@ -257,6 +275,13 @@ void Workspace::OnScroll(double yoffset)
   }
 }
 
+void Workspace::OnKey(int key, int action, int mods)
+{
+  if (_focusedPanel != nullptr) {
+    _focusedPanel->OnKey(key, action, mods);
+  }
+}
+
 void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
 {
   _bounds = VkRect2D{{0, 0}, {width, height}};
@@ -270,7 +295,34 @@ void Workspace::_ConfigurePanel(ui::Panel& panel)
 
   if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
     viewport->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
+    viewport->onCursorCaptureChanged = [this, viewport](bool captured) {
+      if (_window == nullptr) {
+        return;
+      }
+
+      if (captured) {
+        _capturedPanel = viewport;
+        _focusedPanel = viewport;
+        glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        glfwSetCursor(_window, nullptr);
+      }
+      else if (_capturedPanel == viewport) {
+        _capturedPanel = nullptr;
+        glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+      }
+    };
   }
+}
+
+void Workspace::_ReleaseCursorCapture()
+{
+  if (_capturedPanel == nullptr || _window == nullptr) {
+    _capturedPanel = nullptr;
+    return;
+  }
+
+  _capturedPanel = nullptr;
+  glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
 }
 
 bool Workspace::_InstallRequestedPanelReplacement(ui::View& view)
@@ -286,6 +338,12 @@ bool Workspace::_InstallRequestedPanelReplacement(ui::View& view)
   }
 
   currentPanel->ReleaseRenderResources(_vulkanDevice);
+  if (_capturedPanel == currentPanel) {
+    _ReleaseCursorCapture();
+  }
+  if (_focusedPanel == currentPanel) {
+    _focusedPanel = nullptr;
+  }
   if (!view.SetPanel(std::move(replacement))) {
     return false;
   }
@@ -309,6 +367,10 @@ void Workspace::_RebuildActivePanels()
 
 void Workspace::_ReleaseActivePanelRenderResources()
 {
+  _ReleaseCursorCapture();
+  _focusedPanel = nullptr;
+  _pointerPanel = nullptr;
+
   std::vector<ui::Panel*> panels;
   _viewStructure.CollectActivePanels(panels);
 

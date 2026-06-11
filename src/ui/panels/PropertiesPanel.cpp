@@ -1,5 +1,7 @@
 #include "ui/panels/PropertiesPanel.h"
 
+#include "scene/StageSelection.h"
+
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/stage.h>
 
@@ -23,6 +25,7 @@ constexpr render::Color kTextColor{0.88f, 0.90f, 0.93f, 1.0f};
 constexpr render::Color kTypeColor{0.50f, 0.58f, 0.70f, 1.0f};
 constexpr render::Color kToggleColor{0.65f, 0.72f, 0.85f, 1.0f};
 constexpr render::Color kHoverColor{0.18f, 0.22f, 0.30f, 1.0f};
+constexpr render::Color kSelectedColor{0.26f, 0.34f, 0.48f, 1.0f};
 constexpr render::Color kDimText{0.45f, 0.50f, 0.58f, 1.0f};
 
 }  // namespace
@@ -35,6 +38,7 @@ void PropertiesPanel::SetStage(pxr::UsdStageRefPtr stage)
 {
   Panel::SetStage(stage);
   _expandedPaths.clear();
+  _lastSelectedPath = pxr::SdfPath();
   _scrollY = 0.0f;
   _dirty = true;
 }
@@ -104,6 +108,53 @@ float PropertiesPanel::_MaxScroll() const
   return std::max(0.0f, totalHeight - visibleHeight);
 }
 
+void PropertiesPanel::_SyncSelectedPrimFromStage()
+{
+  const pxr::SdfPath selectedPath = scene::GetStageSelectedPrimPath(_stage);
+  if (selectedPath == _lastSelectedPath) {
+    return;
+  }
+
+  _lastSelectedPath = selectedPath;
+  if (!_lastSelectedPath.IsEmpty()) {
+    _ExpandAncestors(_lastSelectedPath);
+    _RebuildVisibleRows();
+    _ScrollToPath(_lastSelectedPath);
+  }
+}
+
+void PropertiesPanel::_ExpandAncestors(const pxr::SdfPath& path)
+{
+  for (pxr::SdfPath parent = path.GetParentPath(); !parent.IsEmpty() && parent != pxr::SdfPath::AbsoluteRootPath();
+       parent = parent.GetParentPath()) {
+    _expandedPaths[parent.GetString()] = true;
+  }
+  _dirty = true;
+}
+
+void PropertiesPanel::_ScrollToPath(const pxr::SdfPath& path)
+{
+  for (size_t index = 0; index < _visibleRows.size(); ++index) {
+    if (_visibleRows[index].path != path) {
+      continue;
+    }
+
+    const float contentStart = _header.size + 4.0f;
+    const float rowTop = static_cast<float>(index) * kRowHeight;
+    const float rowBottom = rowTop + kRowHeight;
+    const float visibleTop = _scrollY;
+    const float visibleBottom = _scrollY + GetContentHeight() - contentStart;
+    if (rowTop < visibleTop) {
+      _scrollY = rowTop;
+    }
+    else if (rowBottom > visibleBottom) {
+      _scrollY = rowBottom - (GetContentHeight() - contentStart);
+    }
+    _scrollY = std::max(0.0f, std::min(_scrollY, _MaxScroll()));
+    return;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Draw
 // ---------------------------------------------------------------------------
@@ -111,6 +162,7 @@ float PropertiesPanel::_MaxScroll() const
 void PropertiesPanel::Draw()
 {
   Panel::Draw();
+  _SyncSelectedPrimFromStage();
 
   if (_dirty)
     _RebuildVisibleRows();
@@ -143,6 +195,9 @@ void PropertiesPanel::Draw()
       const float textY = rowY + (kRowHeight - kTextSize) * 0.5f;
 
       // Row hover highlight.
+      if (row.path == _lastSelectedPath) {
+        Draw(0.0f, rowY, contentWidth, kRowHeight, kSelectedColor);
+      }
       if (i == hoveredRow) {
         Draw(0.0f, rowY, contentWidth, kRowHeight, kHoverColor);
       }
@@ -185,9 +240,9 @@ void PropertiesPanel::OnCursorPos(double x, double y)
   _hoverY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
 }
 
-void PropertiesPanel::OnMouseButton(int button, int action)
+void PropertiesPanel::OnMouseButton(int button, int action, int mods)
 {
-  if (HandleHeaderMouseButton(button, action)) {
+  if (HandleHeaderMouseButton(button, action, mods)) {
     return;
   }
 

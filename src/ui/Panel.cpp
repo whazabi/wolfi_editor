@@ -252,7 +252,7 @@ void Panel::UpdateHeaderDropdownHover(double x, double y)
   _headerDropdown.OnCursorPos(_lastLocalX, _lastLocalY);
 }
 
-bool Panel::HandleHeaderMouseButton(int button, int action)
+bool Panel::HandleHeaderMouseButton(int button, int action, int /*mods*/)
 {
   _LayoutHeaderDropdown();
 
@@ -266,12 +266,16 @@ void Panel::OnCursorPos(double x, double y)
   UpdateHeaderDropdownHover(x, y);
 }
 
-void Panel::OnMouseButton(int button, int action)
+void Panel::OnMouseButton(int button, int action, int mods)
 {
-  (void)HandleHeaderMouseButton(button, action);
+  (void)HandleHeaderMouseButton(button, action, mods);
 }
 
 void Panel::OnScroll(double) {}
+
+void Panel::OnKey(int, int, int) {}
+
+void Panel::OnTick(double) {}
 
 void Panel::_ConfigureHeaderDropdown()
 {
