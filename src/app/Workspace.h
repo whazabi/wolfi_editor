@@ -43,6 +43,7 @@ class Workspace {
   void _ConfigurePanel(ui::Panel& panel);
   void _ReleaseCursorCapture();
   bool _InstallRequestedPanelReplacement(ui::View& view);
+  void _RefreshActivePanels();
   void _RebuildActivePanels();
   void _ReleaseActivePanelRenderResources();
   void _DrawSplitContextMenu();

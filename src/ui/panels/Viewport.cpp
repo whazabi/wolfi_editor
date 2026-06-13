@@ -207,6 +207,10 @@ Viewport::~Viewport() = default;
 
 void Viewport::SetStage(pxr::UsdStageRefPtr stage)
 {
+  if (_stage == stage) {
+    return;
+  }
+
   wolfi::logging::Logger::Log("Setting stage in viewport");
   _stage = std::move(stage);
   _cameraInitialized = false;

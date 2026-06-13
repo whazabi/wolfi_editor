@@ -23,6 +23,10 @@ GraphPanel::GraphPanel()
 
 void GraphPanel::SetStage(pxr::UsdStageRefPtr stage)
 {
+  if (_stage == stage) {
+    return;
+  }
+
   Panel::SetStage(std::move(stage));
   MarkGraphDirty();
 }

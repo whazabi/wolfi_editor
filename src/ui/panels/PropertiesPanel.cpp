@@ -36,6 +36,10 @@ constexpr render::Color kDimText{0.45f, 0.50f, 0.58f, 1.0f};
 
 void PropertiesPanel::SetStage(pxr::UsdStageRefPtr stage)
 {
+  if (_stage == stage) {
+    return;
+  }
+
   Panel::SetStage(stage);
   _expandedPaths.clear();
   _lastSelectedPath = pxr::SdfPath();

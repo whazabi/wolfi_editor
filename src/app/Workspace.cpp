@@ -291,7 +291,9 @@ void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
 
 void Workspace::_ConfigurePanel(ui::Panel& panel)
 {
-  panel.SetStage(_stage);
+  if (panel.GetStage() != _stage) {
+    panel.SetStage(_stage);
+  }
 
   if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
     viewport->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
@@ -344,19 +346,30 @@ bool Workspace::_InstallRequestedPanelReplacement(ui::View& view)
   if (_focusedPanel == currentPanel) {
     _focusedPanel = nullptr;
   }
+  if (_pointerPanel == currentPanel) {
+    _pointerPanel = nullptr;
+  }
   if (!view.SetPanel(std::move(replacement))) {
     return false;
   }
 
   _viewStructure.UpdateLayout(_bounds);
-  _RebuildActivePanels();
+  _RefreshActivePanels();
+  if (ui::Panel* newPanel = view.GetPanel(); newPanel != nullptr) {
+    _ConfigurePanel(*newPanel);
+  }
   return true;
+}
+
+void Workspace::_RefreshActivePanels()
+{
+  _activePanels.clear();
+  _viewStructure.CollectActivePanels(_activePanels);
 }
 
 void Workspace::_RebuildActivePanels()
 {
-  _activePanels.clear();
-  _viewStructure.CollectActivePanels(_activePanels);
+  _RefreshActivePanels();
 
   for (ui::Panel* panel : _activePanels) {
     if (panel != nullptr) {

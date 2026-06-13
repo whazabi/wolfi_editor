@@ -158,6 +158,10 @@ MaterialGraphPanel::MaterialGraphPanel()
 
 void MaterialGraphPanel::SetStage(pxr::UsdStageRefPtr stage)
 {
+  if (_stage == stage) {
+    return;
+  }
+
   GraphPanel::SetStage(std::move(stage));
   _lastSelectedPath = pxr::SdfPath();
   _emptyMessage = "No selected object";
