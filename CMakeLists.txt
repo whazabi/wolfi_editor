@@ -33,6 +33,14 @@ foreach(hydra_target hd hdx hgiVulkan usdImaging)
     endif()
 endforeach()
 
+if(NOT TARGET usdUI)
+    message(FATAL_ERROR "Graph panels require the USD target 'usdUI', but it was not exported by the configured pxr package.")
+endif()
+
+if(NOT TARGET usdShade)
+    message(FATAL_ERROR "Material graph panels require the USD target 'usdShade', but it was not exported by the configured pxr package.")
+endif()
+
 set(WOLFI_MSDFGEN_LIBS)
 if(TARGET msdfgen::msdfgen)
     list(APPEND WOLFI_MSDFGEN_LIBS msdfgen::msdfgen)
@@ -108,6 +116,14 @@ add_executable(wolfi-editor
     src/render/Vma.cpp
     src/render/VulkanDevice.cpp
     src/render/VulkanDevice.h
+    src/render/graph/GraphInteraction.cpp
+    src/render/graph/GraphInteraction.h
+    src/render/graph/GraphLayout.cpp
+    src/render/graph/GraphLayout.h
+    src/render/graph/GraphModel.cpp
+    src/render/graph/GraphModel.h
+    src/render/graph/GraphRenderer.cpp
+    src/render/graph/GraphRenderer.h
     src/render/hydra/HydraEngine.cpp
     src/render/hydra/HydraEngine.h
     src/render/hydra/renderParams.h
@@ -126,6 +142,12 @@ add_executable(wolfi-editor
     src/ui/panels/Viewport.cpp
     src/ui/panels/PropertiesPanel.h
     src/ui/panels/PropertiesPanel.cpp
+    src/ui/panels/GraphPanel.h
+    src/ui/panels/GraphPanel.cpp
+    src/ui/panels/StageGraphPanel.h
+    src/ui/panels/StageGraphPanel.cpp
+    src/ui/panels/MaterialGraphPanel.h
+    src/ui/panels/MaterialGraphPanel.cpp
     src/ui/button/Button.h
     src/ui/button/Button.cpp
     src/ui/button/DropdownButton.h
@@ -158,6 +180,8 @@ target_link_libraries(wolfi-editor PRIVATE
     hdx
     hgiVulkan
     usdImaging
+    usdUI
+    usdShade
     ${WOLFI_MSDFGEN_LIBS}
     ${PXR_LIBRARIES}
 )

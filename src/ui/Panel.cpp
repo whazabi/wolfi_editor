@@ -2,7 +2,9 @@
 
 #include "render/VulkanDevice.h"
 #include "ui/panels/LogPanel.h"
+#include "ui/panels/MaterialGraphPanel.h"
 #include "ui/panels/PropertiesPanel.h"
+#include "ui/panels/StageGraphPanel.h"
 #include "ui/panels/Viewport.h"
 
 #include <algorithm>
@@ -336,6 +338,8 @@ const std::vector<Panel::PanelTypeOption>& Panel::_AvailablePanelTypes()
       {PanelType::Viewport, "Viewport"},
       {PanelType::Log, "Log"},
       {PanelType::Properties, "Properties"},
+      {PanelType::StageGraph, "Stage Graph"},
+      {PanelType::MaterialGraph, "Material Graph"},
   };
   return kTypes;
 }
@@ -351,6 +355,10 @@ std::unique_ptr<Panel> Panel::_CreatePanel(PanelType type)
       return std::make_unique<LogPanel>();
     case PanelType::Properties:
       return std::make_unique<PropertiesPanel>();
+    case PanelType::StageGraph:
+      return std::make_unique<StageGraphPanel>();
+    case PanelType::MaterialGraph:
+      return std::make_unique<MaterialGraphPanel>();
   }
 
   return nullptr;

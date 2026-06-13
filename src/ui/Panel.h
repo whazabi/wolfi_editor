@@ -23,7 +23,7 @@ class VulkanDevice;
 
 namespace wolfi::ui {
 
-enum class PanelType { Base, Viewport, Log, Properties };
+enum class PanelType { Base, Viewport, Log, Properties, StageGraph, MaterialGraph };
 
 struct PanelHeader {
   std::string label;
