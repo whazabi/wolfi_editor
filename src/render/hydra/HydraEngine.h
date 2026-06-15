@@ -16,6 +16,7 @@
 #include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
 #include "pxr/imaging/hd/pluginRendererUniqueHandle.h"
 #include "pxr/imaging/hd/rprimCollection.h"
+#include "pxr/imaging/hd/retainedSceneIndex.h"
 #include "pxr/imaging/hd/sceneIndex.h"
 
 #include "pxr/imaging/hdx/renderSetupTask.h"
@@ -60,6 +61,7 @@ using pxr::GlfSimpleLightingContextRefPtr;
 using pxr::HdCachingSceneIndexRefPtr;
 using pxr::HdMergingSceneIndexRefPtr;
 using pxr::HdNoticeBatchingSceneIndexRefPtr;
+using pxr::HdRetainedSceneIndexRefPtr;
 using pxr::HdSceneIndexBaseRefPtr;
 using pxr::HdsiLegacyDisplayStyleOverrideSceneIndexRefPtr;
 using pxr::HdsiPrimTypeAndPathPruningSceneIndexRefPtr;
@@ -73,6 +75,8 @@ using pxr::UsdPrim;
 using pxr::UsdStage;
 
 using UsdStageWeakPtr = TfWeakPtr<UsdStage>;
+
+enum class WolfiHydraTransformGizmoMode { None, Move, Rotate, Scale };
 
 namespace WolfiHydraEngine_Impl {
 using _AppSceneIndicesSharedPtr = std::shared_ptr<struct _AppSceneIndices>;
@@ -183,6 +187,18 @@ class WolfiHydraEngine {
   /// Sets the root visibility.
   WOLFIHYDRA_API
   void SetRootVisibility(bool isVisible);
+
+  WOLFIHYDRA_API
+  void SetViewportGuide(double size, double spacing, bool visible);
+
+  WOLFIHYDRA_API
+  void SetViewportGuideVisible(bool visible);
+
+  WOLFIHYDRA_API
+  void SetTransformGizmo(const GfVec3d& pivot, double size, WolfiHydraTransformGizmoMode mode, bool visible);
+
+  WOLFIHYDRA_API
+  void SetTransformGizmoVisible(bool visible);
 
   /// @}
 
@@ -787,6 +803,17 @@ class WolfiHydraEngine {
   // State of the _lightPruningSceneIndex.
   bool _lightPruningSceneIndexEnableSceneLights;
   HdSceneIndexBaseRefPtr _usdImagingFinalSceneIndex;
+  HdRetainedSceneIndexRefPtr _viewportGuideSceneIndex;
+  bool _viewportGuideVisible = false;
+  bool _viewportGuideInserted = false;
+  double _viewportGuideSize = 0.0;
+  double _viewportGuideSpacing = 0.0;
+  HdRetainedSceneIndexRefPtr _transformGizmoSceneIndex;
+  GfVec3d _transformGizmoPivot{0.0, 0.0, 0.0};
+  WolfiHydraTransformGizmoMode _transformGizmoMode = WolfiHydraTransformGizmoMode::None;
+  bool _transformGizmoVisible = false;
+  bool _transformGizmoInserted = false;
+  double _transformGizmoSize = 0.0;
 
   HdMergingSceneIndexRefPtr _mergingSceneIndex;
   HdCachingSceneIndexRefPtr _cachingSceneIndex;

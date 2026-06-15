@@ -3,22 +3,30 @@
 #include "render/VulkanDevice.h"
 #include "render/hydra/HydraEngine.h"
 #include "render/hydra/renderParams.h"
+#include "scene/StageLoader.h"
 #include "scene/StageSelection.h"
 
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hdx/pickTask.h>
+#include <pxr/imaging/hdx/tokens.h>
 #include <pxr/imaging/hgi/texture.h>
 #include <pxr/imaging/hgiVulkan/device.h>
 #include <pxr/imaging/hgiVulkan/texture.h>
 
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/rect2i.h>
+#include <pxr/base/gf/rotation.h>
 #include <pxr/base/gf/vec3d.h>
+#include <pxr/base/gf/vec4d.h>
 #include <pxr/imaging/cameraUtil/conformWindow.h>
 #include <pxr/imaging/cameraUtil/framing.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/bboxCache.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
+#include <pxr/usd/usdGeom/xformable.h>
+#include <pxr/usd/usdGeom/xformCache.h>
+#include <pxr/usd/usdGeom/xformOp.h>
 #include <pxr/usd/usdLux/lightAPI.h>
 
 #if defined(_WIN32)
@@ -126,9 +134,13 @@ constexpr double kMouseLookSensitivity = 0.003;
 constexpr double kOrbitSensitivity = 0.006;
 constexpr double kPanSensitivity = 0.0025;
 constexpr double kZoomBase = 0.88;
+constexpr double kSelectionDragThreshold = 4.0;
+constexpr double kGizmoHitThreshold = 12.0;
 constexpr float kControlTextSize = 14.0f;
 constexpr float kNavigationLabelWidth = 82.0f;
 constexpr float kControlGap = 8.0f;
+constexpr float kToolButtonSize = 42.0f;
+constexpr float kToolButtonGap = 6.0f;
 constexpr std::string_view kNavigationLabel = "Camera Mode";
 constexpr wolfi::render::Color kControlLabelColor{0.74f, 0.78f, 0.86f, 1.0f};
 
@@ -145,6 +157,26 @@ pxr::GfVec3d ForwardFromAngles(double yaw, double pitch)
   const double cosPitch = std::cos(pitch);
   return Normalized(pxr::GfVec3d(std::sin(yaw) * cosPitch, std::sin(pitch), -std::cos(yaw) * cosPitch),
                     pxr::GfVec3d(0.0, 0.0, -1.0));
+}
+
+double NiceGuideSpacing(double diameter)
+{
+  const double targetCells = 20.0;
+  const double rawSpacing = std::max(diameter / targetCells, 0.01);
+  const double exponent = std::floor(std::log10(rawSpacing));
+  const double magnitude = std::pow(10.0, exponent);
+  const double normalized = rawSpacing / magnitude;
+
+  if (normalized <= 1.0) {
+    return magnitude;
+  }
+  if (normalized <= 2.0) {
+    return 2.0 * magnitude;
+  }
+  if (normalized <= 5.0) {
+    return 5.0 * magnitude;
+  }
+  return 10.0 * magnitude;
 }
 
 bool ContainsButton(const wolfi::ui::Button& button, float x, float y)
@@ -166,6 +198,46 @@ bool ContainsDropdown(const wolfi::ui::DropdownButton& button, float x, float y)
   return x >= button.x && x <= button.x + button.width && y >= popupY && y <= popupY + popupHeight;
 }
 
+pxr::GfVec3d AxisVector(wolfi::ui::TransformAxis axis)
+{
+  switch (axis) {
+    case wolfi::ui::TransformAxis::X:
+      return pxr::GfVec3d(1.0, 0.0, 0.0);
+    case wolfi::ui::TransformAxis::Y:
+      return pxr::GfVec3d(0.0, 1.0, 0.0);
+    case wolfi::ui::TransformAxis::Z:
+      return pxr::GfVec3d(0.0, 0.0, 1.0);
+    default:
+      return pxr::GfVec3d(0.0);
+  }
+}
+
+wolfi::hydra::WolfiHydraTransformGizmoMode ToHydraGizmoMode(wolfi::ui::ViewportTool tool)
+{
+  switch (tool) {
+    case wolfi::ui::ViewportTool::Move:
+      return wolfi::hydra::WolfiHydraTransformGizmoMode::Move;
+    case wolfi::ui::ViewportTool::Rotate:
+      return wolfi::hydra::WolfiHydraTransformGizmoMode::Rotate;
+    case wolfi::ui::ViewportTool::Scale:
+      return wolfi::hydra::WolfiHydraTransformGizmoMode::Scale;
+    default:
+      return wolfi::hydra::WolfiHydraTransformGizmoMode::None;
+  }
+}
+
+double DistanceToSegment2d(const pxr::GfVec3d& p, const pxr::GfVec3d& a, const pxr::GfVec3d& b)
+{
+  const pxr::GfVec3d ab = b - a;
+  const double len2 = ab[0] * ab[0] + ab[1] * ab[1];
+  if (len2 < 1e-8) {
+    return (p - a).GetLength();
+  }
+  const double t = std::clamp(((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / len2, 0.0, 1.0);
+  const pxr::GfVec3d closest(a[0] + ab[0] * t, a[1] + ab[1] * t, 0.0);
+  return (p - closest).GetLength();
+}
+
 }  // namespace
 
 namespace wolfi::ui {
@@ -179,6 +251,18 @@ Viewport::Viewport()
   _openButton.width = 80.0f;
   _openButton.height = 24.0f;
   _openButton.label.text = "Open";
+
+  const std::array<std::pair<ViewportTool, const char*>, 4> tools = {
+      {{ViewportTool::Select, "Sel"},
+       {ViewportTool::Move, "Move"},
+       {ViewportTool::Rotate, "Rot"},
+       {ViewportTool::Scale, "Scale"}}};
+  for (size_t i = 0; i < tools.size(); ++i) {
+    _toolButtons[i].width = kToolButtonSize;
+    _toolButtons[i].height = kToolButtonSize;
+    _toolButtons[i].label.text = tools[i].second;
+    _toolButtons[i].onClick = [this, tool = tools[i].first] { _SelectTool(tool); };
+  }
 
   _rendererButton.width = 144.0f;
   _rendererButton.height = 22.0f;
@@ -195,7 +279,7 @@ Viewport::Viewport()
   _openButton.onClick = [this] {
     const std::string path = OpenUsdFileDialog();
     if (!path.empty() && onStageLoaded) {
-      pxr::UsdStageRefPtr newStage = pxr::UsdStage::Open(path);
+      pxr::UsdStageRefPtr newStage = scene::OpenStageForYUpViewport(path);
       if (newStage) {
         onStageLoaded(std::move(newStage));
       }
@@ -214,7 +298,9 @@ void Viewport::SetStage(pxr::UsdStageRefPtr stage)
   wolfi::logging::Logger::Log("Setting stage in viewport");
   _stage = std::move(stage);
   _cameraInitialized = false;
-  _lastHydraSelectedPath = pxr::SdfPath();
+  _lastHydraSelectedPaths.clear();
+  _transformDragActive = false;
+  _selectionDragActive = false;
   _ClearHydraOutput(_device);
   _hydraEngine.reset();
 }
@@ -270,11 +356,13 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   if (!_cameraInitialized) {
     _ResetCameraToStage();
   }
+  _UpdateViewportGuide();
 
   _viewMatrix.SetLookAt(_cameraEye, _cameraTarget, _cameraUp);
   _projectionMatrix = _ComputeProjectionMatrix(width, height);
   _hydraEngine->SetCameraState(_viewMatrix, _projectionMatrix);
   _UpdateHydraSelection();
+  _UpdateTransformGizmo();
   if (_StageHasSceneLights()) {
     _ClearFallbackLighting();
   }
@@ -284,7 +372,8 @@ void Viewport::RenderContent(render::VulkanDevice& device)
 
   hydra::WolfiHydraRenderParams params;
   params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
-  params.highlight = !scene::GetStageSelectedPrimPath(_stage).IsEmpty();
+  params.showGuides = true;
+  params.highlight = !scene::GetStageSelectedPrimPaths(_stage).empty();
   device.GetHgi()->StartFrame();
   _hydraEngine->Render(_stage->GetPseudoRoot(), params);
   device.GetHgi()->EndFrame();
@@ -347,6 +436,18 @@ void Viewport::Draw()
   DrawText(kNavigationLabel, navigationLabelX, navigationLabelY, kControlTextSize, kControlLabelColor);
   _navigationButton.Draw(*this);
   _rendererButton.Draw(*this);
+  for (size_t i = 0; i < _toolButtons.size(); ++i) {
+    _toolButtons[i].Draw(*this);
+    const ViewportTool tool = static_cast<ViewportTool>(i);
+    if (tool == _activeTool) {
+      Panel::Draw(_toolButtons[i].x + 3.0f,
+                  _toolButtons[i].y + 3.0f,
+                  4.0f,
+                  _toolButtons[i].height - 6.0f,
+                  render::Color{0.35f, 0.68f, 1.0f, 1.0f});
+    }
+  }
+  _DrawSelectionBox();
   DrawHeaderDropdown();
 }
 
@@ -359,13 +460,26 @@ void Viewport::OnCursorPos(double x, double y)
   const float localY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
   _LayoutControls();
   _openButton.OnCursorPos(localX, localY);
+  for (Button& button : _toolButtons) {
+    button.OnCursorPos(localX, localY);
+  }
   _navigationButton.OnCursorPos(localX, localY);
   _rendererButton.OnCursorPos(localX, localY);
 
   if (_hasLastCursor) {
     const double dx = x - _lastCursorX;
     const double dy = y - _lastCursorY;
-    if (_cursorCaptured) {
+    if (_transformDragActive) {
+      _UpdateTransformDrag(x, y);
+    }
+    else if (_selectionDragActive) {
+      _selectionCurrentX = x;
+      _selectionCurrentY = y;
+      const double dragDx = _selectionCurrentX - _selectionStartX;
+      const double dragDy = _selectionCurrentY - _selectionStartY;
+      _selectionDragMoved = _selectionDragMoved || std::sqrt(dragDx * dragDx + dragDy * dragDy) > kSelectionDragThreshold;
+    }
+    else if (_cursorCaptured) {
       _ApplyEgoMouseLook(dx, dy);
     }
     else if (_dragMode == DragMode::Orbit) {
@@ -379,6 +493,7 @@ void Viewport::OnCursorPos(double x, double y)
   _lastCursorX = x;
   _lastCursorY = y;
   _hasLastCursor = true;
+  _hoveredTransformAxis = _PickTransformAxis(x, y);
 }
 
 void Viewport::OnMouseButton(int button, int action, int mods)
@@ -393,8 +508,22 @@ void Viewport::OnMouseButton(int button, int action, int mods)
   const bool controlsCaptureClick = _PointerOverControls(localX, localY) || _navigationButton.IsOpen() ||
                                     _rendererButton.IsOpen();
 
+  if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
+    if (_selectionDragActive) {
+      _FinishSelectionDrag(_lastCursorX, _lastCursorY);
+      return;
+    }
+    if (_transformDragActive) {
+      _EndTransformDrag();
+      return;
+    }
+  }
+
   const bool navigationWasOpen = _navigationButton.IsOpen();
   const bool rendererWasOpen = _rendererButton.IsOpen();
+  for (Button& toolButton : _toolButtons) {
+    toolButton.OnMouseButton(button, action);
+  }
   _navigationButton.OnMouseButton(button, action);
   _rendererButton.OnMouseButton(button, action);
   if (!rendererWasOpen && !navigationWasOpen) {
@@ -423,7 +552,20 @@ void Viewport::OnMouseButton(int button, int action, int mods)
   }
 
   if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
-    _PickSelectedPrim(_lastCursorX, _lastCursorY);
+    const bool ctrl = (mods & GLFW_MOD_CONTROL) != 0;
+    if (_activeTool == ViewportTool::Select) {
+      _BeginSelectionDrag(_lastCursorX, _lastCursorY, ctrl);
+      return;
+    }
+
+    const TransformAxis axis = _PickTransformAxis(_lastCursorX, _lastCursorY);
+    if (axis != TransformAxis::None) {
+      _BeginTransformDrag(axis, _lastCursorX, _lastCursorY);
+      return;
+    }
+
+    _PickSelectedPrim(_lastCursorX, _lastCursorY, ctrl);
+    return;
   }
 }
 
@@ -460,8 +602,7 @@ void Viewport::OnKey(int key, int action, int mods)
       _ResetCameraToStage();
       break;
     case GLFW_KEY_KP_DECIMAL: {
-      const pxr::SdfPath selectedPath = scene::GetStageSelectedPrimPath(_stage);
-      const pxr::GfRange3d range = _ComputePrimRange(selectedPath);
+      const pxr::GfRange3d range = _ComputeSelectionRange(scene::GetStageSelectedPrimPaths(_stage));
       _FrameRange(range.IsEmpty() ? _ComputeStageRange() : range);
       break;
     }
@@ -572,6 +713,18 @@ pxr::GfRange3d Viewport::_ComputePrimRange(const pxr::SdfPath& path) const
   return bboxCache.ComputeWorldBound(prim).ComputeAlignedRange();
 }
 
+pxr::GfRange3d Viewport::_ComputeSelectionRange(const pxr::SdfPathVector& paths) const
+{
+  pxr::GfRange3d combined;
+  for (const pxr::SdfPath& path : paths) {
+    const pxr::GfRange3d range = _ComputePrimRange(path);
+    if (!range.IsEmpty()) {
+      combined.UnionWith(range);
+    }
+  }
+  return combined;
+}
+
 pxr::GfVec3d Viewport::_Forward() const
 {
   return Normalized(_cameraTarget - _cameraEye, pxr::GfVec3d(0.0, 0.0, -1.0));
@@ -598,7 +751,10 @@ bool Viewport::_PointerInContent(float localX, float localY) const
 
 bool Viewport::_PointerOverControls(float localX, float localY) const
 {
-  return ContainsButton(_openButton, localX, localY) || ContainsDropdown(_navigationButton, localX, localY) ||
+  const bool overToolButton = std::any_of(_toolButtons.begin(), _toolButtons.end(), [&](const Button& button) {
+    return ContainsButton(button, localX, localY);
+  });
+  return ContainsButton(_openButton, localX, localY) || overToolButton || ContainsDropdown(_navigationButton, localX, localY) ||
          ContainsDropdown(_rendererButton, localX, localY);
 }
 
@@ -638,6 +794,68 @@ pxr::GfMatrix4d Viewport::_ComputePickProjectionMatrix() const
   return frustum.ComputeProjectionMatrix();
 }
 
+pxr::GfMatrix4d Viewport::_ComputeBoxPickProjectionMatrix(double x0, double y0, double x1, double y1) const
+{
+  const double width = static_cast<double>(std::max(_bounds.extent.width, 1u));
+  const double height = static_cast<double>(std::max(_bounds.extent.height, 1u));
+  const double minX = std::clamp((std::min(x0, x1) - static_cast<double>(_bounds.offset.x)) / width, 0.0, 1.0);
+  const double maxX = std::clamp((std::max(x0, x1) - static_cast<double>(_bounds.offset.x)) / width, 0.0, 1.0);
+  const double minY = std::clamp((std::min(y0, y1) - static_cast<double>(_bounds.offset.y)) / height, 0.0, 1.0);
+  const double maxY = std::clamp((std::max(y0, y1) - static_cast<double>(_bounds.offset.y)) / height, 0.0, 1.0);
+
+  const double sceneExtent = std::max(_sceneSize, 1.0);
+  const double nearPlane = 0.001;
+  const double farPlane = std::max(sceneExtent * 10.0, _orbitDistance + sceneExtent * 8.0);
+
+  pxr::GfFrustum frustum;
+  if (_orthographic) {
+    const double aspect = width / height;
+    const double halfHeight = std::max(_orthoHeight, 0.01) * 0.5;
+    const double halfWidth = halfHeight * aspect;
+    const double left = -halfWidth + (2.0 * halfWidth) * minX;
+    const double right = -halfWidth + (2.0 * halfWidth) * maxX;
+    const double top = halfHeight - (2.0 * halfHeight) * minY;
+    const double bottom = halfHeight - (2.0 * halfHeight) * maxY;
+    frustum.SetOrthographic(left, right, bottom, top, nearPlane, farPlane);
+  }
+  else {
+    const double aspect = width / height;
+    const double tanHalfFov = std::tan(kPerspectiveFov * kDegToRad * 0.5);
+    const double halfWindowHeight = tanHalfFov;
+    const double halfWindowWidth = tanHalfFov * aspect;
+    const double left = -halfWindowWidth + (2.0 * halfWindowWidth) * minX;
+    const double right = -halfWindowWidth + (2.0 * halfWindowWidth) * maxX;
+    const double top = halfWindowHeight - (2.0 * halfWindowHeight) * minY;
+    const double bottom = halfWindowHeight - (2.0 * halfWindowHeight) * maxY;
+    frustum.SetWindow(pxr::GfRange2d(pxr::GfVec2d(left, bottom), pxr::GfVec2d(right, top)));
+    frustum.SetNearFar(pxr::GfRange1d(nearPlane, farPlane));
+    frustum.SetProjectionType(pxr::GfFrustum::Perspective);
+  }
+  return frustum.ComputeProjectionMatrix();
+}
+
+bool Viewport::_ProjectWorldToScreen(const pxr::GfVec3d& point, pxr::GfVec3d* screen) const
+{
+  const pxr::GfVec4d clip = pxr::GfVec4d(point[0], point[1], point[2], 1.0) * _viewMatrix * _projectionMatrix;
+  if (std::abs(clip[3]) < 1e-8) {
+    return false;
+  }
+
+  const double ndcX = clip[0] / clip[3];
+  const double ndcY = clip[1] / clip[3];
+  const double ndcZ = clip[2] / clip[3];
+  if (ndcZ < -1.0 || ndcZ > 1.0) {
+    return false;
+  }
+
+  const double width = static_cast<double>(std::max(_bounds.extent.width, 1u));
+  const double height = static_cast<double>(std::max(_bounds.extent.height, 1u));
+  *screen = pxr::GfVec3d(static_cast<double>(_bounds.offset.x) + (ndcX * 0.5 + 0.5) * width,
+                         static_cast<double>(_bounds.offset.y) + (1.0 - (ndcY * 0.5 + 0.5)) * height,
+                         ndcZ);
+  return true;
+}
+
 pxr::GfVec3d Viewport::_ComputePickRay(double x, double y) const
 {
   const double width = static_cast<double>(std::max(_bounds.extent.width, 1u));
@@ -672,6 +890,142 @@ pxr::GfVec3d Viewport::_ComputePickEye(double x, double y) const
 void Viewport::_ResetCameraToStage()
 {
   _FrameRange(_ComputeStageRange());
+}
+
+TransformAxis Viewport::_PickTransformAxis(double x, double y) const
+{
+  if (_activeTool == ViewportTool::Select || _transformGizmoSize <= 0.0) {
+    return TransformAxis::None;
+  }
+
+  const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
+  if (selectedPaths.empty()) {
+    return TransformAxis::None;
+  }
+
+  const pxr::GfVec3d cursor(x, y, 0.0);
+  double bestDistance = kGizmoHitThreshold;
+  TransformAxis bestAxis = TransformAxis::None;
+
+  auto considerSegment = [&](TransformAxis axis, const pxr::GfVec3d& a, const pxr::GfVec3d& b) {
+    pxr::GfVec3d screenA;
+    pxr::GfVec3d screenB;
+    if (!_ProjectWorldToScreen(a, &screenA) || !_ProjectWorldToScreen(b, &screenB)) {
+      return;
+    }
+    const double distance = DistanceToSegment2d(cursor, screenA, screenB);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestAxis = axis;
+    }
+  };
+
+  if (_activeTool == ViewportTool::Move || _activeTool == ViewportTool::Scale) {
+    considerSegment(TransformAxis::X, _transformPivot, _transformPivot + pxr::GfVec3d(_transformGizmoSize, 0.0, 0.0));
+    considerSegment(TransformAxis::Y, _transformPivot, _transformPivot + pxr::GfVec3d(0.0, _transformGizmoSize, 0.0));
+    considerSegment(TransformAxis::Z, _transformPivot, _transformPivot + pxr::GfVec3d(0.0, 0.0, _transformGizmoSize));
+    return bestAxis;
+  }
+
+  constexpr int kSegments = 72;
+  auto considerRing = [&](TransformAxis axis, int ringAxis) {
+    pxr::GfVec3d prev;
+    bool hasPrev = false;
+    for (int i = 0; i <= kSegments; ++i) {
+      const double t = static_cast<double>(i) / static_cast<double>(kSegments) * kPi * 2.0;
+      const double c = std::cos(t) * _transformGizmoSize;
+      const double s = std::sin(t) * _transformGizmoSize;
+      pxr::GfVec3d point = _transformPivot;
+      if (ringAxis == 0) {
+        point += pxr::GfVec3d(0.0, c, s);
+      }
+      else if (ringAxis == 1) {
+        point += pxr::GfVec3d(c, 0.0, s);
+      }
+      else {
+        point += pxr::GfVec3d(c, s, 0.0);
+      }
+      pxr::GfVec3d screenPoint;
+      if (!_ProjectWorldToScreen(point, &screenPoint)) {
+        hasPrev = false;
+        continue;
+      }
+      if (hasPrev) {
+        const double distance = DistanceToSegment2d(cursor, prev, screenPoint);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestAxis = axis;
+        }
+      }
+      prev = screenPoint;
+      hasPrev = true;
+    }
+  };
+
+  if (_activeTool == ViewportTool::Rotate) {
+    considerRing(TransformAxis::X, 0);
+    considerRing(TransformAxis::Y, 1);
+    considerRing(TransformAxis::Z, 2);
+  }
+  return bestAxis;
+}
+
+void Viewport::_UpdateViewportGuide()
+{
+  if (_hydraEngine == nullptr) {
+    return;
+  }
+
+  const pxr::GfRange3d range = _ComputeStageRange();
+  double radius = 5.0;
+  if (!range.IsEmpty()) {
+    const pxr::GfVec3d min = range.GetMin();
+    const pxr::GfVec3d max = range.GetMax();
+    radius = std::max({std::abs(min[0]), std::abs(max[0]), std::abs(min[2]), std::abs(max[2]), 5.0});
+  }
+
+  const double spacing = NiceGuideSpacing(radius * 2.0);
+  const double size = std::ceil(radius / spacing + 2.0) * spacing;
+  _hydraEngine->SetViewportGuide(size, spacing, true);
+}
+
+void Viewport::_UpdateTransformGizmo()
+{
+  if (_hydraEngine == nullptr) {
+    return;
+  }
+
+  const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
+  const pxr::GfRange3d range = _ComputeSelectionRange(selectedPaths);
+  if (selectedPaths.empty() || range.IsEmpty() || _activeTool == ViewportTool::Select) {
+    _hydraEngine->SetTransformGizmo(pxr::GfVec3d(0.0), 0.0, hydra::WolfiHydraTransformGizmoMode::None, false);
+    return;
+  }
+
+  _transformPivot = range.GetMidpoint();
+  const double size = std::max(range.GetSize().GetLength() * 0.35, std::max(_sceneSize * 0.12, 0.75));
+  _transformGizmoSize = size;
+  _hydraEngine->SetTransformGizmo(_transformPivot, size, ToHydraGizmoMode(_activeTool), true);
+}
+
+void Viewport::_DrawSelectionBox()
+{
+  if (!_selectionDragActive || !_selectionDragMoved) {
+    return;
+  }
+
+  const float scale = std::max(GetContentScale(), 1.0f);
+  const float x0 = (static_cast<float>(std::min(_selectionStartX, _selectionCurrentX)) - static_cast<float>(_bounds.offset.x)) / scale;
+  const float y0 = (static_cast<float>(std::min(_selectionStartY, _selectionCurrentY)) - static_cast<float>(_bounds.offset.y)) / scale;
+  const float x1 = (static_cast<float>(std::max(_selectionStartX, _selectionCurrentX)) - static_cast<float>(_bounds.offset.x)) / scale;
+  const float y1 = (static_cast<float>(std::max(_selectionStartY, _selectionCurrentY)) - static_cast<float>(_bounds.offset.y)) / scale;
+  const float w = std::max(x1 - x0, 1.0f);
+  const float h = std::max(y1 - y0, 1.0f);
+  Panel::Draw(x0, y0, w, h, render::Color{0.25f, 0.48f, 0.90f, 0.18f});
+  Panel::Draw(x0, y0, w, 2.0f, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
+  Panel::Draw(x0, y0 + h - 2.0f, w, 2.0f, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
+  Panel::Draw(x0, y0, 2.0f, h, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
+  Panel::Draw(x0 + w - 2.0f, y0, 2.0f, h, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
 }
 
 void Viewport::_FrameRange(const pxr::GfRange3d& range)
@@ -771,21 +1125,21 @@ void Viewport::_UpdateHydraSelection()
     return;
   }
 
-  const pxr::SdfPath selectedPath = scene::GetStageSelectedPrimPath(_stage);
-  if (selectedPath == _lastHydraSelectedPath) {
+  const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
+  if (selectedPaths == _lastHydraSelectedPaths) {
     return;
   }
 
-  _lastHydraSelectedPath = selectedPath;
-  if (_lastHydraSelectedPath.IsEmpty()) {
+  _lastHydraSelectedPaths = selectedPaths;
+  if (_lastHydraSelectedPaths.empty()) {
     _hydraEngine->ClearSelected();
   }
   else {
-    _hydraEngine->SetSelected({selectedPath});
+    _hydraEngine->SetSelected(_lastHydraSelectedPaths);
   }
 }
 
-void Viewport::_PickSelectedPrim(double x, double y)
+void Viewport::_PickSelectedPrim(double x, double y, bool toggle)
 {
   if (_hydraEngine == nullptr || _stage == nullptr) {
     return;
@@ -798,22 +1152,229 @@ void Viewport::_PickSelectedPrim(double x, double y)
 
   hydra::WolfiHydraRenderParams params;
   params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
+  _hydraEngine->SetViewportGuideVisible(false);
+  _hydraEngine->SetTransformGizmoVisible(false);
   pxr::GfVec3d hitPoint;
   pxr::GfVec3d hitNormal;
   pxr::SdfPath hitPath;
-  if (_hydraEngine->TestIntersection(pickViewMatrix,
-                                     _ComputePickProjectionMatrix(),
-                                     _stage->GetPseudoRoot(),
-                                     params,
-                                     &hitPoint,
-                                     &hitNormal,
-                                     &hitPath))
-  {
-    scene::SetStageSelectedPrimPath(_stage, hitPath);
+  const bool hit = _hydraEngine->TestIntersection(pickViewMatrix,
+                                                  _ComputePickProjectionMatrix(),
+                                                  _stage->GetPseudoRoot(),
+                                                  params,
+                                                  &hitPoint,
+                                                  &hitNormal,
+                                                  &hitPath);
+  _hydraEngine->SetViewportGuideVisible(true);
+  _hydraEngine->SetTransformGizmoVisible(_activeTool != ViewportTool::Select);
+  if (hit) {
+    if (toggle) {
+      scene::ToggleStageSelectedPrimPath(_stage, hitPath);
+    }
+    else {
+      scene::SetStageSelectedPrimPath(_stage, hitPath);
+    }
   }
-  else {
+  else if (!toggle) {
     scene::ClearStageSelectedPrimPath(_stage);
   }
+}
+
+void Viewport::_BoxSelectPrims(double x0, double y0, double x1, double y1, bool additive)
+{
+  if (_hydraEngine == nullptr || _stage == nullptr) {
+    return;
+  }
+
+  hydra::WolfiHydraRenderParams params;
+  params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
+  hydra::WolfiHydraEngine::PickParams pickParams{HdxPickTokens->resolveDeep};
+  hydra::WolfiHydraEngine::IntersectionResultVector results;
+
+  _hydraEngine->SetViewportGuideVisible(false);
+  _hydraEngine->SetTransformGizmoVisible(false);
+  const bool hit = _hydraEngine->TestIntersection(
+      pickParams, _viewMatrix, _ComputeBoxPickProjectionMatrix(x0, y0, x1, y1), _stage->GetPseudoRoot(), params, &results);
+  _hydraEngine->SetViewportGuideVisible(true);
+  _hydraEngine->SetTransformGizmoVisible(_activeTool != ViewportTool::Select);
+
+  pxr::SdfPathVector selected = additive ? scene::GetStageSelectedPrimPaths(_stage) : pxr::SdfPathVector();
+  if (hit) {
+    for (const hydra::WolfiHydraEngine::IntersectionResult& result : results) {
+      if (result.hitPrimPath.IsEmpty() || !_stage->GetPrimAtPath(result.hitPrimPath).IsValid()) {
+        continue;
+      }
+      if (std::find(selected.begin(), selected.end(), result.hitPrimPath) == selected.end()) {
+        selected.push_back(result.hitPrimPath);
+      }
+    }
+  }
+  scene::SetStageSelectedPrimPaths(_stage, selected);
+}
+
+void Viewport::_BeginSelectionDrag(double x, double y, bool additive)
+{
+  _selectionDragActive = true;
+  _selectionDragMoved = false;
+  _selectionDragAdditive = additive;
+  _selectionStartX = x;
+  _selectionStartY = y;
+  _selectionCurrentX = x;
+  _selectionCurrentY = y;
+}
+
+void Viewport::_FinishSelectionDrag(double x, double y)
+{
+  const bool moved = _selectionDragMoved;
+  const bool additive = _selectionDragAdditive;
+  const double startX = _selectionStartX;
+  const double startY = _selectionStartY;
+  _selectionDragActive = false;
+  _selectionDragMoved = false;
+  if (moved) {
+    _BoxSelectPrims(startX, startY, x, y, additive);
+  }
+  else {
+    _PickSelectedPrim(x, y, additive);
+  }
+}
+
+void Viewport::_BeginTransformDrag(TransformAxis axis, double x, double y)
+{
+  if (_stage == nullptr || axis == TransformAxis::None) {
+    return;
+  }
+
+  const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
+  if (selectedPaths.empty()) {
+    return;
+  }
+
+  _transformDragEntries.clear();
+  pxr::UsdGeomXformCache xformCache(pxr::UsdTimeCode::Default());
+  for (const pxr::SdfPath& path : selectedPaths) {
+    const pxr::UsdPrim prim = _stage->GetPrimAtPath(path);
+    const pxr::UsdGeomXformable xformable(prim);
+    if (!xformable.GetPrim().IsValid()) {
+      wolfi::logging::Logger::Log("Skipping non-transformable selection: " + path.GetString());
+      continue;
+    }
+    _transformDragEntries.push_back(
+        {path, xformCache.GetParentToWorldTransform(prim), xformCache.GetLocalToWorldTransform(prim)});
+  }
+
+  if (_transformDragEntries.empty()) {
+    return;
+  }
+
+  _activeTransformAxis = axis;
+  _transformStartX = x;
+  _transformStartY = y;
+  _transformDragActive = true;
+}
+
+void Viewport::_UpdateTransformDrag(double x, double y)
+{
+  if (!_transformDragActive || _activeTransformAxis == TransformAxis::None) {
+    return;
+  }
+
+  const pxr::GfVec3d axis = AxisVector(_activeTransformAxis);
+  pxr::GfVec3d pivotScreen;
+  pxr::GfVec3d axisScreen;
+  double scalar = 0.0;
+  if (_ProjectWorldToScreen(_transformPivot, &pivotScreen) &&
+      _ProjectWorldToScreen(_transformPivot + axis * std::max(_transformGizmoSize, 0.001), &axisScreen))
+  {
+    pxr::GfVec3d screenDir = axisScreen - pivotScreen;
+    screenDir[2] = 0.0;
+    const double screenLength = screenDir.GetLength();
+    if (screenLength > 1e-6) {
+      screenDir /= screenLength;
+      const pxr::GfVec3d drag(x - _transformStartX, y - _transformStartY, 0.0);
+      scalar = (drag * screenDir) / screenLength * std::max(_transformGizmoSize, 0.001);
+    }
+  }
+
+  if (_activeTool == ViewportTool::Rotate) {
+    scalar = ((x - _transformStartX) + (y - _transformStartY)) * 0.5;
+  }
+
+  _ApplyTransformDrag(scalar);
+}
+
+void Viewport::_EndTransformDrag()
+{
+  _transformDragActive = false;
+  _activeTransformAxis = TransformAxis::None;
+  _transformDragEntries.clear();
+}
+
+void Viewport::_ApplyTransformDrag(double scalar)
+{
+  if (_stage == nullptr || _activeTransformAxis == TransformAxis::None) {
+    return;
+  }
+
+  const pxr::GfVec3d axis = AxisVector(_activeTransformAxis);
+  pxr::GfMatrix4d delta(1.0);
+
+  if (_activeTool == ViewportTool::Move) {
+    delta.SetTranslate(axis * scalar);
+  }
+  else if (_activeTool == ViewportTool::Rotate) {
+    delta.SetRotate(pxr::GfRotation(axis, scalar));
+  }
+  else if (_activeTool == ViewportTool::Scale) {
+    const double factor = std::max(0.05, 1.0 + scalar / std::max(_transformGizmoSize, 0.001));
+    pxr::GfVec3d scale(1.0, 1.0, 1.0);
+    if (_activeTransformAxis == TransformAxis::X) {
+      scale[0] = factor;
+    }
+    else if (_activeTransformAxis == TransformAxis::Y) {
+      scale[1] = factor;
+    }
+    else if (_activeTransformAxis == TransformAxis::Z) {
+      scale[2] = factor;
+    }
+    delta.SetScale(scale);
+  }
+  else {
+    return;
+  }
+
+  pxr::GfMatrix4d toPivot(1.0);
+  pxr::GfMatrix4d fromPivot(1.0);
+  toPivot.SetTranslate(-_transformPivot);
+  fromPivot.SetTranslate(_transformPivot);
+
+  for (const TransformDragEntry& entry : _transformDragEntries) {
+    pxr::GfMatrix4d desiredWorld = entry.localToWorld;
+    if (_activeTool == ViewportTool::Move) {
+      desiredWorld = entry.localToWorld * delta;
+    }
+    else {
+      desiredWorld = entry.localToWorld * toPivot * delta * fromPivot;
+    }
+    const pxr::GfMatrix4d desiredLocal = desiredWorld / entry.parentToWorld;
+    _AuthorLocalTransform(entry.path, desiredLocal);
+  }
+}
+
+void Viewport::_AuthorLocalTransform(const pxr::SdfPath& path, const pxr::GfMatrix4d& localTransform)
+{
+  if (_stage == nullptr || path.IsEmpty()) {
+    return;
+  }
+
+  const pxr::UsdPrim prim = _stage->GetPrimAtPath(path);
+  const pxr::UsdGeomXformable xformable(prim);
+  if (!xformable.GetPrim().IsValid()) {
+    wolfi::logging::Logger::Log("Skipping non-transformable selection: " + path.GetString());
+    return;
+  }
+
+  pxr::UsdGeomXformOp matrixOp = xformable.MakeMatrixXform();
+  matrixOp.Set(localTransform);
 }
 
 void Viewport::_SelectNavigationMode(ViewportNavigationMode mode)
@@ -919,6 +1480,19 @@ void Viewport::_RefreshRendererButtonLabel()
   _rendererButton.label.text = std::move(displayName);
 }
 
+void Viewport::_SelectTool(ViewportTool tool)
+{
+  if (_activeTool == tool) {
+    return;
+  }
+
+  _activeTool = tool;
+  _selectionDragActive = false;
+  _transformDragActive = false;
+  _activeTransformAxis = TransformAxis::None;
+  _UpdateTransformGizmo();
+}
+
 void Viewport::_PopulateRendererButton()
 {
   _rendererPluginIds.clear();
@@ -959,6 +1533,15 @@ void Viewport::_LayoutControls()
   _navigationButton.y = _openButton.y + (_openButton.height - _navigationButton.height) * 0.5f;
   _rendererButton.x = std::max(12.0f, width - _rendererButton.width - 12.0f);
   _rendererButton.y = 3.0f;
+
+  float toolY = _openButton.y + _openButton.height + 16.0f;
+  for (Button& button : _toolButtons) {
+    button.x = 12.0f;
+    button.y = toolY;
+    button.width = kToolButtonSize;
+    button.height = kToolButtonSize;
+    toolY += kToolButtonSize + kToolButtonGap;
+  }
 }
 
 }  // namespace wolfi::ui

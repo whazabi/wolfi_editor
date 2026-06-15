@@ -24,6 +24,8 @@ class WolfiHydraEngine;
 namespace wolfi::ui {
 
 enum class ViewportNavigationMode { Editor, Ego };
+enum class ViewportTool { Select, Move, Rotate, Scale };
+enum class TransformAxis { None, X, Y, Z };
 
 class Viewport : public Panel {
  public:
@@ -52,6 +54,12 @@ class Viewport : public Panel {
  private:
   enum class DragMode { None, Orbit, Pan };
 
+  struct TransformDragEntry {
+    pxr::SdfPath path;
+    pxr::GfMatrix4d parentToWorld{1.0};
+    pxr::GfMatrix4d localToWorld{1.0};
+  };
+
   [[nodiscard]] bool _StageHasSceneLights() const;
   [[nodiscard]] pxr::GfRange3d _ComputeStageRange() const;
   [[nodiscard]] pxr::GfRange3d _ComputePrimRange(const pxr::SdfPath& path) const;
@@ -62,8 +70,12 @@ class Viewport : public Panel {
   [[nodiscard]] bool _PointerOverControls(float localX, float localY) const;
   [[nodiscard]] pxr::GfMatrix4d _ComputeProjectionMatrix(uint32_t width, uint32_t height) const;
   [[nodiscard]] pxr::GfMatrix4d _ComputePickProjectionMatrix() const;
+  [[nodiscard]] pxr::GfMatrix4d _ComputeBoxPickProjectionMatrix(double x0, double y0, double x1, double y1) const;
   [[nodiscard]] pxr::GfVec3d _ComputePickRay(double x, double y) const;
   [[nodiscard]] pxr::GfVec3d _ComputePickEye(double x, double y) const;
+  [[nodiscard]] bool _ProjectWorldToScreen(const pxr::GfVec3d& point, pxr::GfVec3d* screen) const;
+  [[nodiscard]] TransformAxis _PickTransformAxis(double x, double y) const;
+  [[nodiscard]] pxr::GfRange3d _ComputeSelectionRange(const pxr::SdfPathVector& paths) const;
   void _ApplyFallbackLighting();
   void _ClearFallbackLighting();
   void _ClearHydraOutput(render::VulkanDevice* device = nullptr);
@@ -71,7 +83,11 @@ class Viewport : public Panel {
   void _RefreshRendererButtonLabel();
   void _PopulateRendererButton();
   void _LayoutControls();
+  void _SelectTool(ViewportTool tool);
   void _ResetCameraToStage();
+  void _UpdateViewportGuide();
+  void _UpdateTransformGizmo();
+  void _DrawSelectionBox();
   void _FrameRange(const pxr::GfRange3d& range);
   void _SetOrbitView(const pxr::GfVec3d& directionFromPivot, const pxr::GfVec3d& up);
   void _Zoom(double steps);
@@ -81,23 +97,37 @@ class Viewport : public Panel {
   void _ApplyEgoMouseLook(double dx, double dy);
   void _SetCursorCaptured(bool captured);
   void _UpdateHydraSelection();
-  void _PickSelectedPrim(double x, double y);
+  void _PickSelectedPrim(double x, double y, bool toggle);
+  void _BoxSelectPrims(double x0, double y0, double x1, double y1, bool additive);
+  void _BeginSelectionDrag(double x, double y, bool additive);
+  void _FinishSelectionDrag(double x, double y);
+  void _BeginTransformDrag(TransformAxis axis, double x, double y);
+  void _UpdateTransformDrag(double x, double y);
+  void _EndTransformDrag();
+  void _ApplyTransformDrag(double scalar);
+  void _AuthorLocalTransform(const pxr::SdfPath& path, const pxr::GfMatrix4d& localTransform);
   void _SelectNavigationMode(ViewportNavigationMode mode);
 
   Button _openButton;
+  std::array<Button, 4> _toolButtons;
   DropdownButton _navigationButton;
   DropdownButton _rendererButton;
   std::vector<std::string> _rendererPluginIds;
   std::unique_ptr<hydra::WolfiHydraEngine> _hydraEngine;
+  ViewportTool _activeTool = ViewportTool::Select;
   ViewportNavigationMode _navigationMode = ViewportNavigationMode::Editor;
   DragMode _dragMode = DragMode::None;
+  TransformAxis _hoveredTransformAxis = TransformAxis::None;
+  TransformAxis _activeTransformAxis = TransformAxis::None;
   pxr::GfVec3d _cameraEye{0.0, 0.0, 0.0};
   pxr::GfVec3d _cameraTarget{0.0, 0.0, -1.0};
   pxr::GfVec3d _cameraUp{0.0, 1.0, 0.0};
   pxr::GfVec3d _orbitPivot{0.0, 0.0, 0.0};
   pxr::GfMatrix4d _viewMatrix{1.0};
   pxr::GfMatrix4d _projectionMatrix{1.0};
-  pxr::SdfPath _lastHydraSelectedPath;
+  pxr::SdfPathVector _lastHydraSelectedPaths;
+  pxr::GfVec3d _transformPivot{0.0, 0.0, 0.0};
+  std::vector<TransformDragEntry> _transformDragEntries;
   std::array<bool, GLFW_KEY_LAST + 1> _keyDown{};
   VkDescriptorSet _hydraDescriptorSet = VK_NULL_HANDLE;
   VkImage _hydraImage = VK_NULL_HANDLE;
@@ -110,12 +140,23 @@ class Viewport : public Panel {
   double _orthoHeight = 10.0;
   double _lastCursorX = 0.0;
   double _lastCursorY = 0.0;
+  double _selectionStartX = 0.0;
+  double _selectionStartY = 0.0;
+  double _selectionCurrentX = 0.0;
+  double _selectionCurrentY = 0.0;
+  double _transformStartX = 0.0;
+  double _transformStartY = 0.0;
+  double _transformGizmoSize = 1.0;
   bool _orthographic = false;
   bool _cameraInitialized = false;
   bool _cursorCaptured = false;
   bool _hasLastCursor = false;
   bool _aovInitialized = false;
   bool _fallbackLightingActive = false;
+  bool _selectionDragActive = false;
+  bool _selectionDragMoved = false;
+  bool _selectionDragAdditive = false;
+  bool _transformDragActive = false;
 };
 
 }  // namespace wolfi::ui

@@ -4,6 +4,7 @@
 #include "ui/panels/Viewport.h"
 
 #include <pxr/usd/usdGeom/sphere.h>
+#include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/xform.h>
 
 #include <algorithm>
@@ -647,6 +648,7 @@ ui::View* Workspace::_FindView(double cursorX, double cursorY)
 pxr::UsdStageRefPtr Workspace::_CreateDefaultScene()
 {
   pxr::UsdStageRefPtr stage = pxr::UsdStage::CreateInMemory();
+  pxr::UsdGeomSetStageUpAxis(stage, pxr::UsdGeomTokens->y);
   pxr::UsdGeomXform::Define(stage, pxr::SdfPath("/World"));
   pxr::UsdGeomSphere sphere = pxr::UsdGeomSphere::Define(stage, pxr::SdfPath("/World/Sphere"));
   sphere.GetRadiusAttr().Set(1.0);

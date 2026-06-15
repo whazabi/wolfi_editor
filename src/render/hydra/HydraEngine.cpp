@@ -13,6 +13,9 @@
 #include "pxr/usd/usdRender/tokens.h"
 
 #include "pxr/imaging/hd/cachingSceneIndex.h"
+#include "pxr/imaging/hd/basisCurvesSchema.h"
+#include "pxr/imaging/hd/basisCurvesTopologySchema.h"
+#include "pxr/imaging/hd/dataSourceTypeDefs.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/legacyRenderControlInterface.h"
 #include "pxr/imaging/hd/light.h"
@@ -20,6 +23,9 @@
 #include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
 #include "pxr/imaging/hd/overlayContainerDataSource.h"
 #include "pxr/imaging/hd/prefixingSceneIndex.h"
+#include "pxr/imaging/hd/primvarSchema.h"
+#include "pxr/imaging/hd/primvarsSchema.h"
+#include "pxr/imaging/hd/purposeSchema.h"
 #include "pxr/imaging/hd/renderBuffer.h"
 #include "pxr/imaging/hd/renderDelegateInfo.h"
 #include "pxr/imaging/hd/renderer.h"
@@ -27,10 +33,13 @@
 #include "pxr/imaging/hd/rendererPlugin.h"
 #include "pxr/imaging/hd/rendererPluginRegistry.h"
 #include "pxr/imaging/hd/retainedDataSource.h"
+#include "pxr/imaging/hd/retainedSceneIndex.h"
 #include "pxr/imaging/hd/sceneIndexPluginRegistry.h"
 #include "pxr/imaging/hd/systemMessages.h"
 #include "pxr/imaging/hd/tokens.h"
 #include "pxr/imaging/hd/utils.h"
+#include "pxr/imaging/hd/visibilitySchema.h"
+#include "pxr/imaging/hd/xformSchema.h"
 #include "pxr/imaging/hdsi/domeLightCameraVisibilitySceneIndex.h"
 #include "pxr/imaging/hdsi/legacyDisplayStyleOverrideSceneIndex.h"
 #include "pxr/imaging/hdsi/prefixPathPruningSceneIndex.h"
@@ -52,7 +61,10 @@
 
 #include "pxr/base/gf/matrix4d.h"
 #include "pxr/base/gf/vec3d.h"
+#include "pxr/base/gf/vec3f.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace wolfi::hydra {
@@ -63,6 +75,257 @@ TF_DEFINE_ENV_SETTING(WOLFIHYDRA_ENGINE_ENABLE_SCENE_INDEX_INPUT_ARGS,
                       false,
                       "Use HdRendererPlugin::GetSceneIndexInputArgs to configure scene indices. "
                       "Requires a renderer such as Storm to implement the new API.");
+
+namespace {
+
+constexpr double kViewportGuideEpsilon = 1e-6;
+const SdfPath kViewportGuideRootPath("/__WolfiViewportGuide");
+const SdfPath kViewportGuideGridPath("/__WolfiViewportGuide/Grid");
+const SdfPath kViewportGuideAxesPath("/__WolfiViewportGuide/Axes");
+const SdfPath kTransformGizmoRootPath("/__WolfiTransformGizmo");
+const SdfPath kTransformGizmoAxesPath("/__WolfiTransformGizmo/Axes");
+const SdfPath kTransformGizmoRingsPath("/__WolfiTransformGizmo/Rings");
+
+template<typename T>
+typename HdRetainedTypedSampledDataSource<T>::Handle _Retained(const T& value)
+{
+  return HdRetainedTypedSampledDataSource<T>::New(value);
+}
+
+HdContainerDataSourceHandle _BuildPrimvar(const HdSampledDataSourceHandle& value,
+                                          const TfToken& interpolation,
+                                          const TfToken& role = TfToken())
+{
+  HdPrimvarSchema::Builder builder;
+  builder.SetPrimvarValue(value);
+  builder.SetInterpolation(HdPrimvarSchema::BuildInterpolationDataSource(interpolation));
+  if (!role.IsEmpty()) {
+    builder.SetRole(HdPrimvarSchema::BuildRoleDataSource(role));
+  }
+  return builder.Build();
+}
+
+HdContainerDataSourceHandle _BuildCurveDataSource(const VtArray<GfVec3f>& points,
+                                                  const VtArray<int>& vertexCounts,
+                                                  const VtArray<GfVec3f>& displayColors,
+                                                  const TfToken& displayColorInterpolation,
+                                                  float width)
+{
+  HdContainerDataSourceHandle topology =
+      HdBasisCurvesTopologySchema::Builder()
+          .SetCurveVertexCounts(_Retained(vertexCounts))
+          .SetType(_Retained(HdTokens->linear))
+          .SetWrap(_Retained(HdTokens->nonperiodic))
+          .Build();
+
+  HdContainerDataSourceHandle curves = HdBasisCurvesSchema::Builder().SetTopology(topology).Build();
+
+  VtArray<float> widths;
+  widths.push_back(width);
+
+  const TfToken names[] = {HdPrimvarsSchemaTokens->points, HdTokens->widths, HdTokens->displayColor};
+  const HdDataSourceBaseHandle values[] = {
+      _BuildPrimvar(_Retained(points), HdPrimvarSchemaTokens->vertex, HdPrimvarSchemaTokens->point),
+      _BuildPrimvar(_Retained(widths), HdPrimvarSchemaTokens->constant),
+      _BuildPrimvar(_Retained(displayColors), displayColorInterpolation, HdPrimvarSchemaTokens->color),
+  };
+  HdContainerDataSourceHandle primvars = HdPrimvarsSchema::BuildRetained(3, names, values);
+
+  HdContainerDataSourceHandle purpose =
+      HdPurposeSchema::Builder().SetPurpose(_Retained(HdRenderTagTokens->guide)).Build();
+  HdContainerDataSourceHandle visibility = HdVisibilitySchema::Builder().SetVisibility(_Retained(true)).Build();
+
+  return HdRetainedContainerDataSource::New(HdBasisCurvesSchema::GetSchemaToken(),
+                                            curves,
+                                            HdPrimvarsSchema::GetSchemaToken(),
+                                            primvars,
+                                            HdPurposeSchema::GetSchemaToken(),
+                                            purpose,
+                                            HdVisibilitySchema::GetSchemaToken(),
+                                            visibility);
+}
+
+HdContainerDataSourceHandle _BuildGuideRootDataSource()
+{
+  return HdRetainedContainerDataSource::New(
+      HdXformSchema::GetSchemaToken(),
+      HdXformSchema::Builder()
+          .SetMatrix(_Retained(GfMatrix4d(1.0)))
+          .SetResetXformStack(_Retained(false))
+          .Build(),
+      HdVisibilitySchema::GetSchemaToken(),
+      HdVisibilitySchema::Builder().SetVisibility(_Retained(true)).Build());
+}
+
+void _BuildGuidePrims(double size, double spacing, HdRetainedSceneIndex::AddedPrimEntries* entries)
+{
+  entries->clear();
+  if (size <= 0.0 || spacing <= 0.0) {
+    return;
+  }
+
+  const int halfSteps = std::clamp(static_cast<int>(std::ceil(size / spacing)), 1, 200);
+  const float extent = static_cast<float>(static_cast<double>(halfSteps) * spacing);
+
+  VtArray<GfVec3f> gridPoints;
+  VtArray<int> gridVertexCounts;
+  gridPoints.reserve(static_cast<size_t>((halfSteps * 2 + 1) * 4));
+  gridVertexCounts.reserve(static_cast<size_t>((halfSteps * 2 + 1) * 2));
+
+  for (int i = -halfSteps; i <= halfSteps; ++i) {
+    const float offset = static_cast<float>(static_cast<double>(i) * spacing);
+    gridPoints.push_back(GfVec3f(-extent, 0.0f, offset));
+    gridPoints.push_back(GfVec3f(extent, 0.0f, offset));
+    gridVertexCounts.push_back(2);
+    gridPoints.push_back(GfVec3f(offset, 0.0f, -extent));
+    gridPoints.push_back(GfVec3f(offset, 0.0f, extent));
+    gridVertexCounts.push_back(2);
+  }
+
+  VtArray<GfVec3f> gridColor;
+  gridColor.push_back(GfVec3f(0.32f, 0.35f, 0.40f));
+
+  VtArray<GfVec3f> axisPoints;
+  VtArray<int> axisVertexCounts;
+  VtArray<GfVec3f> axisColors;
+  axisPoints.reserve(6);
+  axisVertexCounts.reserve(3);
+  axisColors.reserve(6);
+
+  auto addAxis = [&](const GfVec3f& a, const GfVec3f& b, const GfVec3f& color) {
+    axisPoints.push_back(a);
+    axisPoints.push_back(b);
+    axisVertexCounts.push_back(2);
+    axisColors.push_back(color);
+    axisColors.push_back(color);
+  };
+
+  addAxis(GfVec3f(-extent, 0.0f, 0.0f), GfVec3f(extent, 0.0f, 0.0f), GfVec3f(0.88f, 0.20f, 0.20f));
+  addAxis(GfVec3f(0.0f, 0.0f, 0.0f), GfVec3f(0.0f, extent, 0.0f), GfVec3f(0.20f, 0.82f, 0.35f));
+  addAxis(GfVec3f(0.0f, 0.0f, -extent), GfVec3f(0.0f, 0.0f, extent), GfVec3f(0.22f, 0.48f, 0.92f));
+
+  entries->push_back({kViewportGuideRootPath, TfToken(), _BuildGuideRootDataSource()});
+  entries->push_back(
+      {kViewportGuideGridPath,
+       HdPrimTypeTokens->basisCurves,
+       _BuildCurveDataSource(gridPoints, gridVertexCounts, gridColor, HdPrimvarSchemaTokens->constant, 1.0f)});
+  entries->push_back(
+      {kViewportGuideAxesPath,
+       HdPrimTypeTokens->basisCurves,
+       _BuildCurveDataSource(axisPoints, axisVertexCounts, axisColors, HdPrimvarSchemaTokens->vertex, 2.5f)});
+}
+
+void _AddLine(VtArray<GfVec3f>* points,
+              VtArray<int>* vertexCounts,
+              VtArray<GfVec3f>* colors,
+              const GfVec3f& a,
+              const GfVec3f& b,
+              const GfVec3f& color)
+{
+  points->push_back(a);
+  points->push_back(b);
+  vertexCounts->push_back(2);
+  colors->push_back(color);
+  colors->push_back(color);
+}
+
+void _AddRing(VtArray<GfVec3f>* points,
+              VtArray<int>* vertexCounts,
+              VtArray<GfVec3f>* colors,
+              const GfVec3f& center,
+              float radius,
+              int axis,
+              const GfVec3f& color)
+{
+  constexpr int kSegments = 96;
+  vertexCounts->push_back(kSegments + 1);
+  for (int i = 0; i <= kSegments; ++i) {
+    const float t = static_cast<float>(i) / static_cast<float>(kSegments) * 6.28318530718f;
+    const float c = std::cos(t) * radius;
+    const float s = std::sin(t) * radius;
+    if (axis == 0) {
+      points->push_back(center + GfVec3f(0.0f, c, s));
+    }
+    else if (axis == 1) {
+      points->push_back(center + GfVec3f(c, 0.0f, s));
+    }
+    else {
+      points->push_back(center + GfVec3f(c, s, 0.0f));
+    }
+    colors->push_back(color);
+  }
+}
+
+void _BuildTransformGizmoPrims(const GfVec3d& pivot,
+                               double size,
+                               WolfiHydraTransformGizmoMode mode,
+                               HdRetainedSceneIndex::AddedPrimEntries* entries)
+{
+  entries->clear();
+  if (mode == WolfiHydraTransformGizmoMode::None || size <= 0.0) {
+    return;
+  }
+
+  const GfVec3f center(static_cast<float>(pivot[0]), static_cast<float>(pivot[1]), static_cast<float>(pivot[2]));
+  const float extent = static_cast<float>(size);
+  const GfVec3f xColor(0.95f, 0.20f, 0.18f);
+  const GfVec3f yColor(0.20f, 0.90f, 0.32f);
+  const GfVec3f zColor(0.22f, 0.48f, 0.98f);
+
+  entries->push_back({kTransformGizmoRootPath, TfToken(), _BuildGuideRootDataSource()});
+
+  VtArray<GfVec3f> points;
+  VtArray<int> vertexCounts;
+  VtArray<GfVec3f> colors;
+
+  if (mode == WolfiHydraTransformGizmoMode::Rotate) {
+    points.reserve(291);
+    vertexCounts.reserve(3);
+    colors.reserve(291);
+    _AddRing(&points, &vertexCounts, &colors, center, extent, 0, xColor);
+    _AddRing(&points, &vertexCounts, &colors, center, extent, 1, yColor);
+    _AddRing(&points, &vertexCounts, &colors, center, extent, 2, zColor);
+    entries->push_back(
+        {kTransformGizmoRingsPath,
+         HdPrimTypeTokens->basisCurves,
+         _BuildCurveDataSource(points, vertexCounts, colors, HdPrimvarSchemaTokens->vertex, 3.0f)});
+    return;
+  }
+
+  points.reserve(12);
+  vertexCounts.reserve(6);
+  colors.reserve(12);
+  _AddLine(&points, &vertexCounts, &colors, center, center + GfVec3f(extent, 0.0f, 0.0f), xColor);
+  _AddLine(&points, &vertexCounts, &colors, center, center + GfVec3f(0.0f, extent, 0.0f), yColor);
+  _AddLine(&points, &vertexCounts, &colors, center, center + GfVec3f(0.0f, 0.0f, extent), zColor);
+  if (mode == WolfiHydraTransformGizmoMode::Scale) {
+    const float tick = extent * 0.12f;
+    _AddLine(&points,
+             &vertexCounts,
+             &colors,
+             center + GfVec3f(extent, -tick, 0.0f),
+             center + GfVec3f(extent, tick, 0.0f),
+             xColor);
+    _AddLine(&points,
+             &vertexCounts,
+             &colors,
+             center + GfVec3f(-tick, extent, 0.0f),
+             center + GfVec3f(tick, extent, 0.0f),
+             yColor);
+    _AddLine(&points,
+             &vertexCounts,
+             &colors,
+             center + GfVec3f(-tick, 0.0f, extent),
+             center + GfVec3f(tick, 0.0f, extent),
+             zColor);
+  }
+  entries->push_back(
+      {kTransformGizmoAxesPath,
+       HdPrimTypeTokens->basisCurves,
+       _BuildCurveDataSource(points, vertexCounts, colors, HdPrimvarSchemaTokens->vertex, 3.0f)});
+}
+
+}  // namespace
 
 namespace WolfiHydraEngine_Impl {
 
@@ -340,6 +603,8 @@ void WolfiHydraEngine::_DestroyHydraObjects()
     _terminalSceneIndex = nullptr;
     _cachingSceneIndex = nullptr;
     _appSceneIndices = nullptr;
+    _viewportGuideInserted = false;
+    _transformGizmoInserted = false;
   }
 
   {
@@ -359,6 +624,8 @@ void WolfiHydraEngine::_DestroyHydraObjects()
 
     _taskControllerSceneIndex = TfNullPtr;
   }
+
+  _mergingSceneIndex = nullptr;
 }
 
 WolfiHydraEngine::~WolfiHydraEngine()
@@ -664,6 +931,111 @@ void WolfiHydraEngine::SetRootVisibility(const bool isVisible)
   TF_PY_ALLOW_THREADS_IN_SCOPE();
 
   _rootOverridesSceneIndex->SetRootVisibility(isVisible);
+}
+
+void WolfiHydraEngine::SetViewportGuide(double size, double spacing, bool visible)
+{
+  size = std::max(size, 0.0);
+  spacing = std::max(spacing, 0.0);
+
+  const bool sameShape = std::abs(_viewportGuideSize - size) < kViewportGuideEpsilon &&
+                         std::abs(_viewportGuideSpacing - spacing) < kViewportGuideEpsilon;
+  if (sameShape && _viewportGuideVisible == visible) {
+    return;
+  }
+
+  _viewportGuideSize = size;
+  _viewportGuideSpacing = spacing;
+  _viewportGuideVisible = visible;
+
+  if (!_viewportGuideSceneIndex) {
+    _viewportGuideSceneIndex = HdRetainedSceneIndex::New();
+  }
+
+  _viewportGuideSceneIndex->RemovePrims({HdSceneIndexObserver::RemovedPrimEntry(kViewportGuideRootPath)});
+
+  if (size > 0.0 && spacing > 0.0) {
+    HdRetainedSceneIndex::AddedPrimEntries entries;
+    _BuildGuidePrims(size, spacing, &entries);
+    if (!entries.empty()) {
+      _viewportGuideSceneIndex->AddPrims(entries);
+    }
+  }
+
+  SetViewportGuideVisible(visible);
+}
+
+void WolfiHydraEngine::SetViewportGuideVisible(bool visible)
+{
+  _viewportGuideVisible = visible;
+
+  if (!_mergingSceneIndex || !_viewportGuideSceneIndex) {
+    return;
+  }
+
+  if (visible) {
+    if (!_viewportGuideInserted) {
+      _mergingSceneIndex->InsertInputScenes({{_viewportGuideSceneIndex, kViewportGuideRootPath}});
+      _viewportGuideInserted = true;
+    }
+  }
+  else if (_viewportGuideInserted) {
+    _mergingSceneIndex->RemoveInputScene(_viewportGuideSceneIndex);
+    _viewportGuideInserted = false;
+  }
+}
+
+void WolfiHydraEngine::SetTransformGizmo(const GfVec3d& pivot,
+                                         double size,
+                                         WolfiHydraTransformGizmoMode mode,
+                                         bool visible)
+{
+  size = std::max(size, 0.0);
+  const bool sameShape = (_transformGizmoPivot == pivot) && std::abs(_transformGizmoSize - size) < kViewportGuideEpsilon &&
+                         _transformGizmoMode == mode;
+  if (sameShape && _transformGizmoVisible == visible) {
+    return;
+  }
+
+  _transformGizmoPivot = pivot;
+  _transformGizmoSize = size;
+  _transformGizmoMode = mode;
+  _transformGizmoVisible = visible;
+
+  if (!_transformGizmoSceneIndex) {
+    _transformGizmoSceneIndex = HdRetainedSceneIndex::New();
+  }
+
+  _transformGizmoSceneIndex->RemovePrims({HdSceneIndexObserver::RemovedPrimEntry(kTransformGizmoRootPath)});
+  if (visible && mode != WolfiHydraTransformGizmoMode::None && size > 0.0) {
+    HdRetainedSceneIndex::AddedPrimEntries entries;
+    _BuildTransformGizmoPrims(pivot, size, mode, &entries);
+    if (!entries.empty()) {
+      _transformGizmoSceneIndex->AddPrims(entries);
+    }
+  }
+
+  SetTransformGizmoVisible(visible);
+}
+
+void WolfiHydraEngine::SetTransformGizmoVisible(bool visible)
+{
+  _transformGizmoVisible = visible;
+
+  if (!_mergingSceneIndex || !_transformGizmoSceneIndex) {
+    return;
+  }
+
+  if (visible) {
+    if (!_transformGizmoInserted) {
+      _mergingSceneIndex->InsertInputScenes({{_transformGizmoSceneIndex, kTransformGizmoRootPath}});
+      _transformGizmoInserted = true;
+    }
+  }
+  else if (_transformGizmoInserted) {
+    _mergingSceneIndex->RemoveInputScene(_transformGizmoSceneIndex);
+    _transformGizmoInserted = false;
+  }
 }
 
 //----------------------------------------------------------------------------
@@ -1298,6 +1670,14 @@ bool WolfiHydraEngine::_CreateSceneIndicesAndRenderer(HdRendererPluginHandle con
   _SetRootOverrides(rootOverrides, _rootOverridesSceneIndex);
 
   _mergingSceneIndex->InsertInputScenes({{_usdImagingFinalSceneIndex, SdfPath::AbsoluteRootPath()}});
+  if (_viewportGuideVisible && _viewportGuideSceneIndex) {
+    _mergingSceneIndex->InsertInputScenes({{_viewportGuideSceneIndex, kViewportGuideRootPath}});
+    _viewportGuideInserted = true;
+  }
+  if (_transformGizmoVisible && _transformGizmoSceneIndex) {
+    _mergingSceneIndex->InsertInputScenes({{_transformGizmoSceneIndex, kTransformGizmoRootPath}});
+    _transformGizmoInserted = true;
+  }
 
   {
     TRACE_SCOPE("Task controller scene index");
