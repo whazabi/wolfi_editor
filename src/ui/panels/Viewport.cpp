@@ -3,6 +3,7 @@
 #include "render/VulkanDevice.h"
 #include "render/hydra/HydraEngine.h"
 #include "render/hydra/renderParams.h"
+#include "scene/PlaybackState.h"
 #include "scene/StageLoader.h"
 #include "scene/StageSelection.h"
 
@@ -374,6 +375,9 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
   params.showGuides = true;
   params.highlight = !scene::GetStageSelectedPrimPaths(_stage).empty();
+  if (_playbackState) {
+    params.frame = pxr::UsdTimeCode(_playbackState->GetCurrentFrame());
+  }
   device.GetHgi()->StartFrame();
   _hydraEngine->Render(_stage->GetPseudoRoot(), params);
   device.GetHgi()->EndFrame();

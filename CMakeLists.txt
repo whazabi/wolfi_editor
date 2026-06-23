@@ -132,6 +132,8 @@ add_executable(wolfi-editor
     src/render/hydra/version.h
     src/scene/StageSelection.cpp
     src/scene/StageSelection.h
+    src/scene/PlaybackState.cpp
+    src/scene/PlaybackState.h
     src/scene/StageLoader.cpp
     src/scene/StageLoader.h
     src/ui/View.cpp
@@ -150,6 +152,8 @@ add_executable(wolfi-editor
     src/ui/panels/StageGraphPanel.cpp
     src/ui/panels/MaterialGraphPanel.h
     src/ui/panels/MaterialGraphPanel.cpp
+    src/ui/panels/PlaybackPanel.h
+    src/ui/panels/PlaybackPanel.cpp
     src/ui/button/Button.h
     src/ui/button/Button.cpp
     src/ui/button/DropdownButton.h

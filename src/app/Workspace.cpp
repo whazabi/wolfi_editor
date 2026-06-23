@@ -1,4 +1,5 @@
 #include "Workspace.h"
+#include "scene/PlaybackState.h"
 #include "ui/panels/LogPanel.h"
 #include "ui/panels/PropertiesPanel.h"
 #include "ui/panels/Viewport.h"
@@ -48,7 +49,9 @@ constexpr render::Color kSplitContextMenuTextColor{0.95f, 0.97f, 0.98f, 1.0f};
 void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 {
   _window = window;
+  _playbackState = std::make_shared<scene::PlaybackState>();
   _stage = _CreateDefaultScene();
+  _playbackState->SetStage(_stage);
   _viewStructure = ui::View();
   // Update size of workspace and the layout of the view. Needs to be done everytime the window is resized.
   _UpdateLayout(width, height);
@@ -91,6 +94,10 @@ void Workspace::Render()
   const double now = glfwGetTime();
   const double deltaSeconds = _lastFrameTime > 0.0 ? std::max(0.0, now - _lastFrameTime) : 0.0;
   _lastFrameTime = now;
+
+  if (_playbackState != nullptr) {
+    _playbackState->Tick(deltaSeconds);
+  }
 
   for (ui::Panel* panel : _activePanels) {
     if (panel != nullptr) {
@@ -295,6 +302,7 @@ void Workspace::_ConfigurePanel(ui::Panel& panel)
   if (panel.GetStage() != _stage) {
     panel.SetStage(_stage);
   }
+  panel.SetPlaybackState(_playbackState);
 
   if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
     viewport->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
@@ -557,6 +565,9 @@ bool Workspace::_SplitContextMenuContains(double cursorX, double cursorY) const
 void Workspace::SetStage(pxr::UsdStageRefPtr stage)
 {
   _stage = std::move(stage);
+  if (_playbackState != nullptr) {
+    _playbackState->SetStage(_stage);
+  }
   _RebuildActivePanels();
 }
 

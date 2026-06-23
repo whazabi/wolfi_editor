@@ -7,10 +7,15 @@
 #include <pxr/usd/usd/stage.h>
 
 #include <array>
+#include <memory>
 #include <vector>
 
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
+
+namespace wolfi::scene {
+class PlaybackState;
+}  // namespace wolfi::scene
 
 namespace wolfi::app {
 class Workspace {
@@ -79,6 +84,7 @@ class Workspace {
   double _lastFrameTime = 0.0;
 
   pxr::UsdStageRefPtr _stage;
+  std::shared_ptr<scene::PlaybackState> _playbackState;
   GLFWwindow* _window = nullptr;
 };
 }  // namespace wolfi::app

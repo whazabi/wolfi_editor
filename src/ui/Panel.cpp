@@ -3,6 +3,7 @@
 #include "render/VulkanDevice.h"
 #include "ui/panels/LogPanel.h"
 #include "ui/panels/MaterialGraphPanel.h"
+#include "ui/panels/PlaybackPanel.h"
 #include "ui/panels/PropertiesPanel.h"
 #include "ui/panels/StageGraphPanel.h"
 #include "ui/panels/Viewport.h"
@@ -133,6 +134,7 @@ std::unique_ptr<Panel> Panel::TakeRequestedPanelReplacement()
   }
 
   panel->SetStage(_stage);
+  panel->SetPlaybackState(_playbackState);
   return panel;
 }
 
@@ -197,6 +199,11 @@ VkRect2D Panel::GetScissor() const
 void Panel::SetStage(pxr::UsdStageRefPtr stage)
 {
   _stage = stage;
+}
+
+void Panel::SetPlaybackState(std::shared_ptr<scene::PlaybackState> playbackState)
+{
+  _playbackState = std::move(playbackState);
 }
 
 pxr::UsdStageRefPtr Panel::GetStage() const
@@ -340,6 +347,7 @@ const std::vector<Panel::PanelTypeOption>& Panel::_AvailablePanelTypes()
       {PanelType::Properties, "Properties"},
       {PanelType::StageGraph, "Stage Graph"},
       {PanelType::MaterialGraph, "Material Graph"},
+      {PanelType::Playback, "Playback"},
   };
   return kTypes;
 }
@@ -359,6 +367,8 @@ std::unique_ptr<Panel> Panel::_CreatePanel(PanelType type)
       return std::make_unique<StageGraphPanel>();
     case PanelType::MaterialGraph:
       return std::make_unique<MaterialGraphPanel>();
+    case PanelType::Playback:
+      return std::make_unique<PlaybackPanel>();
   }
 
   return nullptr;

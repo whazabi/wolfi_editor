@@ -4,6 +4,7 @@
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xform.h>
 #include <pxr/usd/usdGeom/xformOp.h>
+#include <pxr/usd/sdf/layer.h>
 
 #include <filesystem>
 
@@ -29,6 +30,41 @@ void ReferencePrimAtPath(const pxr::UsdStageRefPtr& targetStage,
   targetPrim.GetReferences().AddReference(identifier, sourcePath);
 }
 
+bool HasFramesPerSecondOpinion(const pxr::UsdStageRefPtr& stage)
+{
+  return stage && ((stage->GetSessionLayer() && stage->GetSessionLayer()->HasFramesPerSecond()) ||
+                   (stage->GetRootLayer() && stage->GetRootLayer()->HasFramesPerSecond()));
+}
+
+bool HasTimeCodesPerSecondOpinion(const pxr::UsdStageRefPtr& stage)
+{
+  return stage && ((stage->GetSessionLayer() && stage->GetSessionLayer()->HasTimeCodesPerSecond()) ||
+                   (stage->GetRootLayer() && stage->GetRootLayer()->HasTimeCodesPerSecond()));
+}
+
+void CopyTimelineMetadata(const pxr::UsdStageRefPtr& sourceStage, const pxr::UsdStageRefPtr& targetStage)
+{
+  if (!sourceStage || !targetStage) {
+    return;
+  }
+
+  if (sourceStage->HasAuthoredTimeCodeRange()) {
+    targetStage->SetStartTimeCode(sourceStage->GetStartTimeCode());
+    targetStage->SetEndTimeCode(sourceStage->GetEndTimeCode());
+  }
+
+  if (HasFramesPerSecondOpinion(sourceStage)) {
+    targetStage->SetFramesPerSecond(sourceStage->GetFramesPerSecond());
+  }
+  else {
+    targetStage->SetFramesPerSecond(30.0);
+  }
+
+  if (HasTimeCodesPerSecondOpinion(sourceStage)) {
+    targetStage->SetTimeCodesPerSecond(sourceStage->GetTimeCodesPerSecond());
+  }
+}
+
 }  // namespace
 
 pxr::UsdStageRefPtr OpenStageForYUpViewport(const std::string& path)
@@ -43,6 +79,7 @@ pxr::UsdStageRefPtr OpenStageForYUpViewport(const std::string& path)
     return nullptr;
   }
 
+  CopyTimelineMetadata(sourceStage, editorStage);
   pxr::UsdGeomSetStageUpAxis(editorStage, pxr::UsdGeomTokens->y);
 
   const pxr::SdfPath worldPath("/World");

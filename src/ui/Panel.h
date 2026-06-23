@@ -21,9 +21,13 @@ namespace wolfi::render {
 class VulkanDevice;
 }  // namespace wolfi::render
 
+namespace wolfi::scene {
+class PlaybackState;
+}  // namespace wolfi::scene
+
 namespace wolfi::ui {
 
-enum class PanelType { Base, Viewport, Log, Properties, StageGraph, MaterialGraph };
+enum class PanelType { Base, Viewport, Log, Properties, StageGraph, MaterialGraph, Playback };
 
 struct PanelHeader {
   std::string label;
@@ -64,6 +68,7 @@ class Panel {
   [[nodiscard]] VkRect2D GetScissor() const;
 
   virtual void SetStage(pxr::UsdStageRefPtr stage);
+  virtual void SetPlaybackState(std::shared_ptr<scene::PlaybackState> playbackState);
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
   [[nodiscard]] const std::string& GetName() const
   {
@@ -87,6 +92,7 @@ class Panel {
   [[nodiscard]] bool HandleHeaderMouseButton(int button, int action, int mods);
 
   pxr::UsdStageRefPtr _stage;
+  std::shared_ptr<scene::PlaybackState> _playbackState;
   PanelHeader _header;
   VkRect2D _bounds{};
   render::VulkanDevice* _device = nullptr;
