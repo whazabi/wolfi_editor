@@ -41,6 +41,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -137,6 +138,11 @@ constexpr double kPanSensitivity = 0.0025;
 constexpr double kZoomBase = 0.88;
 constexpr double kSelectionDragThreshold = 4.0;
 constexpr double kGizmoHitThreshold = 12.0;
+constexpr double kViewportGuideSize = 500.0;
+constexpr double kViewportGuideSpacing = 1.0;
+constexpr double kTransformRotateDegreesPerPixel = 0.5;
+constexpr double kTransformScalePerPixel = 0.005;
+constexpr double kTransformScreenVectorEpsilon = 4.0;
 constexpr float kControlTextSize = 14.0f;
 constexpr float kNavigationLabelWidth = 82.0f;
 constexpr float kControlGap = 8.0f;
@@ -158,26 +164,6 @@ pxr::GfVec3d ForwardFromAngles(double yaw, double pitch)
   const double cosPitch = std::cos(pitch);
   return Normalized(pxr::GfVec3d(std::sin(yaw) * cosPitch, std::sin(pitch), -std::cos(yaw) * cosPitch),
                     pxr::GfVec3d(0.0, 0.0, -1.0));
-}
-
-double NiceGuideSpacing(double diameter)
-{
-  const double targetCells = 20.0;
-  const double rawSpacing = std::max(diameter / targetCells, 0.01);
-  const double exponent = std::floor(std::log10(rawSpacing));
-  const double magnitude = std::pow(10.0, exponent);
-  const double normalized = rawSpacing / magnitude;
-
-  if (normalized <= 1.0) {
-    return magnitude;
-  }
-  if (normalized <= 2.0) {
-    return 2.0 * magnitude;
-  }
-  if (normalized <= 5.0) {
-    return 5.0 * magnitude;
-  }
-  return 10.0 * magnitude;
 }
 
 bool ContainsButton(const wolfi::ui::Button& button, float x, float y)
@@ -362,6 +348,7 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   _viewMatrix.SetLookAt(_cameraEye, _cameraTarget, _cameraUp);
   _projectionMatrix = _ComputeProjectionMatrix(width, height);
   _hydraEngine->SetCameraState(_viewMatrix, _projectionMatrix);
+  _ApplyPendingTransformDrag();
   _UpdateHydraSelection();
   _UpdateTransformGizmo();
   if (_StageHasSceneLights()) {
@@ -428,6 +415,8 @@ void Viewport::Draw()
   if (_hydraImage == VK_NULL_HANDLE) {
     Panel::Draw(0.0f, 0.0f, width, height, render::Color{0.11f, 0.12f, 0.15f, 1.0f});
   }
+  _DrawTransformGizmoOverlay();
+
   Panel::Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
   Panel::Draw(0.0f, 0.0f, border, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
 
@@ -518,6 +507,7 @@ void Viewport::OnMouseButton(int button, int action, int mods)
       return;
     }
     if (_transformDragActive) {
+      _ApplyPendingTransformDrag();
       _EndTransformDrag();
       return;
     }
@@ -568,7 +558,10 @@ void Viewport::OnMouseButton(int button, int action, int mods)
       return;
     }
 
-    _PickSelectedPrim(_lastCursorX, _lastCursorY, ctrl);
+    const bool hitObject = _PickSelectedPrim(_lastCursorX, _lastCursorY, ctrl);
+    if (hitObject) {
+      _BeginTransformDrag(TransformAxis::Free, _lastCursorX, _lastCursorY);
+    }
     return;
   }
 }
@@ -891,6 +884,32 @@ pxr::GfVec3d Viewport::_ComputePickEye(double x, double y) const
   return _cameraEye + _Right() * (ndcX * _orthoHeight * aspect * 0.5) + _Up() * (ndcY * _orthoHeight * 0.5);
 }
 
+bool Viewport::_IntersectPlane(double x,
+                               double y,
+                               const pxr::GfVec3d& planePoint,
+                               const pxr::GfVec3d& planeNormal,
+                               pxr::GfVec3d* hit) const
+{
+  if (hit == nullptr || planeNormal.GetLength() < 1e-8) {
+    return false;
+  }
+
+  const pxr::GfVec3d eye = _ComputePickEye(x, y);
+  const pxr::GfVec3d ray = _ComputePickRay(x, y);
+  const double denom = ray * planeNormal;
+  if (std::abs(denom) < 1e-8) {
+    return false;
+  }
+
+  const double t = ((planePoint - eye) * planeNormal) / denom;
+  if (t < 0.0) {
+    return false;
+  }
+
+  *hit = eye + ray * t;
+  return true;
+}
+
 void Viewport::_ResetCameraToStage()
 {
   _FrameRange(_ComputeStageRange());
@@ -980,17 +999,7 @@ void Viewport::_UpdateViewportGuide()
     return;
   }
 
-  const pxr::GfRange3d range = _ComputeStageRange();
-  double radius = 5.0;
-  if (!range.IsEmpty()) {
-    const pxr::GfVec3d min = range.GetMin();
-    const pxr::GfVec3d max = range.GetMax();
-    radius = std::max({std::abs(min[0]), std::abs(max[0]), std::abs(min[2]), std::abs(max[2]), 5.0});
-  }
-
-  const double spacing = NiceGuideSpacing(radius * 2.0);
-  const double size = std::ceil(radius / spacing + 2.0) * spacing;
-  _hydraEngine->SetViewportGuide(size, spacing, true);
+  _hydraEngine->SetViewportGuide(kViewportGuideSize, kViewportGuideSpacing, true);
 }
 
 void Viewport::_UpdateTransformGizmo()
@@ -1002,6 +1011,7 @@ void Viewport::_UpdateTransformGizmo()
   const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
   const pxr::GfRange3d range = _ComputeSelectionRange(selectedPaths);
   if (selectedPaths.empty() || range.IsEmpty() || _activeTool == ViewportTool::Select) {
+    _transformGizmoVisible = false;
     _hydraEngine->SetTransformGizmo(pxr::GfVec3d(0.0), 0.0, hydra::WolfiHydraTransformGizmoMode::None, false);
     return;
   }
@@ -1009,7 +1019,120 @@ void Viewport::_UpdateTransformGizmo()
   _transformPivot = range.GetMidpoint();
   const double size = std::max(range.GetSize().GetLength() * 0.35, std::max(_sceneSize * 0.12, 0.75));
   _transformGizmoSize = size;
+  _transformGizmoVisible = true;
   _hydraEngine->SetTransformGizmo(_transformPivot, size, ToHydraGizmoMode(_activeTool), true);
+}
+
+void Viewport::_DrawTransformGizmoOverlay()
+{
+  if (!_transformGizmoVisible || _activeTool == ViewportTool::Select || _transformGizmoSize <= 0.0) {
+    return;
+  }
+
+  const render::Color xColor{0.95f, 0.20f, 0.18f, 0.92f};
+  const render::Color yColor{0.20f, 0.90f, 0.32f, 0.92f};
+  const render::Color zColor{0.22f, 0.48f, 0.98f, 0.92f};
+  const float lineThickness = 3.0f;
+
+  auto drawWorldSegment = [&](const pxr::GfVec3d& a, const pxr::GfVec3d& b, const render::Color& color, float thickness) {
+    pxr::GfVec3d screenA;
+    pxr::GfVec3d screenB;
+    if (_ProjectWorldToScreen(a, &screenA) && _ProjectWorldToScreen(b, &screenB)) {
+      _DrawGizmoScreenSegment(screenA, screenB, color, thickness);
+    }
+  };
+
+  if (_activeTool == ViewportTool::Move || _activeTool == ViewportTool::Scale) {
+    const double extent = _transformGizmoSize;
+    drawWorldSegment(_transformPivot, _transformPivot + pxr::GfVec3d(extent, 0.0, 0.0), xColor, lineThickness);
+    drawWorldSegment(_transformPivot, _transformPivot + pxr::GfVec3d(0.0, extent, 0.0), yColor, lineThickness);
+    drawWorldSegment(_transformPivot, _transformPivot + pxr::GfVec3d(0.0, 0.0, extent), zColor, lineThickness);
+
+    if (_activeTool == ViewportTool::Scale) {
+      const double tick = extent * 0.12;
+      drawWorldSegment(_transformPivot + pxr::GfVec3d(extent, -tick, 0.0),
+                       _transformPivot + pxr::GfVec3d(extent, tick, 0.0),
+                       xColor,
+                       lineThickness);
+      drawWorldSegment(_transformPivot + pxr::GfVec3d(-tick, extent, 0.0),
+                       _transformPivot + pxr::GfVec3d(tick, extent, 0.0),
+                       yColor,
+                       lineThickness);
+      drawWorldSegment(_transformPivot + pxr::GfVec3d(-tick, 0.0, extent),
+                       _transformPivot + pxr::GfVec3d(tick, 0.0, extent),
+                       zColor,
+                       lineThickness);
+    }
+  }
+  else if (_activeTool == ViewportTool::Rotate) {
+    constexpr int kSegments = 96;
+    auto drawRing = [&](int ringAxis, const render::Color& color) {
+      for (int i = 0; i <= kSegments; ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(kSegments) * kPi * 2.0;
+        const double c = std::cos(t) * _transformGizmoSize;
+        const double s = std::sin(t) * _transformGizmoSize;
+        pxr::GfVec3d point = _transformPivot;
+        if (ringAxis == 0) {
+          point += pxr::GfVec3d(0.0, c, s);
+        }
+        else if (ringAxis == 1) {
+          point += pxr::GfVec3d(c, 0.0, s);
+        }
+        else {
+          point += pxr::GfVec3d(c, s, 0.0);
+        }
+
+        pxr::GfVec3d screenPoint;
+        if (!_ProjectWorldToScreen(point, &screenPoint)) {
+          continue;
+        }
+        _DrawGizmoScreenPoint(screenPoint, color, lineThickness);
+      }
+    };
+
+    drawRing(0, xColor);
+    drawRing(1, yColor);
+    drawRing(2, zColor);
+  }
+
+  pxr::GfVec3d pivotScreen;
+  if (_ProjectWorldToScreen(_transformPivot, &pivotScreen)) {
+    _DrawGizmoScreenPoint(pivotScreen, render::Color{1.0f, 1.0f, 1.0f, 0.85f}, 4.0f);
+  }
+}
+
+void Viewport::_DrawGizmoScreenSegment(const pxr::GfVec3d& screenA,
+                                       const pxr::GfVec3d& screenB,
+                                       const render::Color& color,
+                                       float thicknessPixels)
+{
+  const double dx = screenB[0] - screenA[0];
+  const double dy = screenB[1] - screenA[1];
+  const double length = std::sqrt(dx * dx + dy * dy);
+  if (length < 1.0) {
+    _DrawGizmoScreenPoint(screenA, color, thicknessPixels);
+    return;
+  }
+
+  const double spacing = std::max(static_cast<double>(thicknessPixels) * 2.0, 6.0);
+  const int steps = std::clamp(static_cast<int>(std::ceil(length / spacing)), 1, 80);
+  for (int i = 0; i <= steps; ++i) {
+    const double t = static_cast<double>(i) / static_cast<double>(steps);
+    _DrawGizmoScreenPoint(pxr::GfVec3d(screenA[0] + dx * t, screenA[1] + dy * t, screenA[2]), color, thicknessPixels);
+  }
+}
+
+void Viewport::_DrawGizmoScreenPoint(const pxr::GfVec3d& screenPoint, const render::Color& color, float sizePixels)
+{
+  const float scale = std::max(GetContentScale(), 1.0f);
+  const float localX = (static_cast<float>(screenPoint[0]) - static_cast<float>(_bounds.offset.x)) / scale;
+  const float localY = (static_cast<float>(screenPoint[1]) - static_cast<float>(_bounds.offset.y)) / scale;
+  if (localX < 0.0f || localY < 0.0f || localX > GetContentWidth() || localY > GetContentHeight()) {
+    return;
+  }
+
+  const float size = std::max(sizePixels, 1.0f) / scale;
+  Panel::Draw(localX - size * 0.5f, localY - size * 0.5f, size, size, color);
 }
 
 void Viewport::_DrawSelectionBox()
@@ -1143,10 +1266,10 @@ void Viewport::_UpdateHydraSelection()
   }
 }
 
-void Viewport::_PickSelectedPrim(double x, double y, bool toggle)
+bool Viewport::_PickSelectedPrim(double x, double y, bool toggle)
 {
   if (_hydraEngine == nullptr || _stage == nullptr) {
-    return;
+    return false;
   }
 
   const pxr::GfVec3d pickEye = _ComputePickEye(x, y);
@@ -1177,10 +1300,12 @@ void Viewport::_PickSelectedPrim(double x, double y, bool toggle)
     else {
       scene::SetStageSelectedPrimPath(_stage, hitPath);
     }
+    return true;
   }
   else if (!toggle) {
     scene::ClearStageSelectedPrimPath(_stage);
   }
+  return false;
 }
 
 void Viewport::_BoxSelectPrims(double x0, double y0, double x1, double y1, bool additive)
@@ -1253,6 +1378,26 @@ void Viewport::_BeginTransformDrag(TransformAxis axis, double x, double y)
     return;
   }
 
+  const pxr::GfRange3d range = _ComputeSelectionRange(selectedPaths);
+  if (range.IsEmpty()) {
+    return;
+  }
+
+  _transformPivot = range.GetMidpoint();
+  _transformStartPivot = _transformPivot;
+  _transformGizmoSize = std::max(range.GetSize().GetLength() * 0.35, std::max(_sceneSize * 0.12, 0.75));
+  _transformDragPlaneNormal = Normalized(_Forward(), pxr::GfVec3d(0.0, 0.0, 1.0));
+  if (!_IntersectPlane(x, y, _transformStartPivot, _transformDragPlaneNormal, &_transformStartPlaneHit)) {
+    _transformStartPlaneHit = _transformStartPivot;
+  }
+  if (!_ProjectWorldToScreen(_transformStartPivot, &_transformStartPivotScreen)) {
+    _transformStartPivotScreen = pxr::GfVec3d(x, y, 0.0);
+  }
+  _transformStartCursorScreen = pxr::GfVec3d(x, y, 0.0);
+  _transformStartRight = _Right();
+  _transformStartUp = _Up();
+  _transformStartForward = _Forward();
+
   _transformDragEntries.clear();
   pxr::UsdGeomXformCache xformCache(pxr::UsdTimeCode::Default());
   for (const pxr::SdfPath& path : selectedPaths) {
@@ -1273,6 +1418,8 @@ void Viewport::_BeginTransformDrag(TransformAxis axis, double x, double y)
   _activeTransformAxis = axis;
   _transformStartX = x;
   _transformStartY = y;
+  _pendingTransformDelta = pxr::GfMatrix4d(1.0);
+  _hasPendingTransformDelta = false;
   _transformDragActive = true;
 }
 
@@ -1282,74 +1429,141 @@ void Viewport::_UpdateTransformDrag(double x, double y)
     return;
   }
 
-  const pxr::GfVec3d axis = AxisVector(_activeTransformAxis);
-  pxr::GfVec3d pivotScreen;
-  pxr::GfVec3d axisScreen;
-  double scalar = 0.0;
-  if (_ProjectWorldToScreen(_transformPivot, &pivotScreen) &&
-      _ProjectWorldToScreen(_transformPivot + axis * std::max(_transformGizmoSize, 0.001), &axisScreen))
-  {
-    pxr::GfVec3d screenDir = axisScreen - pivotScreen;
-    screenDir[2] = 0.0;
-    const double screenLength = screenDir.GetLength();
-    if (screenLength > 1e-6) {
-      screenDir /= screenLength;
-      const pxr::GfVec3d drag(x - _transformStartX, y - _transformStartY, 0.0);
-      scalar = (drag * screenDir) / screenLength * std::max(_transformGizmoSize, 0.001);
+  pxr::GfMatrix4d delta(1.0);
+
+  if (_activeTool == ViewportTool::Move) {
+    pxr::GfVec3d currentHit;
+    if (_IntersectPlane(x, y, _transformStartPivot, _transformDragPlaneNormal, &currentHit)) {
+      const pxr::GfVec3d planeDelta = currentHit - _transformStartPlaneHit;
+      pxr::GfVec3d translation(0.0);
+      if (_activeTransformAxis == TransformAxis::Free) {
+        translation = planeDelta;
+      }
+      else {
+        const pxr::GfVec3d axis = AxisVector(_activeTransformAxis);
+        translation = axis * (planeDelta * axis);
+      }
+      delta.SetTranslate(translation);
+    }
+  }
+  else if (_activeTool == ViewportTool::Rotate) {
+    if (_activeTransformAxis == TransformAxis::Free) {
+      const double dx = x - _transformStartX;
+      const double dy = y - _transformStartY;
+      const double angleX = dy * kTransformRotateDegreesPerPixel;
+      const double angleY = dx * kTransformRotateDegreesPerPixel;
+
+      pxr::GfMatrix4d pitch(1.0);
+      pxr::GfMatrix4d yaw(1.0);
+      pitch.SetRotate(pxr::GfRotation(_transformStartRight, angleX));
+      yaw.SetRotate(pxr::GfRotation(_transformStartUp, angleY));
+      delta = pitch * yaw;
+    }
+    else {
+      pxr::GfVec3d startVector = _transformStartCursorScreen - _transformStartPivotScreen;
+      pxr::GfVec3d currentVector = pxr::GfVec3d(x, y, 0.0) - _transformStartPivotScreen;
+      startVector[2] = 0.0;
+      currentVector[2] = 0.0;
+
+      double scalar = 0.0;
+      const double startLength = startVector.GetLength();
+      const double currentLength = currentVector.GetLength();
+      if (startLength > kTransformScreenVectorEpsilon && currentLength > kTransformScreenVectorEpsilon) {
+        startVector /= startLength;
+        currentVector /= currentLength;
+        const double cross = startVector[0] * currentVector[1] - startVector[1] * currentVector[0];
+        const double dot = std::clamp(startVector * currentVector, -1.0, 1.0);
+        scalar = std::atan2(cross, dot) / kDegToRad;
+      }
+      else {
+        const pxr::GfVec3d drag(x - _transformStartX, y - _transformStartY, 0.0);
+        scalar = (drag[0] + drag[1]) * 0.5 * kTransformRotateDegreesPerPixel;
+      }
+      delta.SetRotate(pxr::GfRotation(AxisVector(_activeTransformAxis), scalar));
+    }
+  }
+  else if (_activeTool == ViewportTool::Scale) {
+    const pxr::GfVec3d drag(x - _transformStartX, y - _transformStartY, 0.0);
+    double scalar = 0.0;
+    if (_activeTransformAxis == TransformAxis::Free) {
+      scalar = (drag[0] - drag[1]) * 0.5 * kTransformScalePerPixel;
+    }
+    else {
+      pxr::GfVec3d axisScreen;
+      pxr::GfVec3d screenDir;
+      if (_ProjectWorldToScreen(
+              _transformStartPivot + AxisVector(_activeTransformAxis) * std::max(_transformGizmoSize, 0.001), &axisScreen))
+      {
+        screenDir = axisScreen - _transformStartPivotScreen;
+        screenDir[2] = 0.0;
+      }
+
+      const double screenLength = screenDir.GetLength();
+      if (screenLength > kTransformScreenVectorEpsilon) {
+        screenDir /= screenLength;
+        scalar = (drag * screenDir) * kTransformScalePerPixel;
+      }
+      else {
+        scalar = (drag[0] + drag[1]) * 0.5 * kTransformScalePerPixel;
+      }
+    }
+
+    const double factor = std::max(0.05, 1.0 + scalar);
+    if (_activeTransformAxis == TransformAxis::Free) {
+      delta.SetScale(pxr::GfVec3d(factor, factor, factor));
+    }
+    else {
+      pxr::GfVec3d scale(1.0, 1.0, 1.0);
+      if (_activeTransformAxis == TransformAxis::X) {
+        scale[0] = factor;
+      }
+      else if (_activeTransformAxis == TransformAxis::Y) {
+        scale[1] = factor;
+      }
+      else if (_activeTransformAxis == TransformAxis::Z) {
+        scale[2] = factor;
+      }
+      delta.SetScale(scale);
     }
   }
 
-  if (_activeTool == ViewportTool::Rotate) {
-    scalar = ((x - _transformStartX) + (y - _transformStartY)) * 0.5;
-  }
-
-  _ApplyTransformDrag(scalar);
+  _pendingTransformDelta = delta;
+  _hasPendingTransformDelta = true;
 }
 
 void Viewport::_EndTransformDrag()
 {
+  _hasPendingTransformDelta = false;
+  _pendingTransformDelta = pxr::GfMatrix4d(1.0);
   _transformDragActive = false;
   _activeTransformAxis = TransformAxis::None;
   _transformDragEntries.clear();
 }
 
-void Viewport::_ApplyTransformDrag(double scalar)
+void Viewport::_ApplyPendingTransformDrag()
+{
+  if (!_transformDragActive || !_hasPendingTransformDelta) {
+    return;
+  }
+
+  _ApplyTransformDrag(_pendingTransformDelta);
+  _hasPendingTransformDelta = false;
+}
+
+void Viewport::_ApplyTransformDrag(const pxr::GfMatrix4d& delta)
 {
   if (_stage == nullptr || _activeTransformAxis == TransformAxis::None) {
     return;
   }
 
-  const pxr::GfVec3d axis = AxisVector(_activeTransformAxis);
-  pxr::GfMatrix4d delta(1.0);
-
-  if (_activeTool == ViewportTool::Move) {
-    delta.SetTranslate(axis * scalar);
-  }
-  else if (_activeTool == ViewportTool::Rotate) {
-    delta.SetRotate(pxr::GfRotation(axis, scalar));
-  }
-  else if (_activeTool == ViewportTool::Scale) {
-    const double factor = std::max(0.05, 1.0 + scalar / std::max(_transformGizmoSize, 0.001));
-    pxr::GfVec3d scale(1.0, 1.0, 1.0);
-    if (_activeTransformAxis == TransformAxis::X) {
-      scale[0] = factor;
-    }
-    else if (_activeTransformAxis == TransformAxis::Y) {
-      scale[1] = factor;
-    }
-    else if (_activeTransformAxis == TransformAxis::Z) {
-      scale[2] = factor;
-    }
-    delta.SetScale(scale);
-  }
-  else {
+  if (_activeTool != ViewportTool::Move && _activeTool != ViewportTool::Rotate && _activeTool != ViewportTool::Scale) {
     return;
   }
 
   pxr::GfMatrix4d toPivot(1.0);
   pxr::GfMatrix4d fromPivot(1.0);
-  toPivot.SetTranslate(-_transformPivot);
-  fromPivot.SetTranslate(_transformPivot);
+  toPivot.SetTranslate(-_transformStartPivot);
+  fromPivot.SetTranslate(_transformStartPivot);
 
   for (const TransformDragEntry& entry : _transformDragEntries) {
     pxr::GfMatrix4d desiredWorld = entry.localToWorld;

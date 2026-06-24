@@ -25,7 +25,7 @@ namespace wolfi::ui {
 
 enum class ViewportNavigationMode { Editor, Ego };
 enum class ViewportTool { Select, Move, Rotate, Scale };
-enum class TransformAxis { None, X, Y, Z };
+enum class TransformAxis { None, Free, X, Y, Z };
 
 class Viewport : public Panel {
  public:
@@ -74,6 +74,11 @@ class Viewport : public Panel {
   [[nodiscard]] pxr::GfVec3d _ComputePickRay(double x, double y) const;
   [[nodiscard]] pxr::GfVec3d _ComputePickEye(double x, double y) const;
   [[nodiscard]] bool _ProjectWorldToScreen(const pxr::GfVec3d& point, pxr::GfVec3d* screen) const;
+  [[nodiscard]] bool _IntersectPlane(double x,
+                                     double y,
+                                     const pxr::GfVec3d& planePoint,
+                                     const pxr::GfVec3d& planeNormal,
+                                     pxr::GfVec3d* hit) const;
   [[nodiscard]] TransformAxis _PickTransformAxis(double x, double y) const;
   [[nodiscard]] pxr::GfRange3d _ComputeSelectionRange(const pxr::SdfPathVector& paths) const;
   void _ApplyFallbackLighting();
@@ -87,6 +92,12 @@ class Viewport : public Panel {
   void _ResetCameraToStage();
   void _UpdateViewportGuide();
   void _UpdateTransformGizmo();
+  void _DrawTransformGizmoOverlay();
+  void _DrawGizmoScreenSegment(const pxr::GfVec3d& screenA,
+                               const pxr::GfVec3d& screenB,
+                               const render::Color& color,
+                               float thicknessPixels);
+  void _DrawGizmoScreenPoint(const pxr::GfVec3d& screenPoint, const render::Color& color, float sizePixels);
   void _DrawSelectionBox();
   void _FrameRange(const pxr::GfRange3d& range);
   void _SetOrbitView(const pxr::GfVec3d& directionFromPivot, const pxr::GfVec3d& up);
@@ -97,14 +108,15 @@ class Viewport : public Panel {
   void _ApplyEgoMouseLook(double dx, double dy);
   void _SetCursorCaptured(bool captured);
   void _UpdateHydraSelection();
-  void _PickSelectedPrim(double x, double y, bool toggle);
+  bool _PickSelectedPrim(double x, double y, bool toggle);
   void _BoxSelectPrims(double x0, double y0, double x1, double y1, bool additive);
   void _BeginSelectionDrag(double x, double y, bool additive);
   void _FinishSelectionDrag(double x, double y);
   void _BeginTransformDrag(TransformAxis axis, double x, double y);
   void _UpdateTransformDrag(double x, double y);
   void _EndTransformDrag();
-  void _ApplyTransformDrag(double scalar);
+  void _ApplyPendingTransformDrag();
+  void _ApplyTransformDrag(const pxr::GfMatrix4d& delta);
   void _AuthorLocalTransform(const pxr::SdfPath& path, const pxr::GfMatrix4d& localTransform);
   void _SelectNavigationMode(ViewportNavigationMode mode);
 
@@ -125,8 +137,17 @@ class Viewport : public Panel {
   pxr::GfVec3d _orbitPivot{0.0, 0.0, 0.0};
   pxr::GfMatrix4d _viewMatrix{1.0};
   pxr::GfMatrix4d _projectionMatrix{1.0};
+  pxr::GfMatrix4d _pendingTransformDelta{1.0};
   pxr::SdfPathVector _lastHydraSelectedPaths;
   pxr::GfVec3d _transformPivot{0.0, 0.0, 0.0};
+  pxr::GfVec3d _transformStartPivot{0.0, 0.0, 0.0};
+  pxr::GfVec3d _transformDragPlaneNormal{0.0, 0.0, 1.0};
+  pxr::GfVec3d _transformStartPlaneHit{0.0, 0.0, 0.0};
+  pxr::GfVec3d _transformStartPivotScreen{0.0, 0.0, 0.0};
+  pxr::GfVec3d _transformStartCursorScreen{0.0, 0.0, 0.0};
+  pxr::GfVec3d _transformStartRight{1.0, 0.0, 0.0};
+  pxr::GfVec3d _transformStartUp{0.0, 1.0, 0.0};
+  pxr::GfVec3d _transformStartForward{0.0, 0.0, -1.0};
   std::vector<TransformDragEntry> _transformDragEntries;
   std::array<bool, GLFW_KEY_LAST + 1> _keyDown{};
   VkDescriptorSet _hydraDescriptorSet = VK_NULL_HANDLE;
@@ -157,6 +178,8 @@ class Viewport : public Panel {
   bool _selectionDragMoved = false;
   bool _selectionDragAdditive = false;
   bool _transformDragActive = false;
+  bool _transformGizmoVisible = false;
+  bool _hasPendingTransformDelta = false;
 };
 
 }  // namespace wolfi::ui

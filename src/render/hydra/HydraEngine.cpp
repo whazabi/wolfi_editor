@@ -79,6 +79,7 @@ TF_DEFINE_ENV_SETTING(WOLFIHYDRA_ENGINE_ENABLE_SCENE_INDEX_INPUT_ARGS,
 namespace {
 
 constexpr double kViewportGuideEpsilon = 1e-6;
+constexpr int kViewportGuideMaxHalfSteps = 1000;
 const SdfPath kViewportGuideRootPath("/__WolfiViewportGuide");
 const SdfPath kViewportGuideGridPath("/__WolfiViewportGuide/Grid");
 const SdfPath kViewportGuideAxesPath("/__WolfiViewportGuide/Axes");
@@ -164,7 +165,7 @@ void _BuildGuidePrims(double size, double spacing, HdRetainedSceneIndex::AddedPr
     return;
   }
 
-  const int halfSteps = std::clamp(static_cast<int>(std::ceil(size / spacing)), 1, 200);
+  const int halfSteps = std::clamp(static_cast<int>(std::ceil(size / spacing)), 1, kViewportGuideMaxHalfSteps);
   const float extent = static_cast<float>(static_cast<double>(halfSteps) * spacing);
 
   VtArray<GfVec3f> gridPoints;
