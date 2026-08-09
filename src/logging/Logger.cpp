@@ -46,7 +46,7 @@ void Logger::Log(std::string_view message)
 
 std::filesystem::path Logger::LogFilePath()
 {
-  return std::filesystem::current_path() / "wolfikano.log";
+  return std::filesystem::current_path() / "/tmp/wolfikano.log";
 }
 
 }  // namespace wolfi::logging

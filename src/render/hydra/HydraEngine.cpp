@@ -12,9 +12,9 @@
 #include "pxr/usd/usdRender/settings.h"
 #include "pxr/usd/usdRender/tokens.h"
 
-#include "pxr/imaging/hd/cachingSceneIndex.h"
 #include "pxr/imaging/hd/basisCurvesSchema.h"
 #include "pxr/imaging/hd/basisCurvesTopologySchema.h"
+#include "pxr/imaging/hd/cachingSceneIndex.h"
 #include "pxr/imaging/hd/dataSourceTypeDefs.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/legacyRenderControlInterface.h"
@@ -87,8 +87,7 @@ const SdfPath kTransformGizmoRootPath("/__WolfiTransformGizmo");
 const SdfPath kTransformGizmoAxesPath("/__WolfiTransformGizmo/Axes");
 const SdfPath kTransformGizmoRingsPath("/__WolfiTransformGizmo/Rings");
 
-template<typename T>
-typename HdRetainedTypedSampledDataSource<T>::Handle _Retained(const T& value)
+template<typename T> typename HdRetainedTypedSampledDataSource<T>::Handle _Retained(const T& value)
 {
   return HdRetainedTypedSampledDataSource<T>::New(value);
 }
@@ -112,12 +111,11 @@ HdContainerDataSourceHandle _BuildCurveDataSource(const VtArray<GfVec3f>& points
                                                   const TfToken& displayColorInterpolation,
                                                   float width)
 {
-  HdContainerDataSourceHandle topology =
-      HdBasisCurvesTopologySchema::Builder()
-          .SetCurveVertexCounts(_Retained(vertexCounts))
-          .SetType(_Retained(HdTokens->linear))
-          .SetWrap(_Retained(HdTokens->nonperiodic))
-          .Build();
+  HdContainerDataSourceHandle topology = HdBasisCurvesTopologySchema::Builder()
+                                             .SetCurveVertexCounts(_Retained(vertexCounts))
+                                             .SetType(_Retained(HdTokens->linear))
+                                             .SetWrap(_Retained(HdTokens->nonperiodic))
+                                             .Build();
 
   HdContainerDataSourceHandle curves = HdBasisCurvesSchema::Builder().SetTopology(topology).Build();
 
@@ -150,10 +148,7 @@ HdContainerDataSourceHandle _BuildGuideRootDataSource()
 {
   return HdRetainedContainerDataSource::New(
       HdXformSchema::GetSchemaToken(),
-      HdXformSchema::Builder()
-          .SetMatrix(_Retained(GfMatrix4d(1.0)))
-          .SetResetXformStack(_Retained(false))
-          .Build(),
+      HdXformSchema::Builder().SetMatrix(_Retained(GfMatrix4d(1.0))).SetResetXformStack(_Retained(false)).Build(),
       HdVisibilitySchema::GetSchemaToken(),
       HdVisibilitySchema::Builder().SetVisibility(_Retained(true)).Build());
 }
@@ -286,10 +281,9 @@ void _BuildTransformGizmoPrims(const GfVec3d& pivot,
     _AddRing(&points, &vertexCounts, &colors, center, extent, 0, xColor);
     _AddRing(&points, &vertexCounts, &colors, center, extent, 1, yColor);
     _AddRing(&points, &vertexCounts, &colors, center, extent, 2, zColor);
-    entries->push_back(
-        {kTransformGizmoRingsPath,
-         HdPrimTypeTokens->basisCurves,
-         _BuildCurveDataSource(points, vertexCounts, colors, HdPrimvarSchemaTokens->vertex, 3.0f)});
+    entries->push_back({kTransformGizmoRingsPath,
+                        HdPrimTypeTokens->basisCurves,
+                        _BuildCurveDataSource(points, vertexCounts, colors, HdPrimvarSchemaTokens->vertex, 3.0f)});
     return;
   }
 
@@ -320,10 +314,9 @@ void _BuildTransformGizmoPrims(const GfVec3d& pivot,
              center + GfVec3f(tick, 0.0f, extent),
              zColor);
   }
-  entries->push_back(
-      {kTransformGizmoAxesPath,
-       HdPrimTypeTokens->basisCurves,
-       _BuildCurveDataSource(points, vertexCounts, colors, HdPrimvarSchemaTokens->vertex, 3.0f)});
+  entries->push_back({kTransformGizmoAxesPath,
+                      HdPrimTypeTokens->basisCurves,
+                      _BuildCurveDataSource(points, vertexCounts, colors, HdPrimvarSchemaTokens->vertex, 3.0f)});
 }
 
 }  // namespace
@@ -992,8 +985,8 @@ void WolfiHydraEngine::SetTransformGizmo(const GfVec3d& pivot,
                                          bool visible)
 {
   size = std::max(size, 0.0);
-  const bool sameShape = (_transformGizmoPivot == pivot) && std::abs(_transformGizmoSize - size) < kViewportGuideEpsilon &&
-                         _transformGizmoMode == mode;
+  const bool sameShape = (_transformGizmoPivot == pivot) &&
+                         std::abs(_transformGizmoSize - size) < kViewportGuideEpsilon && _transformGizmoMode == mode;
   if (sameShape && _transformGizmoVisible == visible) {
     return;
   }
@@ -2303,7 +2296,7 @@ void WolfiHydraEngine::_PreSetTime(const WolfiHydraRenderParams& params)
 
   // The UsdImagingStageSceneIndex has no complexity opinion.
   // We force the value here upon all prims.
-  _displayStyleSceneIndex->SetRefineLevel({true, refineLevel});
+  _displayStyleSceneIndex->SetRefineLevelFallback(refineLevel);
 
   _ScopedHydraNoticeBatch noticeBatch(_postInstancingNoticeBatchingSceneIndex);
 
