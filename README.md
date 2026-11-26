@@ -3,7 +3,7 @@ Vulkan based desktop UI for WolfKano - a Hydra-based renderer- for previewing US
 
 ## Build
 
-The project expects CMake, GLFW, GLM, and OpenUSD libraries to be resolvable by CMake.
+The editor requires OpenUSD 26.08 or newer with imaging and Vulkan support. CMake also needs to find GLFW and GLM.
 
 ### Convenience wrappers
 
@@ -11,14 +11,18 @@ This repo includes a `make.ps1` and GNU `Makefile` inspired by the build structu
 
 - Windows PowerShell:
   - `.\make.ps1`
+  - `.\make.ps1 -Jobs 4`
   - `.\make.ps1 release`
   - `.\make.ps1 run`
   - `.\make.ps1 configure -Generator vs`
   - `.\make.ps1 info`
 - GNU Make:
   - `make`
+  - `make JOBS=4` or `make -j4`
   - `make release`
   - `make run`
+
+The job limit applies to both the editor build and vcpkg dependency builds during configuration. If both `JOBS` and `-j` are supplied to GNU Make, `JOBS` sets the CMake and vcpkg limit.
 
 ### Windows note
 

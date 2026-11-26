@@ -15,6 +15,7 @@
 #include "pxr/imaging/hd/mergingSceneIndex.h"
 #include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
 #include "pxr/imaging/hd/pluginRendererUniqueHandle.h"
+#include "pxr/imaging/hd/rendererCreateArgsSchema.h"
 #include "pxr/imaging/hd/rprimCollection.h"
 #include "pxr/imaging/hd/retainedSceneIndex.h"
 #include "pxr/imaging/hd/sceneIndex.h"
@@ -41,8 +42,7 @@
 #include "pxr/usd/usd/timeCode.h"
 #include "pxr/usdImaging/usdImaging/delegate.h"
 #include "pxr/usdImaging/usdImaging/rootOverridesSceneIndex.h"
-#include "pxr/usdImaging/usdImaging/selectionSceneIndex.h"
-#include "pxr/usdImaging/usdImaging/stageSceneIndex.h"
+#include "pxr/usdImaging/usdImaging/sceneIndex.h"
 
 #include "pxr/base/gf/frustum.h"
 #include "pxr/base/gf/matrix4d.h"
@@ -69,8 +69,7 @@ using pxr::HdsiSceneGlobalsSceneIndexRefPtr;
 using pxr::HdxTaskControllerSceneIndexRefPtr;
 using pxr::UsdImagingDelegate;
 using pxr::UsdImagingRootOverridesSceneIndexRefPtr;
-using pxr::UsdImagingSelectionSceneIndexRefPtr;
-using pxr::UsdImagingStageSceneIndexRefPtr;
+using pxr::UsdImagingSceneIndexRefPtr;
 using pxr::UsdPrim;
 using pxr::UsdStage;
 
@@ -743,8 +742,8 @@ class WolfiHydraEngine {
   WOLFIHYDRA_API
   HdSelectionSharedPtr _GetSelection() const;
 
-  // Create UsdImagingStageSceneIndex and subsequent scene indices.
-  void _CreateUsdImagingSceneIndices(HdContainerDataSourceHandle const& inputArgs);
+  // Create the USD imaging scene index and its display style overrides.
+  void _CreateUsdImagingSceneIndices(HdContainerDataSourceHandle const& sceneIndexCreateArgs);
 
  protected:
   // Note that any of the fields below might become private
@@ -788,21 +787,19 @@ class WolfiHydraEngine {
   WolfiHydraEngine_Impl::_AppSceneIndicesSharedPtr _appSceneIndices;
 
   bool _CreateSceneIndicesAndRenderer(HdRendererPluginHandle const& plugin,
-                                      HdContainerDataSourceHandle const& sceneIndexInputArgs);
+                                      HdRendererCreateArgsSchema const& rendererCreateArgs,
+                                      HdContainerDataSourceHandle const& sceneIndexCreateArgs);
 
   void _DestroyHydraObjects();
 
   SdfPath _GetInstancerForPrim(const SdfPath& sceneIndexPath) const;
 
-  UsdImagingStageSceneIndexRefPtr _stageSceneIndex;
-  HdNoticeBatchingSceneIndexRefPtr _postInstancingNoticeBatchingSceneIndex;
-  UsdImagingSelectionSceneIndexRefPtr _selectionSceneIndex;
+  UsdImagingSceneIndexRefPtr _usdImagingSceneIndex;
   UsdImagingRootOverridesSceneIndexRefPtr _rootOverridesSceneIndex;
   HdsiLegacyDisplayStyleOverrideSceneIndexRefPtr _displayStyleSceneIndex;
   HdsiPrimTypeAndPathPruningSceneIndexRefPtr _lightPruningSceneIndex;
   // State of the _lightPruningSceneIndex.
   bool _lightPruningSceneIndexEnableSceneLights;
-  HdSceneIndexBaseRefPtr _usdImagingFinalSceneIndex;
   HdRetainedSceneIndexRefPtr _viewportGuideSceneIndex;
   bool _viewportGuideVisible = false;
   bool _viewportGuideInserted = false;

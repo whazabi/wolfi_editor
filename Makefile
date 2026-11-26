@@ -7,6 +7,10 @@ PRESET ?=
 WOLFI_GUI_WHAZABI_RENDERER_ROOT ?= /opt/whazabi_renderer
 WOLFI_GUI_HDWOLFI_PLUGIN_ROOT ?= /opt/whazabi_renderer/build/lib/usd/hdWolfi
 
+# GNU Make exposes the numeric -j option in MAKEFLAGS when recipes run.
+JOBS ?= $(patsubst -j%,%,$(filter-out -j,$(filter -j%,$(MAKEFLAGS))))
+VCPKG_JOB_ENV = $(if $(strip $(JOBS)),VCPKG_MAX_CONCURRENCY="$(strip $(JOBS))")
+
 ifeq ($(OS),Windows_NT)
 EXE_EXT := .exe
 else
@@ -15,8 +19,10 @@ endif
 
 ifeq ($(strip $(PRESET)),)
 CONFIGURE_BUILD_DIR := $(BUILD_DIR)
+BUILD_JOBS = $(or $(strip $(JOBS)),$(CORES))
 else
 CONFIGURE_BUILD_DIR := $(BUILD_DIR)/$(PRESET)
+BUILD_JOBS = $(strip $(JOBS))
 endif
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Unknown)
@@ -58,6 +64,7 @@ help:
 	@echo "  BUILD_DIR=<dir>"
 	@echo "  GENERATOR=Ninja|Unix Makefiles"
 	@echo "  PRESET=<name>"
+	@echo "  JOBS=<number> (also accepts make -j<number>, limits the build and vcpkg)"
 	@echo "  VCPKG_ROOT=/path/to/vcpkg"
 	@echo "  WOLFI_GUI_WHAZABI_RENDERER_ROOT=/path/to/whazabi_renderer"
 	@echo "  WOLFI_GUI_HDWOLFI_PLUGIN_ROOT=/path/to/hdWolfi"
@@ -68,6 +75,7 @@ info:
 	@echo "PRESET=$(PRESET)"
 	@echo "GENERATOR=$(GENERATOR)"
 	@echo "CORES=$(CORES)"
+	@echo "JOBS=$(BUILD_JOBS)"
 	@echo "UNAME_S=$(UNAME_S)"
 	@echo "VCPKG_ROOT=$(VCPKG_ROOT)"
 	@echo "TOOLCHAIN_FILE=$(TOOLCHAIN_FILE)"
@@ -82,7 +90,7 @@ check-deps:
 configure: check-deps
 ifeq ($(strip $(PRESET)),)
 	@echo "Configuring with generator $(GENERATOR)..."
-	cmake -S . -B $(BUILD_DIR) \
+	$(VCPKG_JOB_ENV) cmake -S . -B $(BUILD_DIR) \
 		-G "$(GENERATOR)" \
 		$(if $(TOOLCHAIN_FILE),-DCMAKE_TOOLCHAIN_FILE="$(TOOLCHAIN_FILE)") \
 		-DCMAKE_BUILD_TYPE=$(CONFIG) \
@@ -91,23 +99,24 @@ ifeq ($(strip $(PRESET)),)
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 else
 	@echo "Configuring preset $(PRESET)..."
-	cmake --preset $(PRESET)
+	$(VCPKG_JOB_ENV) cmake --preset $(PRESET)
 endif
 
 build: configure
 ifeq ($(strip $(PRESET)),)
-	@echo "Building with $(CORES) parallel jobs..."
-	cmake --build $(BUILD_DIR) -j$(CORES)
+	@echo "Building with $(BUILD_JOBS) parallel jobs..."
+	$(VCPKG_JOB_ENV) cmake --build $(BUILD_DIR) --parallel $(BUILD_JOBS)
 else
 	@echo "Building preset $(PRESET)..."
-	cmake --build --preset $(PRESET)
+	$(VCPKG_JOB_ENV) cmake --build --preset $(PRESET) $(if $(BUILD_JOBS),--parallel $(BUILD_JOBS))
 endif
 
 clean:
 	@echo "Cleaning $(BUILD_DIR)..."
 	rm -rf $(BUILD_DIR)
 
-rebuild: clean build
+rebuild: clean
+	@$(MAKE) build
 
 debug:
 	@$(MAKE) CONFIG=Debug build

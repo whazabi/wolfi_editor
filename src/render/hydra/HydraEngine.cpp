@@ -2,10 +2,7 @@
 
 #include "pxr/usdImaging/usdImaging/delegate.h"
 #include "pxr/usdImaging/usdImaging/rootOverridesSceneIndex.h"
-#include "pxr/usdImaging/usdImaging/sceneIndices.h"
-#include "pxr/usdImaging/usdImaging/selectionSceneIndex.h"
-#include "pxr/usdImaging/usdImaging/stageSceneIndex.h"
-#include "pxr/usdImaging/usdImaging/usdSceneIndexInputArgsSchema.h"
+#include "pxr/usdImaging/usdImaging/sceneIndexCreateArgsSchema.h"
 
 #include "pxr/usd/usdGeom/camera.h"
 #include "pxr/usd/usdGeom/tokens.h"
@@ -27,7 +24,6 @@
 #include "pxr/imaging/hd/primvarsSchema.h"
 #include "pxr/imaging/hd/purposeSchema.h"
 #include "pxr/imaging/hd/renderBuffer.h"
-#include "pxr/imaging/hd/renderDelegateInfo.h"
 #include "pxr/imaging/hd/renderer.h"
 #include "pxr/imaging/hd/rendererCreateArgsSchema.h"
 #include "pxr/imaging/hd/rendererPlugin.h"
@@ -70,11 +66,6 @@
 namespace wolfi::hydra {
 
 TF_DEFINE_ENV_SETTING(WOLFIHYDRA_ENGINE_ENABLE_CACHING_SCENE_INDEX, false, "Use caching scene index");
-
-TF_DEFINE_ENV_SETTING(WOLFIHYDRA_ENGINE_ENABLE_SCENE_INDEX_INPUT_ARGS,
-                      false,
-                      "Use HdRendererPlugin::GetSceneIndexInputArgs to configure scene indices. "
-                      "Requires a renderer such as Storm to implement the new API.");
 
 namespace {
 
@@ -446,13 +437,6 @@ bool _IsEnabledTerminalCachingSceneIndex()
   return result;
 }
 
-bool _IsEnabledSceneIndexInputArgs()
-{
-  static bool result = TfGetEnvSetting(WOLFIHYDRA_ENGINE_ENABLE_SCENE_INDEX_INPUT_ARGS);
-
-  return result;
-}
-
 // Convert WolfiHydraCullStyle to a HdCullStyleTokens value.
 static TfToken _CullStyleEnumToToken(WolfiHydraCullStyle cullStyle)
 {
@@ -604,13 +588,10 @@ void WolfiHydraEngine::_DestroyHydraObjects()
   {
     TRACE_SCOPE("Destroy UsdImaging scene indices");
 
-    _usdImagingFinalSceneIndex = nullptr;
     _displayStyleSceneIndex = nullptr;
-    _selectionSceneIndex = nullptr;
-    _postInstancingNoticeBatchingSceneIndex = nullptr;
     _rootOverridesSceneIndex = nullptr;
     _lightPruningSceneIndex = nullptr;
-    _stageSceneIndex = nullptr;
+    _usdImagingSceneIndex = nullptr;
   }
 
   {
@@ -652,7 +633,7 @@ void WolfiHydraEngine::PrepareBatch(const UsdPrim& root, const WolfiHydraRenderP
   {
     _PreSetTime(params);
     // SetTime will only react if time actually changes.
-    _stageSceneIndex->SetTime(params.frame);
+    _usdImagingSceneIndex->SetTime(params.frame);
     _SetSceneGlobalsCurrentFrame(params.frame);
     _PostSetTime(params);
   }
@@ -685,7 +666,7 @@ void WolfiHydraEngine::PrepareBatch(const UsdPrim& root, const WolfiHydraRenderP
   // to avoid extra unforced rounds of invalidation after population.
   if (!_isPopulated) {
     auto stage = root.GetStage();
-    _ScopedHydraNoticeBatch noticeBatch(_postInstancingNoticeBatchingSceneIndex);
+    _ScopedHydraNoticeBatch noticeBatch(_usdImagingSceneIndex->GetPostInstancingNoticeBatchingSceneIndex());
 
     // Set timeCodesPerSecond in HdsiSceneGlobalsSceneIndex.
     if (_appSceneIndices) {
@@ -698,8 +679,8 @@ void WolfiHydraEngine::PrepareBatch(const UsdPrim& root, const WolfiHydraRenderP
 
     // XXX(USD-7115): Add invis overrides from _invisedPrimPaths.
 
-    TF_VERIFY(_stageSceneIndex);
-    _stageSceneIndex->SetStage(stage);
+    TF_VERIFY(_usdImagingSceneIndex);
+    _usdImagingSceneIndex->SetStage(stage);
 
     _isPopulated = true;
   }
@@ -1212,10 +1193,10 @@ void WolfiHydraEngine::SetSelected(SdfPathVector const& paths)
 
   TF_PY_ALLOW_THREADS_IN_SCOPE();
 
-  _selectionSceneIndex->ClearSelection();
+  _usdImagingSceneIndex->ClearSelection();
 
   for (const SdfPath& path : paths) {
-    _selectionSceneIndex->AddSelection(path);
+    _usdImagingSceneIndex->AddSelection(path);
   }
   return;
 }
@@ -1228,7 +1209,7 @@ void WolfiHydraEngine::ClearSelected()
 
   TF_PY_ALLOW_THREADS_IN_SCOPE();
 
-  _selectionSceneIndex->ClearSelection();
+  _usdImagingSceneIndex->ClearSelection();
   return;
 }
 
@@ -1249,7 +1230,7 @@ void WolfiHydraEngine::AddSelected(SdfPath const& path, int instanceIndex)
 
   TF_PY_ALLOW_THREADS_IN_SCOPE();
 
-  _selectionSceneIndex->AddSelection(path);
+  _usdImagingSceneIndex->AddSelection(path);
   return;
 }
 
@@ -1552,19 +1533,19 @@ bool WolfiHydraEngine::SetRendererPlugin(TfToken const& id)
 
   HdRendererPluginRegistry& registry = HdRendererPluginRegistry::GetInstance();
 
-  HdRendererCreateArgs rendererCreateArgs;
-  rendererCreateArgs.gpuEnabled = _gpuEnabled;
-  rendererCreateArgs.hgi = _hgiDriver.driver.GetWithDefault<Hgi*>(_hgi.get());
-
-  HdContainerDataSourceHandle const rendererCreateArgsDataSource =
+  const HdRendererCreateArgsSchema rendererCreateArgs(
       HdRendererCreateArgsSchema::Builder()
           .SetGpuEnabled(HdRetainedTypedSampledDataSource<bool>::New(_gpuEnabled))
           .SetDrivers(HdRetainedContainerDataSource::New(
               HdRendererCreateArgsSchemaTokens->hgi,
               HdRetainedTypedSampledDataSource<Hgi*>::New(_hgiDriver.driver.GetWithDefault<Hgi*>(nullptr))))
-          .Build();
+          .Build());
 
   const TfToken resolvedId = id.IsEmpty() ? registry.GetDefaultPluginId(rendererCreateArgs) : id;
+
+  if (_renderer && _renderer.GetPluginId() == resolvedId) {
+    return true;
+  }
 
   HdRendererPluginHandle const plugin = registry.GetOrCreateRendererPlugin(resolvedId);
   if (!plugin) {
@@ -1573,32 +1554,29 @@ bool WolfiHydraEngine::SetRendererPlugin(TfToken const& id)
   }
 
   std::string errorStr;
-  if (!plugin->IsSupported(rendererCreateArgsDataSource, &errorStr)) {
+  if (!plugin->IsSupported(rendererCreateArgs, &errorStr)) {
     TF_CODING_ERROR("Plugin %s is unsupported: %s", resolvedId.GetText(), errorStr.c_str());
     return false;
   }
 
-  HdContainerDataSourceHandle const sceneIndexInputArgs = HdOverlayContainerDataSource::OverlayedContainerDataSources(
-      plugin->GetSceneIndexInputArgs(),
+  HdContainerDataSourceHandle const sceneIndexCreateArgs = HdOverlayContainerDataSource::OverlayedContainerDataSources(
+      plugin->GetSceneIndexCreateArgs(),
       HdRetainedContainerDataSource::New(
-          UsdImagingUsdSceneIndexInputArgsSchema::GetSchemaToken(),
-          UsdImagingUsdSceneIndexInputArgsSchema::Builder()
+          UsdImagingSceneIndexCreateArgsSchema::GetSchemaToken(),
+          UsdImagingSceneIndexCreateArgsSchema::Builder()
               .SetAddDrawModeSceneIndex(HdRetainedTypedSampledDataSource<bool>::New(_enableUsdDrawModes))
               .SetDisplayUnloadedPrimsWithBounds(
                   HdRetainedTypedSampledDataSource<bool>::New(_displayUnloadedPrimsWithBounds))
               .Build()));
 
-  if (_renderer && _renderer.GetPluginId() == resolvedId) {
-    return true;
-  }
-
   TF_PY_ALLOW_THREADS_IN_SCOPE();
 
-  return _CreateSceneIndicesAndRenderer(plugin, sceneIndexInputArgs);
+  return _CreateSceneIndicesAndRenderer(plugin, rendererCreateArgs, sceneIndexCreateArgs);
 }
 
 bool WolfiHydraEngine::_CreateSceneIndicesAndRenderer(HdRendererPluginHandle const& plugin,
-                                                      HdContainerDataSourceHandle const& sceneIndexInputArgs)
+                                                      HdRendererCreateArgsSchema const& rendererCreateArgs,
+                                                      HdContainerDataSourceHandle const& sceneIndexCreateArgs)
 {
   TRACE_FUNCTION();
 
@@ -1636,14 +1614,7 @@ bool WolfiHydraEngine::_CreateSceneIndicesAndRenderer(HdRendererPluginHandle con
     _terminalSceneIndex = sceneIndex;
   }
 
-  _renderer = plugin->CreateRenderer(
-      _terminalSceneIndex,
-      HdRendererCreateArgsSchema::Builder()
-          .SetGpuEnabled(HdRetainedTypedSampledDataSource<bool>::New(_gpuEnabled))
-          .SetDrivers(HdRetainedContainerDataSource::New(
-              HdRendererCreateArgsSchemaTokens->hgi,
-              HdRetainedTypedSampledDataSource<Hgi*>::New(_hgiDriver.driver.GetWithDefault<Hgi*>(nullptr))))
-          .Build());
+  _renderer = plugin->CreateRenderer(_terminalSceneIndex, rendererCreateArgs);
 
   if (!_renderer) {
     return false;
@@ -1660,10 +1631,10 @@ bool WolfiHydraEngine::_CreateSceneIndicesAndRenderer(HdRendererPluginHandle con
 
   // Setup Usd imaging scene indices.
 
-  _CreateUsdImagingSceneIndices(sceneIndexInputArgs);
+  _CreateUsdImagingSceneIndices(sceneIndexCreateArgs);
   _SetRootOverrides(rootOverrides, _rootOverridesSceneIndex);
 
-  _mergingSceneIndex->InsertInputScenes({{_usdImagingFinalSceneIndex, SdfPath::AbsoluteRootPath()}});
+  _mergingSceneIndex->InsertInputScenes({{_displayStyleSceneIndex, SdfPath::AbsoluteRootPath()}});
   if (_viewportGuideVisible && _viewportGuideSceneIndex) {
     _mergingSceneIndex->InsertInputScenes({{_viewportGuideSceneIndex, kViewportGuideRootPath}});
     _viewportGuideInserted = true;
@@ -1736,19 +1707,11 @@ HdSceneIndexBaseRefPtr WolfiHydraEngine::_AppendOverridesSceneIndices(HdSceneInd
   return sceneIndex;
 }
 
-void WolfiHydraEngine::_CreateUsdImagingSceneIndices(HdContainerDataSourceHandle const& sceneIndexInputArgs)
+void WolfiHydraEngine::_CreateUsdImagingSceneIndices(HdContainerDataSourceHandle const& sceneIndexCreateArgs)
 {
-  const UsdImagingSceneIndices sceneIndices = UsdImagingCreateSceneIndices(
-      sceneIndexInputArgs, std::bind(&WolfiHydraEngine::_AppendOverridesSceneIndices, this, std::placeholders::_1));
-
-  _stageSceneIndex = sceneIndices.stageSceneIndex;
-  _postInstancingNoticeBatchingSceneIndex = sceneIndices.postInstancingNoticeBatchingSceneIndex;
-  _selectionSceneIndex = sceneIndices.selectionSceneIndex;
-
-  HdSceneIndexBaseRefPtr sceneIndex = sceneIndices.finalSceneIndex;
-  sceneIndex = _displayStyleSceneIndex = HdsiLegacyDisplayStyleOverrideSceneIndex::New(sceneIndex);
-
-  _usdImagingFinalSceneIndex = sceneIndex;
+  _usdImagingSceneIndex = UsdImagingSceneIndex::New(
+      sceneIndexCreateArgs, std::bind(&WolfiHydraEngine::_AppendOverridesSceneIndices, this, std::placeholders::_1));
+  _displayStyleSceneIndex = HdsiLegacyDisplayStyleOverrideSceneIndex::New(_usdImagingSceneIndex);
 }
 
 //----------------------------------------------------------------------------
@@ -2298,9 +2261,9 @@ void WolfiHydraEngine::_PreSetTime(const WolfiHydraRenderParams& params)
   // We force the value here upon all prims.
   _displayStyleSceneIndex->SetRefineLevelFallback(refineLevel);
 
-  _ScopedHydraNoticeBatch noticeBatch(_postInstancingNoticeBatchingSceneIndex);
+  _ScopedHydraNoticeBatch noticeBatch(_usdImagingSceneIndex->GetPostInstancingNoticeBatchingSceneIndex());
 
-  _stageSceneIndex->ApplyPendingUpdates();
+  _usdImagingSceneIndex->ApplyPendingUpdates();
 }
 
 void WolfiHydraEngine::_PostSetTime(const WolfiHydraRenderParams& params)

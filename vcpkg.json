@@ -8,12 +8,12 @@
     "vulkan-memory-allocator",
     {
       "name": "usd",
-      "version>=": "26.5",
+      "version>=": "26.8",
       "features": [
         "imaging",
         "vulkan"
       ]
     }
   ],
-  "builtin-baseline": "39344dff01c5a5a0134caf2624cdd492f05d30ea"
+  "builtin-baseline": "e6d62cc9ce8f8d9687df14521118f2ec3c10ee6a"
 }

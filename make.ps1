@@ -6,7 +6,10 @@ param(
 
     [string]$BuildDir = "build",
 
-    [string]$Preset = ""
+    [string]$Preset = "",
+
+    [ValidateRange(1, 2147483647)]
+    [int]$Jobs
 )
 
 if (-not $IsWindows) {
@@ -34,6 +37,7 @@ function Show-Help {
     Write-Host "  -Config Debug|Release"
     Write-Host "  -BuildDir <dir>"
     Write-Host "  -Preset <name>"
+    Write-Host "  -Jobs <number> (limits the build and vcpkg)"
     Write-Host ""
     Write-Host "Generator: Ninja (preferred) or Visual Studio Build Tools 2026 (fallback)"
     Write-Host ""
@@ -276,17 +280,21 @@ function Invoke-Build {
 
     if ($Preset) {
         Write-Host "Building preset '$Preset'..." -ForegroundColor Green
-        cmake --build --preset $Preset
+        $cmakeArgs = @("--build", "--preset", $Preset)
     } else {
         $generatorInfo = Get-CMakeGenerator
         Write-Host "Building wolfi-editor ($Config)..." -ForegroundColor Green
+        $cmakeArgs = @("--build", $BuildDir)
         if ($generatorInfo.MultiConfig) {
-            cmake --build $BuildDir --config $Config
-        } else {
-            cmake --build $BuildDir
+            $cmakeArgs += @("--config", $Config)
         }
     }
 
+    if ($Jobs) {
+        $cmakeArgs += @("--parallel", "$Jobs")
+    }
+
+    & cmake @cmakeArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Build failed"
     }
@@ -350,7 +358,12 @@ function Show-Info {
     Write-Host "Toolchain: $(if ($toolchainFile) { $toolchainFile } else { '<not found>' })"
 }
 
+$previousVcpkgConcurrency = $env:VCPKG_MAX_CONCURRENCY
 try {
+    if ($Jobs) {
+        $env:VCPKG_MAX_CONCURRENCY = "$Jobs"
+    }
+
     switch ($Target.ToLower()) {
         "all" { Invoke-Build }
         "configure" { Invoke-Configure }
@@ -370,4 +383,8 @@ try {
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
+} finally {
+    if ($Jobs) {
+        $env:VCPKG_MAX_CONCURRENCY = $previousVcpkgConcurrency
+    }
 }
