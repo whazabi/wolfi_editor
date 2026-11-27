@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -56,16 +57,12 @@ class VulkanDevice {
                            const VkRect2D& scissor) const;
   void EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
   void ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
+  [[nodiscard]] VkImageView PrepareHydraColor(const pxr::HgiTextureHandle& texture);
   [[nodiscard]] VkDescriptorSet AllocateSampledImageDescriptorSet() const;
   void FreeDescriptorSet(VkDescriptorSet descriptorSet) const;
   void UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
                                     VkImageView imageView,
                                     VkImageLayout imageLayout) const;
-  void RecordImageBarrier(VkCommandBuffer commandBuffer,
-                          VkImage image,
-                          VkImageLayout oldLayout,
-                          VkImageLayout newLayout) const;
-  void RecordImageBarrier(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) const;
   void RecordBlitImage(VkCommandBuffer commandBuffer,
                        VkDescriptorSet descriptorSet,
                        float width,
@@ -103,7 +100,6 @@ class VulkanDevice {
 
   struct FrameSync {
     VkSemaphore imageAvailable = VK_NULL_HANDLE;
-    VkSemaphore renderFinished = VK_NULL_HANDLE;
     VkFence inFlight = VK_NULL_HANDLE;
   };
 
@@ -154,13 +150,13 @@ class VulkanDevice {
     float padding[2];
   };
 
+  void _RestoreHydraLayouts();
   void _CreateHgi();
   void _AdoptHgiDevice();
   void _CreateSurface();
   void _VerifyPresentationSupport();
   void _CreateSwapchain(uint32_t width, uint32_t height);
   void _DestroySwapchain();
-  void _CreateSwapchainImageViews();
   void _CreateCommandPool();
   void _CreateCommandBuffer();
   void _CreateSyncObjects();
@@ -221,7 +217,9 @@ class VulkanDevice {
   QueueFamilyIndices _queueFamilies{};
 
   VkSwapchainKHR _swapchain = VK_NULL_HANDLE;
-  VkFormat _swapchainImageFormat = VK_FORMAT_UNDEFINED;
+  VkRenderPass _renderPass = VK_NULL_HANDLE;
+  std::vector<VkFramebuffer> _framebuffers;
+  std::vector<VkSemaphore> _renderFinished;
   VkExtent2D _swapchainExtent{};
   std::vector<VkImage> _swapchainImages;
   std::vector<VkImageView> _swapchainImageViews;
@@ -240,6 +238,7 @@ class VulkanDevice {
   VkCommandPool _commandPool = VK_NULL_HANDLE;
   VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;
   FrameSync _frameSync{};
+  std::vector<std::pair<pxr::HgiTextureHandle, pxr::HgiTextureUsage>> _borrowedTextures;
   FontAtlas _fontAtlas{};
 
   uint32_t _activeSwapchainImageIndex = 0;

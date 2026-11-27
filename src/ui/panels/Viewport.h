@@ -7,6 +7,7 @@
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/range3d.h>
 #include <pxr/base/gf/vec3d.h>
+#include <pxr/base/tf/token.h>
 #include <pxr/usd/sdf/path.h>
 
 #include <GLFW/glfw3.h>
@@ -84,7 +85,8 @@ class Viewport : public Panel {
   void _ApplyFallbackLighting();
   void _ClearFallbackLighting();
   void _ClearHydraOutput(render::VulkanDevice* device = nullptr);
-  void _EnsureEngine(render::VulkanDevice* device = nullptr);
+  void _EnsureEngine();
+  bool _ActivateRenderer(const pxr::TfToken& id);
   void _RefreshRendererButtonLabel();
   void _PopulateRendererButton();
   void _LayoutControls();
@@ -124,7 +126,8 @@ class Viewport : public Panel {
   std::array<Button, 4> _toolButtons;
   DropdownButton _navigationButton;
   DropdownButton _rendererButton;
-  std::vector<std::string> _rendererPluginIds;
+  pxr::TfTokenVector _rendererPluginIds;
+  pxr::TfToken _rendererPluginId;
   std::unique_ptr<hydra::WolfiHydraEngine> _hydraEngine;
   ViewportTool _activeTool = ViewportTool::Select;
   ViewportNavigationMode _navigationMode = ViewportNavigationMode::Editor;
@@ -151,9 +154,6 @@ class Viewport : public Panel {
   std::vector<TransformDragEntry> _transformDragEntries;
   std::array<bool, GLFW_KEY_LAST + 1> _keyDown{};
   VkDescriptorSet _hydraDescriptorSet = VK_NULL_HANDLE;
-  VkImage _hydraImage = VK_NULL_HANDLE;
-  VkImageLayout _hydraImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  VkImageView _hydraImageView = VK_NULL_HANDLE;
   double _yaw = 0.0;
   double _pitch = 0.0;
   double _orbitDistance = 10.0;
@@ -172,7 +172,6 @@ class Viewport : public Panel {
   bool _cameraInitialized = false;
   bool _cursorCaptured = false;
   bool _hasLastCursor = false;
-  bool _aovInitialized = false;
   bool _fallbackLightingActive = false;
   bool _selectionDragActive = false;
   bool _selectionDragMoved = false;

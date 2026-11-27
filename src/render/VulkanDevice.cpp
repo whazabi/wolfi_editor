@@ -3,6 +3,7 @@
 #include <pxr/imaging/hgiVulkan/commandQueue.h>
 #include <pxr/imaging/hgiVulkan/device.h>
 #include <pxr/imaging/hgiVulkan/instance.h>
+#include <pxr/imaging/hgiVulkan/texture.h>
 
 #include <GLFW/glfw3.h>
 #if defined(__linux__)
@@ -107,7 +108,6 @@ void VulkanDevice::Initialize(GLFWwindow* window,
   _CreateDescriptorSetLayout();
   _CreateSampler();
   _CreateSwapchain(width, height);
-  _CreateSwapchainImageViews();
   _CreatePipelines();
   _CreateSyncObjects();
   _LoadFontAtlas(fontPath);
@@ -149,10 +149,6 @@ void VulkanDevice::Shutdown()
     vkDestroySemaphore(_device, _frameSync.imageAvailable, nullptr);
     _frameSync.imageAvailable = VK_NULL_HANDLE;
   }
-  if (_frameSync.renderFinished != VK_NULL_HANDLE) {
-    vkDestroySemaphore(_device, _frameSync.renderFinished, nullptr);
-    _frameSync.renderFinished = VK_NULL_HANDLE;
-  }
   if (_frameSync.inFlight != VK_NULL_HANDLE) {
     vkDestroyFence(_device, _frameSync.inFlight, nullptr);
     _frameSync.inFlight = VK_NULL_HANDLE;
@@ -183,11 +179,10 @@ bool VulkanDevice::BeginFrame()
     return false;
   }
 
-  CheckVk(vkWaitForFences(_device, 1, &_frameSync.inFlight, VK_TRUE, UINT64_MAX), "Failed to wait for in-flight fence");
-
   VkResult acquireResult = vkAcquireNextImageKHR(
       _device, _swapchain, UINT64_MAX, _frameSync.imageAvailable, VK_NULL_HANDLE, &_activeSwapchainImageIndex);
   if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
+    _RestoreHydraLayouts();
     int width = 0;
     int height = 0;
     glfwGetFramebufferSize(_window, &width, &height);
@@ -196,7 +191,9 @@ bool VulkanDevice::BeginFrame()
     }
     return false;
   }
-  CheckVk(acquireResult, "Failed to acquire swapchain image");
+  if (acquireResult != VK_SUBOPTIMAL_KHR) {
+    CheckVk(acquireResult, "Failed to acquire swapchain image");
+  }
 
   CheckVk(vkResetFences(_device, 1, &_frameSync.inFlight), "Failed to reset in-flight fence");
   CheckVk(vkResetCommandPool(_device, _commandPool, 0), "Failed to reset command pool");
@@ -216,26 +213,15 @@ void VulkanDevice::BeginRendering()
     return;
   }
 
-  _RecordImageBarrier(_commandBuffer,
-                      _swapchainImages[_activeSwapchainImageIndex],
-                      VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-
-  VkRenderingAttachmentInfo colorAttachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-  colorAttachment.imageView = _swapchainImageViews[_activeSwapchainImageIndex];
-  colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-  colorAttachment.clearValue.color = {{0.05f, 0.06f, 0.08f, 1.0f}};
-
-  VkRenderingInfo renderingInfo{VK_STRUCTURE_TYPE_RENDERING_INFO};
-  renderingInfo.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
-  renderingInfo.renderArea = {{0, 0}, _swapchainExtent};
-  renderingInfo.layerCount = 1;
-  renderingInfo.colorAttachmentCount = 1;
-  renderingInfo.pColorAttachments = &colorAttachment;
-
-  vkCmdBeginRendering(_commandBuffer, &renderingInfo);
+  VkClearValue clear{};
+  clear.color = {{0.05f, 0.06f, 0.08f, 1.0f}};
+  VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  begin.renderPass = _renderPass;
+  begin.framebuffer = _framebuffers[_activeSwapchainImageIndex];
+  begin.renderArea = {{0, 0}, _swapchainExtent};
+  begin.clearValueCount = 1;
+  begin.pClearValues = &clear;
+  vkCmdBeginRenderPass(_commandBuffer, &begin, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
   _renderingBegun = true;
 }
 
@@ -245,11 +231,7 @@ void VulkanDevice::EndRendering()
     return;
   }
 
-  vkCmdEndRendering(_commandBuffer);
-  _RecordImageBarrier(_commandBuffer,
-                      _swapchainImages[_activeSwapchainImageIndex],
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+  vkCmdEndRenderPass(_commandBuffer);
   _renderingBegun = false;
 }
 
@@ -273,18 +255,19 @@ void VulkanDevice::EndFrame()
   submitInfo.commandBufferCount = 1;
   submitInfo.pCommandBuffers = &_commandBuffer;
   submitInfo.signalSemaphoreCount = 1;
-  submitInfo.pSignalSemaphores = &_frameSync.renderFinished;
+  submitInfo.pSignalSemaphores = &_renderFinished[_activeSwapchainImageIndex];
 
   CheckVk(vkQueueSubmit(_graphicsQueue, 1, &submitInfo, _frameSync.inFlight), "Failed to submit frame");
 
   VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   presentInfo.waitSemaphoreCount = 1;
-  presentInfo.pWaitSemaphores = &_frameSync.renderFinished;
+  presentInfo.pWaitSemaphores = &_renderFinished[_activeSwapchainImageIndex];
   presentInfo.swapchainCount = 1;
   presentInfo.pSwapchains = &_swapchain;
   presentInfo.pImageIndices = &_activeSwapchainImageIndex;
 
   const VkResult presentResult = vkQueuePresentKHR(_presentQueue, &presentInfo);
+  _RestoreHydraLayouts();
   if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
     int width = 0;
     int height = 0;
@@ -297,6 +280,8 @@ void VulkanDevice::EndFrame()
     CheckVk(presentResult, "Failed to present frame");
   }
 
+  // Event callbacks and offscreen rendering can replace resources as soon as this frame returns.
+  CheckVk(vkWaitForFences(_device, 1, &_frameSync.inFlight, VK_TRUE, UINT64_MAX), "Failed to wait for in-flight fence");
   _frameBegun = false;
 }
 
@@ -329,14 +314,9 @@ void VulkanDevice::FreeSecondaryCommandBuffer(VkCommandBuffer commandBuffer)
 
 void VulkanDevice::BeginSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const
 {
-  VkCommandBufferInheritanceRenderingInfo inheritanceRendering{
-      VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO};
-  inheritanceRendering.colorAttachmentCount = 1;
-  inheritanceRendering.pColorAttachmentFormats = &_swapchainImageFormat;
-  inheritanceRendering.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
   VkCommandBufferInheritanceInfo inheritance{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
-  inheritance.pNext = &inheritanceRendering;
+  inheritance.renderPass = _renderPass;
+  inheritance.framebuffer = _framebuffers[_activeSwapchainImageIndex];
 
   VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
@@ -388,6 +368,34 @@ void VulkanDevice::ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) 
   vkCmdExecuteCommands(_commandBuffer, 1, &commandBuffer);
 }
 
+VkImageView VulkanDevice::PrepareHydraColor(const pxr::HgiTextureHandle& texture)
+{
+  auto* color = texture ? dynamic_cast<pxr::HgiVulkanTexture*>(texture.Get()) : nullptr;
+  if (!color || color->GetDevice() != _hgi->GetPrimaryDevice()) {
+    return VK_NULL_HANDLE;
+  }
+  if (color->GetImageLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+    const auto previous = color->SubmitLayoutChange(pxr::HgiTextureUsageBitsShaderRead);
+    _borrowedTextures.emplace_back(texture, previous);
+  }
+  // Submit both the producer's work and the sampling barrier on our shared graphics queue.
+  _hgi->GetPrimaryDevice()->GetCommandQueue()->Flush(pxr::HgiSubmitWaitTypeNoWait);
+  return color->GetImageView();
+}
+
+void VulkanDevice::_RestoreHydraLayouts()
+{
+  if (_borrowedTextures.empty()) {
+    return;
+  }
+  // Storm's next render assumes its color target is back in attachment layout.
+  for (const auto& [texture, originalUsage] : _borrowedTextures) {
+    texture->SubmitLayoutChange(originalUsage);
+  }
+  _hgi->GetPrimaryDevice()->GetCommandQueue()->Flush(pxr::HgiSubmitWaitTypeWaitUntilCompleted);
+  _borrowedTextures.clear();
+}
+
 VkDescriptorSet VulkanDevice::AllocateSampledImageDescriptorSet() const
 {
   VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
@@ -423,19 +431,6 @@ void VulkanDevice::UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
   write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   write.pImageInfo = &imageInfo;
   vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
-}
-
-void VulkanDevice::RecordImageBarrier(VkCommandBuffer commandBuffer,
-                                      VkImage image,
-                                      VkImageLayout oldLayout,
-                                      VkImageLayout newLayout) const
-{
-  _RecordImageBarrier(commandBuffer, image, oldLayout, newLayout);
-}
-
-void VulkanDevice::RecordImageBarrier(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) const
-{
-  _RecordImageBarrier(_commandBuffer, image, oldLayout, newLayout);
 }
 
 void VulkanDevice::RecordBlitImage(VkCommandBuffer commandBuffer,
@@ -585,11 +580,69 @@ void VulkanDevice::_CreateSwapchain(uint32_t width, uint32_t height)
   CheckVk(vkGetSwapchainImagesKHR(_device, _swapchain, &swapchainImageCount, _swapchainImages.data()),
           "Failed to get swapchain images");
 
-  _swapchainImageFormat = surfaceFormat.format;
+  VkAttachmentDescription color{};
+  color.format = surfaceFormat.format;
+  color.samples = VK_SAMPLE_COUNT_1_BIT;
+  color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+  const VkAttachmentReference attachment{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  VkSubpassDescription subpass{};
+  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+  subpass.colorAttachmentCount = 1;
+  subpass.pColorAttachments = &attachment;
+
+  // The acquire semaphore waits at COLOR_ATTACHMENT_OUTPUT, including the initial transition.
+  VkSubpassDependency acquire{};
+  acquire.srcSubpass = VK_SUBPASS_EXTERNAL;
+  acquire.dstSubpass = 0;
+  acquire.srcStageMask = acquire.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  acquire.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+  VkRenderPassCreateInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+  pass.attachmentCount = 1;
+  pass.pAttachments = &color;
+  pass.subpassCount = 1;
+  pass.pSubpasses = &subpass;
+  pass.dependencyCount = 1;
+  pass.pDependencies = &acquire;
+  CheckVk(vkCreateRenderPass(_device, &pass, nullptr, &_renderPass), "Failed to create swapchain render pass");
+
+  VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+  framebuffer.renderPass = _renderPass;
+  framebuffer.attachmentCount = 1;
+  framebuffer.width = _swapchainExtent.width;
+  framebuffer.height = _swapchainExtent.height;
+  framebuffer.layers = 1;
+  VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+  _framebuffers.resize(swapchainImageCount);
+  _renderFinished.resize(swapchainImageCount);
+  for (uint32_t i = 0; i < swapchainImageCount; ++i) {
+    _swapchainImageViews.push_back(_CreateImageView(_swapchainImages[i], surfaceFormat.format));
+    framebuffer.pAttachments = &_swapchainImageViews.back();
+    CheckVk(vkCreateFramebuffer(_device, &framebuffer, nullptr, &_framebuffers[i]), "Failed to create framebuffer");
+    CheckVk(vkCreateSemaphore(_device, &semaphore, nullptr, &_renderFinished[i]), "Failed to create present semaphore");
+  }
 }
 
 void VulkanDevice::_DestroySwapchain()
 {
+  for (VkSemaphore semaphore : _renderFinished) {
+    vkDestroySemaphore(_device, semaphore, nullptr);
+  }
+  _renderFinished.clear();
+  for (VkFramebuffer framebuffer : _framebuffers) {
+    vkDestroyFramebuffer(_device, framebuffer, nullptr);
+  }
+  _framebuffers.clear();
+  if (_renderPass != VK_NULL_HANDLE) {
+    vkDestroyRenderPass(_device, _renderPass, nullptr);
+    _renderPass = VK_NULL_HANDLE;
+  }
   for (VkImageView imageView : _swapchainImageViews) {
     vkDestroyImageView(_device, imageView, nullptr);
   }
@@ -599,16 +652,6 @@ void VulkanDevice::_DestroySwapchain()
   if (_swapchain != VK_NULL_HANDLE) {
     vkDestroySwapchainKHR(_device, _swapchain, nullptr);
     _swapchain = VK_NULL_HANDLE;
-  }
-}
-
-void VulkanDevice::_CreateSwapchainImageViews()
-{
-  _swapchainImageViews.clear();
-  _swapchainImageViews.reserve(_swapchainImages.size());
-
-  for (VkImage image : _swapchainImages) {
-    _swapchainImageViews.push_back(_CreateImageView(image, _swapchainImageFormat));
   }
 }
 
@@ -637,8 +680,6 @@ void VulkanDevice::_CreateSyncObjects()
 
   CheckVk(vkCreateSemaphore(_device, &semaphoreInfo, nullptr, &_frameSync.imageAvailable),
           "Failed to create image available semaphore");
-  CheckVk(vkCreateSemaphore(_device, &semaphoreInfo, nullptr, &_frameSync.renderFinished),
-          "Failed to create render finished semaphore");
   CheckVk(vkCreateFence(_device, &fenceInfo, nullptr, &_frameSync.inFlight), "Failed to create in-flight fence");
 }
 
@@ -762,12 +803,7 @@ void VulkanDevice::_CreatePipelines()
     dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
     dynamicState.pDynamicStates = dynamicStates.data();
 
-    VkPipelineRenderingCreateInfo pipelineRendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-    pipelineRendering.colorAttachmentCount = 1;
-    pipelineRendering.pColorAttachmentFormats = &_swapchainImageFormat;
-
     VkGraphicsPipelineCreateInfo createInfo{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    createInfo.pNext = &pipelineRendering;
     createInfo.stageCount = static_cast<uint32_t>(shaderStages.size());
     createInfo.pStages = shaderStages.data();
     createInfo.pVertexInputState = &vertexInput;
@@ -778,7 +814,7 @@ void VulkanDevice::_CreatePipelines()
     createInfo.pColorBlendState = &colorBlend;
     createInfo.pDynamicState = &dynamicState;
     createInfo.layout = layout;
-    createInfo.renderPass = VK_NULL_HANDLE;
+    createInfo.renderPass = _renderPass;
     createInfo.subpass = 0;
 
     CheckVk(vkCreateGraphicsPipelines(_device, VK_NULL_HANDLE, 1, &createInfo, nullptr, &pipeline),
@@ -1028,7 +1064,6 @@ void VulkanDevice::_RecreateSwapchain(uint32_t width, uint32_t height)
   _DestroyPipelines();
   _DestroySwapchain();
   _CreateSwapchain(width, height);
-  _CreateSwapchainImageViews();
   _CreatePipelines();
 }
 

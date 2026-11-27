@@ -332,11 +332,6 @@ function Invoke-Run {
         throw "Could not locate wolfi-editor executable under '$BuildDir'"
     }
 
-    $localUsdPluginPath = Join-Path $BuildDir "usd"
-    if (Test-Path $localUsdPluginPath) {
-        $env:PXR_PLUGINPATH_NAME = (Resolve-Path $localUsdPluginPath).Path
-    }
-
     Write-Host "Running $exePath" -ForegroundColor Green
     & $exePath
 }

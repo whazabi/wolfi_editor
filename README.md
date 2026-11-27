@@ -37,6 +37,33 @@ If you configure directly with CMake presets on Windows, prefer the Visual Studi
 
 The `ninja-*` presets are portable, but on Windows they still require an initialized compiler environment.
 
-Set 
-`$env:HGI_ENABLE_VULKAN = "1"`
-`$env:PXR_PLUGINPATH_NAME = "C:\Users\SimSt\git\wolfi_editor\build\vcpkg_installed\x64-windows\plugin\usd"`
+## Viewport renderers
+
+The viewport starts with **Storm**. To add **WOLFI** or another Hydra renderer, set
+`PXR_PLUGINPATH_NAME` before launching the editor. Use the absolute path to the
+plugin’s `plugInfo.json`. OpenUSD resolves its library and resources relative to
+the bundle, so the bundle can stay in its own build or install directory.
+
+For example, from the editor checkout with a sibling HdWolfi Linux Debug build:
+
+```bash
+plugin="$(realpath ../whazabi_renderer/build-hydra-2608/plugin/usd/Debug/hdWolfi/resources/plugInfo.json)"
+PXR_PLUGINPATH_NAME="$plugin${PXR_PLUGINPATH_NAME:+:$PXR_PLUGINPATH_NAME}" ./build/wolfi-editor.sh
+```
+
+On Windows, from PowerShell with the matching Debug bundle:
+
+```powershell
+$plugin = (Resolve-Path '..\whazabi_renderer\build-hydra-2608\plugin\usd\Debug\hdWolfi\resources\plugInfo.json').Path
+$env:PXR_PLUGINPATH_NAME = (@($plugin, $env:PXR_PLUGINPATH_NAME) | Where-Object { $_ }) -join ';'
+$env:HGI_ENABLE_VULKAN = '1'
+.\make.ps1 run
+```
+
+Open the renderer dropdown in the viewport header and select **WOLFI**.
+Additional plugins use the same path list (`:` on Linux, `;` on Windows).
+Use a plugin built for the editor’s OpenUSD runtime, architecture, and ABI,
+with its runtime dependencies available to the loader. HdWolfi targets
+OpenUSD 26.08 and needs its engine shaders and Slang runtime. For another
+renderer to display in this viewport, it must support the editor’s Hydra
+task controller and supply a color AOV through the host HgiVulkan device.

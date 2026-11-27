@@ -1,11 +1,9 @@
-# GNU Make build wrapper for wolfi-gui
+# GNU Make build wrapper for wolfi-editor
 
 CONFIG ?= Debug
 BUILD_DIR ?= build
 GENERATOR ?= Ninja
 PRESET ?=
-WOLFI_GUI_WHAZABI_RENDERER_ROOT ?= /opt/whazabi_renderer
-WOLFI_GUI_HDWOLFI_PLUGIN_ROOT ?= /opt/whazabi_renderer/build/lib/usd/hdWolfi
 
 # GNU Make exposes the numeric -j option in MAKEFLAGS when recipes run.
 JOBS ?= $(patsubst -j%,%,$(filter-out -j,$(filter -j%,$(MAKEFLAGS))))
@@ -45,7 +43,7 @@ endif
 all: build
 
 help:
-	@echo "=== wolfi-gui Build System ==="
+	@echo "=== wolfi-editor Build System ==="
 	@echo ""
 	@echo "Targets:"
 	@echo "  all (default)  - Configure and build the project"
@@ -56,7 +54,7 @@ help:
 	@echo "  debug          - Build Debug"
 	@echo "  release        - Build Release"
 	@echo "  install        - Install the project"
-	@echo "  run            - Build and run wolfi-gui"
+	@echo "  run            - Build and run wolfi-editor"
 	@echo "  info           - Show detected environment"
 	@echo ""
 	@echo "Variables:"
@@ -66,8 +64,6 @@ help:
 	@echo "  PRESET=<name>"
 	@echo "  JOBS=<number> (also accepts make -j<number>, limits the build and vcpkg)"
 	@echo "  VCPKG_ROOT=/path/to/vcpkg"
-	@echo "  WOLFI_GUI_WHAZABI_RENDERER_ROOT=/path/to/whazabi_renderer"
-	@echo "  WOLFI_GUI_HDWOLFI_PLUGIN_ROOT=/path/to/hdWolfi"
 
 info:
 	@echo "CONFIG=$(CONFIG)"
@@ -79,8 +75,6 @@ info:
 	@echo "UNAME_S=$(UNAME_S)"
 	@echo "VCPKG_ROOT=$(VCPKG_ROOT)"
 	@echo "TOOLCHAIN_FILE=$(TOOLCHAIN_FILE)"
-	@echo "WOLFI_GUI_WHAZABI_RENDERER_ROOT=$(WOLFI_GUI_WHAZABI_RENDERER_ROOT)"
-	@echo "WOLFI_GUI_HDWOLFI_PLUGIN_ROOT=$(WOLFI_GUI_HDWOLFI_PLUGIN_ROOT)"
 
 check-deps:
 	@echo "Checking build dependencies..."
@@ -94,8 +88,6 @@ ifeq ($(strip $(PRESET)),)
 		-G "$(GENERATOR)" \
 		$(if $(TOOLCHAIN_FILE),-DCMAKE_TOOLCHAIN_FILE="$(TOOLCHAIN_FILE)") \
 		-DCMAKE_BUILD_TYPE=$(CONFIG) \
-		-DWOLFI_GUI_WHAZABI_RENDERER_ROOT="$(WOLFI_GUI_WHAZABI_RENDERER_ROOT)" \
-		-DWOLFI_GUI_HDWOLFI_PLUGIN_ROOT="$(WOLFI_GUI_HDWOLFI_PLUGIN_ROOT)" \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 else
 	@echo "Configuring preset $(PRESET)..."
@@ -132,14 +124,12 @@ install: build
 	fi
 
 run: build
-	@echo "Running wolfi-gui..."
-	@if [ -x "$(CONFIGURE_BUILD_DIR)/wolfi-gui$(EXE_EXT)" ]; then \
-		"$(CONFIGURE_BUILD_DIR)/wolfi-gui$(EXE_EXT)"; \
-	elif [ -x "$(CONFIGURE_BUILD_DIR)/$(CONFIG)/wolfi-gui$(EXE_EXT)" ]; then \
-		"$(CONFIGURE_BUILD_DIR)/$(CONFIG)/wolfi-gui$(EXE_EXT)"; \
-	elif [ -x "$(BUILD_DIR)/wolfi-gui$(EXE_EXT)" ]; then \
-		"$(BUILD_DIR)/wolfi-gui$(EXE_EXT)"; \
+ifeq ($(UNAME_S),Linux)
+	@"$(CONFIGURE_BUILD_DIR)/wolfi-editor.sh"
+else
+	@if [ -x "$(CONFIGURE_BUILD_DIR)/$(CONFIG)/wolfi-editor$(EXE_EXT)" ]; then \
+		"$(CONFIGURE_BUILD_DIR)/$(CONFIG)/wolfi-editor$(EXE_EXT)"; \
 	else \
-		echo "Could not find wolfi-gui executable"; \
-		exit 1; \
+		"$(CONFIGURE_BUILD_DIR)/wolfi-editor$(EXE_EXT)"; \
 	fi
+endif

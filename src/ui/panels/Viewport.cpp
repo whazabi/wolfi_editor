@@ -11,23 +11,22 @@
 #include <pxr/imaging/hdx/pickTask.h>
 #include <pxr/imaging/hdx/tokens.h>
 #include <pxr/imaging/hgi/texture.h>
-#include <pxr/imaging/hgiVulkan/device.h>
-#include <pxr/imaging/hgiVulkan/texture.h>
 
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/rect2i.h>
 #include <pxr/base/gf/rotation.h>
 #include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec4d.h>
+#include <pxr/base/tf/errorMark.h>
 #include <pxr/imaging/cameraUtil/conformWindow.h>
 #include <pxr/imaging/cameraUtil/framing.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/bboxCache.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
-#include <pxr/usd/usdGeom/xformable.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/xformOp.h>
+#include <pxr/usd/usdGeom/xformable.h>
 #include <pxr/usd/usdLux/lightAPI.h>
 
 #if defined(_WIN32)
@@ -43,6 +42,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <memory>
 #include <string>
 #include <utility>
@@ -239,11 +239,10 @@ Viewport::Viewport()
   _openButton.height = 24.0f;
   _openButton.label.text = "Open";
 
-  const std::array<std::pair<ViewportTool, const char*>, 4> tools = {
-      {{ViewportTool::Select, "Sel"},
-       {ViewportTool::Move, "Move"},
-       {ViewportTool::Rotate, "Rot"},
-       {ViewportTool::Scale, "Scale"}}};
+  const std::array<std::pair<ViewportTool, const char*>, 4> tools = {{{ViewportTool::Select, "Sel"},
+                                                                      {ViewportTool::Move, "Move"},
+                                                                      {ViewportTool::Rotate, "Rot"},
+                                                                      {ViewportTool::Scale, "Scale"}}};
   for (size_t i = 0; i < tools.size(); ++i) {
     _toolButtons[i].width = kToolButtonSize;
     _toolButtons[i].height = kToolButtonSize;
@@ -302,7 +301,7 @@ void Viewport::ReleaseRenderResources(render::VulkanDevice& device)
 void Viewport::OnRenderResourcesReady(render::VulkanDevice& device)
 {
   wolfi::logging::Logger::Log("Viewport render resources are ready");
-  _EnsureEngine(&device);
+  _EnsureEngine();
   if (_hydraEngine != nullptr) {
     _hydraEngine->SetRenderBufferSize(pxr::GfVec2i(static_cast<int>(std::max(_bounds.extent.width, 1u)),
                                                    static_cast<int>(std::max(_bounds.extent.height, 1u))));
@@ -314,7 +313,7 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   static int frameCount = 0;
   ++frameCount;
 
-  _EnsureEngine(&device);
+  _EnsureEngine();
   if (_hydraEngine == nullptr || _stage == nullptr || device.GetHgi() == nullptr) {
     if (_hydraEngine == nullptr) {
       wolfi::logging::Logger::Log("RenderContent: hydra engine is null");
@@ -329,11 +328,6 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   const uint32_t height = std::max(_bounds.extent.height, 1u);
 
   _hydraEngine->SetRenderBufferSize(pxr::GfVec2i(static_cast<int>(width), static_cast<int>(height)));
-
-  if (!_aovInitialized) {
-    _hydraEngine->SetRendererAov(pxr::HdAovTokens->color);
-    _aovInitialized = true;
-  }
 
   // Set up framing to cover the full render buffer.
   const pxr::GfRect2i dataWindow(pxr::GfVec2i(0, 0), pxr::GfVec2i(static_cast<int>(width), static_cast<int>(height)));
@@ -367,36 +361,27 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   }
   device.GetHgi()->StartFrame();
   _hydraEngine->Render(_stage->GetPseudoRoot(), params);
+  const pxr::HgiTextureHandle texture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->color);
+  const VkImageView color = device.PrepareHydraColor(texture);
+  if (color != VK_NULL_HANDLE) {
+    if (_hydraDescriptorSet == VK_NULL_HANDLE) {
+      _hydraDescriptorSet = device.AllocateSampledImageDescriptorSet();
+    }
+    device.UpdateSampledImageDescriptor(_hydraDescriptorSet, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  else {
+    _ClearHydraOutput(&device);
+  }
   device.GetHgi()->EndFrame();
-
-  pxr::HgiTextureHandle texture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->color);
-  if (!texture) {
-    wolfi::logging::Logger::Log("RenderContent: GetAovTexture returned null");
-    return;
-  }
-
-  const auto* vulkanTexture = dynamic_cast<const pxr::HgiVulkanTexture*>(texture.Get());
-  if (vulkanTexture == nullptr) {
-    wolfi::logging::Logger::Log("RenderContent: vulkanTexture cast failed");
-    return;
-  }
-
-  _hydraImage = vulkanTexture->GetImage();
-  _hydraImageLayout = vulkanTexture->GetImageLayout();
-  _hydraImageView = vulkanTexture->GetImageView();
-
-  if (_hydraDescriptorSet == VK_NULL_HANDLE) {
-    _hydraDescriptorSet = device.AllocateSampledImageDescriptorSet();
-  }
-  device.UpdateSampledImageDescriptor(_hydraDescriptorSet, _hydraImageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void Viewport::RecordRenderCommands(render::VulkanDevice& device)
 {
-  if (_hydraDescriptorSet != VK_NULL_HANDLE && _hydraImage != VK_NULL_HANDLE) {
-    device.RecordImageBarrier(
-        GetCommandBuffer(), _hydraImage, _hydraImageLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    _hydraImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  if (_hydraDescriptorSet != VK_NULL_HANDLE) {
+    const VkViewport viewport = GetViewport();
+    const VkRect2D scissor = GetScissor();
+    vkCmdSetViewport(GetCommandBuffer(), 0, 1, &viewport);
+    vkCmdSetScissor(GetCommandBuffer(), 0, 1, &scissor);
     device.RecordBlitImage(GetCommandBuffer(),
                            _hydraDescriptorSet,
                            static_cast<float>(std::max(_bounds.extent.width, 1u)),
@@ -412,7 +397,7 @@ void Viewport::Draw()
   const float height = GetContentHeight();
   const float border = 2.0f;
 
-  if (_hydraImage == VK_NULL_HANDLE) {
+  if (_hydraDescriptorSet == VK_NULL_HANDLE) {
     Panel::Draw(0.0f, 0.0f, width, height, render::Color{0.11f, 0.12f, 0.15f, 1.0f});
   }
   _DrawTransformGizmoOverlay();
@@ -470,7 +455,8 @@ void Viewport::OnCursorPos(double x, double y)
       _selectionCurrentY = y;
       const double dragDx = _selectionCurrentX - _selectionStartX;
       const double dragDy = _selectionCurrentY - _selectionStartY;
-      _selectionDragMoved = _selectionDragMoved || std::sqrt(dragDx * dragDx + dragDy * dragDy) > kSelectionDragThreshold;
+      _selectionDragMoved = _selectionDragMoved ||
+                            std::sqrt(dragDx * dragDx + dragDy * dragDy) > kSelectionDragThreshold;
     }
     else if (_cursorCaptured) {
       _ApplyEgoMouseLook(dx, dy);
@@ -751,8 +737,8 @@ bool Viewport::_PointerOverControls(float localX, float localY) const
   const bool overToolButton = std::any_of(_toolButtons.begin(), _toolButtons.end(), [&](const Button& button) {
     return ContainsButton(button, localX, localY);
   });
-  return ContainsButton(_openButton, localX, localY) || overToolButton || ContainsDropdown(_navigationButton, localX, localY) ||
-         ContainsDropdown(_rendererButton, localX, localY);
+  return ContainsButton(_openButton, localX, localY) || overToolButton ||
+         ContainsDropdown(_navigationButton, localX, localY) || ContainsDropdown(_rendererButton, localX, localY);
 }
 
 pxr::GfMatrix4d Viewport::_ComputeProjectionMatrix(uint32_t width, uint32_t height) const
@@ -884,11 +870,8 @@ pxr::GfVec3d Viewport::_ComputePickEye(double x, double y) const
   return _cameraEye + _Right() * (ndcX * _orthoHeight * aspect * 0.5) + _Up() * (ndcY * _orthoHeight * 0.5);
 }
 
-bool Viewport::_IntersectPlane(double x,
-                               double y,
-                               const pxr::GfVec3d& planePoint,
-                               const pxr::GfVec3d& planeNormal,
-                               pxr::GfVec3d* hit) const
+bool Viewport::_IntersectPlane(
+    double x, double y, const pxr::GfVec3d& planePoint, const pxr::GfVec3d& planeNormal, pxr::GfVec3d* hit) const
 {
   if (hit == nullptr || planeNormal.GetLength() < 1e-8) {
     return false;
@@ -1034,13 +1017,14 @@ void Viewport::_DrawTransformGizmoOverlay()
   const render::Color zColor{0.22f, 0.48f, 0.98f, 0.92f};
   const float lineThickness = 3.0f;
 
-  auto drawWorldSegment = [&](const pxr::GfVec3d& a, const pxr::GfVec3d& b, const render::Color& color, float thickness) {
-    pxr::GfVec3d screenA;
-    pxr::GfVec3d screenB;
-    if (_ProjectWorldToScreen(a, &screenA) && _ProjectWorldToScreen(b, &screenB)) {
-      _DrawGizmoScreenSegment(screenA, screenB, color, thickness);
-    }
-  };
+  auto drawWorldSegment =
+      [&](const pxr::GfVec3d& a, const pxr::GfVec3d& b, const render::Color& color, float thickness) {
+        pxr::GfVec3d screenA;
+        pxr::GfVec3d screenB;
+        if (_ProjectWorldToScreen(a, &screenA) && _ProjectWorldToScreen(b, &screenB)) {
+          _DrawGizmoScreenSegment(screenA, screenB, color, thickness);
+        }
+      };
 
   if (_activeTool == ViewportTool::Move || _activeTool == ViewportTool::Scale) {
     const double extent = _transformGizmoSize;
@@ -1142,10 +1126,18 @@ void Viewport::_DrawSelectionBox()
   }
 
   const float scale = std::max(GetContentScale(), 1.0f);
-  const float x0 = (static_cast<float>(std::min(_selectionStartX, _selectionCurrentX)) - static_cast<float>(_bounds.offset.x)) / scale;
-  const float y0 = (static_cast<float>(std::min(_selectionStartY, _selectionCurrentY)) - static_cast<float>(_bounds.offset.y)) / scale;
-  const float x1 = (static_cast<float>(std::max(_selectionStartX, _selectionCurrentX)) - static_cast<float>(_bounds.offset.x)) / scale;
-  const float y1 = (static_cast<float>(std::max(_selectionStartY, _selectionCurrentY)) - static_cast<float>(_bounds.offset.y)) / scale;
+  const float x0 = (static_cast<float>(std::min(_selectionStartX, _selectionCurrentX)) -
+                    static_cast<float>(_bounds.offset.x)) /
+                   scale;
+  const float y0 = (static_cast<float>(std::min(_selectionStartY, _selectionCurrentY)) -
+                    static_cast<float>(_bounds.offset.y)) /
+                   scale;
+  const float x1 = (static_cast<float>(std::max(_selectionStartX, _selectionCurrentX)) -
+                    static_cast<float>(_bounds.offset.x)) /
+                   scale;
+  const float y1 = (static_cast<float>(std::max(_selectionStartY, _selectionCurrentY)) -
+                    static_cast<float>(_bounds.offset.y)) /
+                   scale;
   const float w = std::max(x1 - x0, 1.0f);
   const float h = std::max(y1 - y0, 1.0f);
   Panel::Draw(x0, y0, w, h, render::Color{0.25f, 0.48f, 0.90f, 0.18f});
@@ -1284,13 +1276,8 @@ bool Viewport::_PickSelectedPrim(double x, double y, bool toggle)
   pxr::GfVec3d hitPoint;
   pxr::GfVec3d hitNormal;
   pxr::SdfPath hitPath;
-  const bool hit = _hydraEngine->TestIntersection(pickViewMatrix,
-                                                  _ComputePickProjectionMatrix(),
-                                                  _stage->GetPseudoRoot(),
-                                                  params,
-                                                  &hitPoint,
-                                                  &hitNormal,
-                                                  &hitPath);
+  const bool hit = _hydraEngine->TestIntersection(
+      pickViewMatrix, _ComputePickProjectionMatrix(), _stage->GetPseudoRoot(), params, &hitPoint, &hitNormal, &hitPath);
   _hydraEngine->SetViewportGuideVisible(true);
   _hydraEngine->SetTransformGizmoVisible(_activeTool != ViewportTool::Select);
   if (hit) {
@@ -1321,8 +1308,12 @@ void Viewport::_BoxSelectPrims(double x0, double y0, double x1, double y1, bool 
 
   _hydraEngine->SetViewportGuideVisible(false);
   _hydraEngine->SetTransformGizmoVisible(false);
-  const bool hit = _hydraEngine->TestIntersection(
-      pickParams, _viewMatrix, _ComputeBoxPickProjectionMatrix(x0, y0, x1, y1), _stage->GetPseudoRoot(), params, &results);
+  const bool hit = _hydraEngine->TestIntersection(pickParams,
+                                                  _viewMatrix,
+                                                  _ComputeBoxPickProjectionMatrix(x0, y0, x1, y1),
+                                                  _stage->GetPseudoRoot(),
+                                                  params,
+                                                  &results);
   _hydraEngine->SetViewportGuideVisible(true);
   _hydraEngine->SetTransformGizmoVisible(_activeTool != ViewportTool::Select);
 
@@ -1491,8 +1482,9 @@ void Viewport::_UpdateTransformDrag(double x, double y)
     else {
       pxr::GfVec3d axisScreen;
       pxr::GfVec3d screenDir;
-      if (_ProjectWorldToScreen(
-              _transformStartPivot + AxisVector(_activeTransformAxis) * std::max(_transformGizmoSize, 0.001), &axisScreen))
+      if (_ProjectWorldToScreen(_transformStartPivot +
+                                    AxisVector(_activeTransformAxis) * std::max(_transformGizmoSize, 0.001),
+                                &axisScreen))
       {
         screenDir = axisScreen - _transformStartPivotScreen;
         screenDir[2] = 0.0;
@@ -1644,43 +1636,62 @@ void Viewport::_ClearFallbackLighting()
 
 void Viewport::_ClearHydraOutput(render::VulkanDevice* device)
 {
-  _ClearFallbackLighting();
   if (device != nullptr && _hydraDescriptorSet != VK_NULL_HANDLE) {
     device->FreeDescriptorSet(_hydraDescriptorSet);
   }
   _hydraDescriptorSet = VK_NULL_HANDLE;
-  _hydraImage = VK_NULL_HANDLE;
-  _hydraImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  _hydraImageView = VK_NULL_HANDLE;
-  _aovInitialized = false;
-  _fallbackLightingActive = false;
 }
 
-void Viewport::_EnsureEngine(render::VulkanDevice* device)
+void Viewport::_EnsureEngine()
 {
   if (_hydraEngine != nullptr) {
     return;
   }
-  if (device == nullptr || device->GetHgi() == nullptr) {
+  if (_device == nullptr || _device->GetHgi() == nullptr) {
     return;
   }
 
-  wolfi::logging::Logger::Log("Creating Hydra engine");
+  _PopulateRendererButton();
+  if (!_rendererPluginId.IsEmpty() && _ActivateRenderer(_rendererPluginId)) {
+    return;
+  }
   const pxr::TfToken stormRendererPlugin("HdStormRendererPlugin");
-  const pxr::TfTokenVector plugins = hydra::WolfiHydraEngine::GetRendererPlugins();
-  const bool stormAvailable = std::find(plugins.begin(), plugins.end(), stormRendererPlugin) != plugins.end();
-  if (!stormAvailable) {
-    wolfi::logging::Logger::Log("Storm renderer not found. Check PXR_PLUGINPATH_NAME.");
+  const bool stormAvailable = std::find(_rendererPluginIds.begin(), _rendererPluginIds.end(), stormRendererPlugin) !=
+                              _rendererPluginIds.end();
+  _ActivateRenderer(stormAvailable ? stormRendererPlugin : pxr::TfToken());
+}
+
+bool Viewport::_ActivateRenderer(const pxr::TfToken& id)
+{
+  // Create the candidate first so a plugin that fails to load cannot discard the working viewport.
+  pxr::TfErrorMark errors;
+  std::unique_ptr<hydra::WolfiHydraEngine> candidate;
+  std::string reason = "Renderer creation failed";
+  try {
+    candidate = std::make_unique<hydra::WolfiHydraEngine>(id, _device->GetHgi());
+  }
+  catch (const std::exception& exception) {
+    reason = exception.what();
+  }
+  if (!candidate || candidate->GetCurrentRendererId().IsEmpty()) {
+    for (const auto& error : errors) {
+      reason += "\n" + error.GetCommentary();
+    }
+    errors.Clear();
+    wolfi::logging::Logger::Log("Cannot activate Hydra renderer " + id.GetString() + ": " + reason);
+    return false;
   }
 
-  _hydraEngine = std::make_unique<hydra::WolfiHydraEngine>(stormAvailable ? stormRendererPlugin : pxr::TfToken(),
-                                                           device->GetHgi());
-  _hydraEngine->SetEnablePresentation(false);
-  wolfi::logging::Logger::Log("Populating renderer plugin list");
-  _PopulateRendererButton();
-  if (_hydraEngine != nullptr) {
-    wolfi::logging::Logger::Log("Active Hydra renderer: " + _hydraEngine->GetCurrentRendererId().GetString());
-  }
+  candidate->SetEnablePresentation(false);
+  candidate->SetRendererAov(pxr::HdAovTokens->color);
+  _ClearHydraOutput(_device);
+  _hydraEngine = std::move(candidate);
+  _rendererPluginId = _hydraEngine->GetCurrentRendererId();
+  _fallbackLightingActive = false;
+  _lastHydraSelectedPaths.clear();
+  _RefreshRendererButtonLabel();
+  wolfi::logging::Logger::Log("Active Hydra renderer: " + _rendererPluginId.GetString());
+  return true;
 }
 
 void Viewport::_RefreshRendererButtonLabel()
@@ -1713,31 +1724,28 @@ void Viewport::_SelectTool(ViewportTool tool)
 
 void Viewport::_PopulateRendererButton()
 {
-  _rendererPluginIds.clear();
+  _rendererPluginIds = hydra::WolfiHydraEngine::GetRendererPlugins();
   _rendererButton.options.clear();
 
-  const pxr::TfTokenVector plugins = hydra::WolfiHydraEngine::GetRendererPlugins();
-  _rendererPluginIds.reserve(plugins.size());
-  _rendererButton.options.reserve(plugins.size());
+  _rendererButton.options.reserve(_rendererPluginIds.size());
 
-  for (const pxr::TfToken& plugin : plugins) {
+  for (const pxr::TfToken& plugin : _rendererPluginIds) {
     std::string displayName = hydra::WolfiHydraEngine::GetRendererDisplayName(plugin);
     if (displayName.empty()) {
       displayName = plugin.GetString();
     }
 
-    _rendererPluginIds.push_back(plugin.GetString());
     _rendererButton.options.push_back(std::move(displayName));
   }
 
   _rendererButton.onSelect = [this](int index) {
-    if (_hydraEngine == nullptr || index < 0 || index >= static_cast<int>(_rendererPluginIds.size())) {
+    if (_device == nullptr || index < 0 || index >= static_cast<int>(_rendererPluginIds.size())) {
       return;
     }
 
-    if (_hydraEngine->SetRendererPlugin(pxr::TfToken(_rendererPluginIds[static_cast<size_t>(index)]))) {
-      _ClearHydraOutput(_device);
-      _RefreshRendererButtonLabel();
+    const pxr::TfToken& id = _rendererPluginIds[static_cast<size_t>(index)];
+    if (!_hydraEngine || id != _rendererPluginId) {
+      _ActivateRenderer(id);
     }
   };
 
