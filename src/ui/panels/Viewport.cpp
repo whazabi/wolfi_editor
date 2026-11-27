@@ -166,6 +166,16 @@ pxr::GfVec3d ForwardFromAngles(double yaw, double pitch)
                     pxr::GfVec3d(0.0, 0.0, -1.0));
 }
 
+pxr::GfVec3d CameraUpFromForward(const pxr::GfVec3d& forward, const pxr::GfVec3d& upHint = pxr::GfVec3d::YAxis())
+{
+  pxr::GfVec3d right = pxr::GfCross(forward, upHint);
+  if (right.GetLength() < 1e-8) {
+    const pxr::GfVec3d fallbackUp = std::abs(forward[2]) < 0.9 ? pxr::GfVec3d::ZAxis() : pxr::GfVec3d::YAxis();
+    right = pxr::GfCross(forward, fallbackUp);
+  }
+  return pxr::GfCross(right, forward).GetNormalized();
+}
+
 bool ContainsButton(const wolfi::ui::Button& button, float x, float y)
 {
   return x >= button.x && x <= button.x + button.width && y >= button.y && y <= button.y + button.height;
@@ -622,7 +632,6 @@ void Viewport::OnTick(double deltaSeconds)
   pxr::GfVec3d movement(0.0);
   const pxr::GfVec3d forward = _Forward();
   const pxr::GfVec3d right = _Right();
-  const pxr::GfVec3d up(0.0, 1.0, 0.0);
 
   if (_keyDown[GLFW_KEY_W]) {
     movement += forward;
@@ -637,10 +646,10 @@ void Viewport::OnTick(double deltaSeconds)
     movement -= right;
   }
   if (_keyDown[GLFW_KEY_SPACE]) {
-    movement += up;
+    movement += _cameraUp;
   }
   if (_keyDown[GLFW_KEY_C]) {
-    movement -= up;
+    movement -= _cameraUp;
   }
 
   if (movement.GetLength() < 1e-8) {
@@ -715,16 +724,7 @@ pxr::GfVec3d Viewport::_Forward() const
 
 pxr::GfVec3d Viewport::_Right() const
 {
-  pxr::GfVec3d right = pxr::GfCross(_Forward(), _cameraUp);
-  if (right.GetLength() < 1e-8) {
-    right = pxr::GfCross(_Forward(), pxr::GfVec3d(0.0, 0.0, 1.0));
-  }
-  return Normalized(right, pxr::GfVec3d(1.0, 0.0, 0.0));
-}
-
-pxr::GfVec3d Viewport::_Up() const
-{
-  return Normalized(pxr::GfCross(_Right(), _Forward()), _cameraUp);
+  return pxr::GfCross(_Forward(), _cameraUp).GetNormalized();
 }
 
 bool Viewport::_PointerInContent(float localX, float localY) const
@@ -852,7 +852,7 @@ pxr::GfVec3d Viewport::_ComputePickRay(double x, double y) const
 
   const double aspect = width / height;
   const double tanHalfFov = std::tan(kPerspectiveFov * kDegToRad * 0.5);
-  const pxr::GfVec3d ray = _Forward() + _Right() * (ndcX * tanHalfFov * aspect) + _Up() * (ndcY * tanHalfFov);
+  const pxr::GfVec3d ray = _Forward() + _Right() * (ndcX * tanHalfFov * aspect) + _cameraUp * (ndcY * tanHalfFov);
   return Normalized(ray, _Forward());
 }
 
@@ -867,7 +867,7 @@ pxr::GfVec3d Viewport::_ComputePickEye(double x, double y) const
   const double aspect = width / height;
   const double ndcX = ((x - static_cast<double>(_bounds.offset.x)) / width) * 2.0 - 1.0;
   const double ndcY = 1.0 - ((y - static_cast<double>(_bounds.offset.y)) / height) * 2.0;
-  return _cameraEye + _Right() * (ndcX * _orthoHeight * aspect * 0.5) + _Up() * (ndcY * _orthoHeight * 0.5);
+  return _cameraEye + _Right() * (ndcX * _orthoHeight * aspect * 0.5) + _cameraUp * (ndcY * _orthoHeight * 0.5);
 }
 
 bool Viewport::_IntersectPlane(
@@ -1161,7 +1161,7 @@ void Viewport::_FrameRange(const pxr::GfRange3d& range)
   _orthoHeight = sceneSize * 1.2;
   _cameraTarget = center;
   _cameraEye = center + pxr::GfVec3d(_orbitDistance * 0.5, _orbitDistance * 0.3, _orbitDistance * 0.5);
-  _cameraUp = pxr::GfVec3d(0.0, 1.0, 0.0);
+  _cameraUp = CameraUpFromForward(_Forward());
   _cameraInitialized = true;
   _SyncAnglesFromCamera();
 }
@@ -1172,7 +1172,7 @@ void Viewport::_SetOrbitView(const pxr::GfVec3d& directionFromPivot, const pxr::
   const pxr::GfVec3d direction = Normalized(directionFromPivot, pxr::GfVec3d(0.0, 0.0, 1.0));
   _cameraEye = _orbitPivot + direction * _orbitDistance;
   _cameraTarget = _orbitPivot;
-  _cameraUp = Normalized(up, pxr::GfVec3d(0.0, 1.0, 0.0));
+  _cameraUp = CameraUpFromForward(-direction, up);
   _SyncAnglesFromCamera();
 }
 
@@ -1191,7 +1191,7 @@ void Viewport::_Zoom(double steps)
 void Viewport::_Pan(double dx, double dy)
 {
   const double scale = (_orthographic ? _orthoHeight : _orbitDistance) * kPanSensitivity;
-  const pxr::GfVec3d delta = _Right() * (-dx * scale) + _Up() * (dy * scale);
+  const pxr::GfVec3d delta = _Right() * (-dx * scale) + _cameraUp * (dy * scale);
   _cameraEye += delta;
   _cameraTarget += delta;
   _orbitPivot += delta;
@@ -1206,7 +1206,7 @@ void Viewport::_Orbit(double dx, double dy)
   _orbitDistance = std::max((_cameraEye - _orbitPivot).GetLength(), 0.1);
   _cameraTarget = _orbitPivot;
   _cameraEye = _orbitPivot - forward * _orbitDistance;
-  _cameraUp = pxr::GfVec3d(0.0, 1.0, 0.0);
+  _cameraUp = CameraUpFromForward(forward);
 }
 
 void Viewport::_SyncAnglesFromCamera()
@@ -1221,8 +1221,9 @@ void Viewport::_ApplyEgoMouseLook(double dx, double dy)
 {
   _yaw += dx * kMouseLookSensitivity;
   _pitch = std::clamp(_pitch - dy * kMouseLookSensitivity, kMinPitch, kMaxPitch);
-  _cameraTarget = _cameraEye + ForwardFromAngles(_yaw, _pitch);
-  _cameraUp = pxr::GfVec3d(0.0, 1.0, 0.0);
+  const pxr::GfVec3d forward = ForwardFromAngles(_yaw, _pitch);
+  _cameraTarget = _cameraEye + forward;
+  _cameraUp = CameraUpFromForward(forward);
 }
 
 void Viewport::_SetCursorCaptured(bool captured)
@@ -1267,7 +1268,7 @@ bool Viewport::_PickSelectedPrim(double x, double y, bool toggle)
   const pxr::GfVec3d pickEye = _ComputePickEye(x, y);
   const pxr::GfVec3d pickRay = _ComputePickRay(x, y);
   pxr::GfMatrix4d pickViewMatrix;
-  pickViewMatrix.SetLookAt(pickEye, pickEye + pickRay, _Up());
+  pickViewMatrix.SetLookAt(pickEye, pickEye + pickRay, _cameraUp);
 
   hydra::WolfiHydraRenderParams params;
   params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
@@ -1386,7 +1387,7 @@ void Viewport::_BeginTransformDrag(TransformAxis axis, double x, double y)
   }
   _transformStartCursorScreen = pxr::GfVec3d(x, y, 0.0);
   _transformStartRight = _Right();
-  _transformStartUp = _Up();
+  _transformStartUp = _cameraUp;
   _transformStartForward = _Forward();
 
   _transformDragEntries.clear();

@@ -66,7 +66,6 @@ class Viewport : public Panel {
   [[nodiscard]] pxr::GfRange3d _ComputePrimRange(const pxr::SdfPath& path) const;
   [[nodiscard]] pxr::GfVec3d _Forward() const;
   [[nodiscard]] pxr::GfVec3d _Right() const;
-  [[nodiscard]] pxr::GfVec3d _Up() const;
   [[nodiscard]] bool _PointerInContent(float localX, float localY) const;
   [[nodiscard]] bool _PointerOverControls(float localX, float localY) const;
   [[nodiscard]] pxr::GfMatrix4d _ComputeProjectionMatrix(uint32_t width, uint32_t height) const;
