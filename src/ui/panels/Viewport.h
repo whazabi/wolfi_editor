@@ -81,8 +81,6 @@ class Viewport : public Panel {
                                      pxr::GfVec3d* hit) const;
   [[nodiscard]] TransformAxis _PickTransformAxis(double x, double y) const;
   [[nodiscard]] pxr::GfRange3d _ComputeSelectionRange(const pxr::SdfPathVector& paths) const;
-  void _ApplyFallbackLighting();
-  void _ClearFallbackLighting();
   void _ClearHydraOutput(render::VulkanDevice* device = nullptr);
   void _EnsureEngine();
   bool _ActivateRenderer(const pxr::TfToken& id);
@@ -93,6 +91,7 @@ class Viewport : public Panel {
   void _ResetCameraToStage();
   void _UpdateViewportGuide();
   void _UpdateTransformGizmo();
+  void _UpdateCameraLight();
   void _DrawTransformGizmoOverlay();
   void _DrawGizmoScreenSegment(const pxr::GfVec3d& screenA,
                                const pxr::GfVec3d& screenB,
@@ -171,7 +170,6 @@ class Viewport : public Panel {
   bool _cameraInitialized = false;
   bool _cursorCaptured = false;
   bool _hasLastCursor = false;
-  bool _fallbackLightingActive = false;
   bool _selectionDragActive = false;
   bool _selectionDragMoved = false;
   bool _selectionDragAdditive = false;

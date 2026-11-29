@@ -16,6 +16,12 @@
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/legacyRenderControlInterface.h"
 #include "pxr/imaging/hd/light.h"
+#include "pxr/imaging/hd/lightSchema.h"
+#include "pxr/imaging/hd/materialConnectionSchema.h"
+#include "pxr/imaging/hd/materialNetworkSchema.h"
+#include "pxr/imaging/hd/materialNodeParameterSchema.h"
+#include "pxr/imaging/hd/materialNodeSchema.h"
+#include "pxr/imaging/hd/materialSchema.h"
 #include "pxr/imaging/hd/materialBindingsSchema.h"
 #include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
 #include "pxr/imaging/hd/overlayContainerDataSource.h"
@@ -77,6 +83,7 @@ const SdfPath kViewportGuideAxesPath("/__WolfiViewportGuide/Axes");
 const SdfPath kTransformGizmoRootPath("/__WolfiTransformGizmo");
 const SdfPath kTransformGizmoAxesPath("/__WolfiTransformGizmo/Axes");
 const SdfPath kTransformGizmoRingsPath("/__WolfiTransformGizmo/Rings");
+const SdfPath kCameraLightPath("/__WolfiCameraLight");
 
 template<typename T> typename HdRetainedTypedSampledDataSource<T>::Handle _Retained(const T& value)
 {
@@ -308,6 +315,93 @@ void _BuildTransformGizmoPrims(const GfVec3d& pivot,
   entries->push_back({kTransformGizmoAxesPath,
                       HdPrimTypeTokens->basisCurves,
                       _BuildCurveDataSource(points, vertexCounts, colors, HdPrimvarSchemaTokens->vertex, 3.0f)});
+}
+
+HdContainerDataSourceHandle _BuildCameraLightDataSource(const WolfiHydraCameraLight& light)
+{
+  const TfToken names[] = {
+      HdLightTokens->color,
+      HdLightTokens->intensity,
+      HdLightTokens->exposure,
+      HdLightTokens->diffuse,
+      HdLightTokens->specular,
+      HdLightTokens->normalize,
+      HdLightTokens->enableColorTemperature,
+      HdLightTokens->colorTemperature,
+      HdLightTokens->radius,
+      HdLightTokens->shapingFocus,
+      HdLightTokens->shapingConeAngle,
+      HdLightTokens->shapingConeSoftness,
+      HdLightTokens->hasShadow,
+      HdLightTokens->shadowEnable,
+  };
+  const HdSampledDataSourceHandle values[] = {
+      _Retained(GfVec3f(1.0f, 1.0f, 1.0f)),
+      _Retained(light.intensity),
+      _Retained(0.0f),
+      _Retained(1.0f),
+      _Retained(1.0f),
+      _Retained(true),
+      _Retained(false),
+      _Retained(6500.0f),
+      _Retained(light.radius),
+      _Retained(0.0f),
+      _Retained(light.coneAngle),
+      _Retained(light.coneSoftness),
+      _Retained(false),
+      _Retained(false),
+  };
+  static_assert(std::size(names) == std::size(values));
+  constexpr size_t kParamCount = std::size(names);
+
+  // Storm and the scene index emulation read light parameters from the
+  // 'light' container.
+  HdDataSourceBaseHandle lightValues[kParamCount];
+  std::copy(std::begin(values), std::end(values), lightValues);
+  HdContainerDataSourceHandle lightParams = HdRetainedContainerDataSource::New(kParamCount, names, lightValues);
+
+  // Renderers such as HdWolfi read light parameters from the light shader
+  // network instead, as UsdImaging provides it for UsdLux lights: a node
+  // connected to the 'light' terminal of the universal render context.
+  HdDataSourceBaseHandle nodeParams[kParamCount];
+  for (size_t i = 0; i < kParamCount; ++i) {
+    nodeParams[i] = HdMaterialNodeParameterSchema::Builder().SetValue(values[i]).Build();
+  }
+  static const TfToken kLightNodeName("light");
+  static const TfToken kLightShaderId("DiskLight");
+  HdContainerDataSourceHandle lightNode =
+      HdMaterialNodeSchema::Builder()
+          .SetNodeIdentifier(_Retained(kLightShaderId))
+          .SetParameters(HdRetainedContainerDataSource::New(kParamCount, names, nodeParams))
+          .SetInputConnections(HdRetainedContainerDataSource::New())
+          .Build();
+  HdContainerDataSourceHandle lightTerminal = HdMaterialConnectionSchema::Builder()
+                                                  .SetUpstreamNodePath(_Retained(kLightNodeName))
+                                                  .SetUpstreamNodeOutputName(_Retained(TfToken("out")))
+                                                  .Build();
+  HdContainerDataSourceHandle network =
+      HdMaterialNetworkSchema::Builder()
+          .SetNodes(HdRetainedContainerDataSource::New(kLightNodeName, lightNode))
+          .SetTerminals(HdRetainedContainerDataSource::New(HdMaterialTerminalTokens->light, lightTerminal))
+          .Build();
+  const TfToken contextNames[] = {HdMaterialSchemaTokens->universalRenderContext};
+  const HdDataSourceBaseHandle contextNetworks[] = {network};
+  HdContainerDataSourceHandle material = HdMaterialSchema::BuildRetained(1, contextNames, contextNetworks);
+
+  HdContainerDataSourceHandle xform = HdXformSchema::Builder()
+                                          .SetMatrix(_Retained(light.transform))
+                                          .SetResetXformStack(_Retained(true))
+                                          .Build();
+  HdContainerDataSourceHandle visibility = HdVisibilitySchema::Builder().SetVisibility(_Retained(true)).Build();
+
+  return HdRetainedContainerDataSource::New(HdLightSchema::GetSchemaToken(),
+                                            lightParams,
+                                            HdMaterialSchema::GetSchemaToken(),
+                                            material,
+                                            HdXformSchema::GetSchemaToken(),
+                                            xform,
+                                            HdVisibilitySchema::GetSchemaToken(),
+                                            visibility);
 }
 
 }  // namespace
@@ -583,6 +677,7 @@ void WolfiHydraEngine::_DestroyHydraObjects()
     _appSceneIndices = nullptr;
     _viewportGuideInserted = false;
     _transformGizmoInserted = false;
+    _cameraLightInserted = false;
   }
 
   {
@@ -1010,6 +1105,43 @@ void WolfiHydraEngine::SetTransformGizmoVisible(bool visible)
   else if (_transformGizmoInserted) {
     _mergingSceneIndex->RemoveInputScene(_transformGizmoSceneIndex);
     _transformGizmoInserted = false;
+  }
+}
+
+void WolfiHydraEngine::SetCameraLight(const WolfiHydraCameraLight& light, bool visible)
+{
+  if (!_cameraLightSceneIndex) {
+    _cameraLightSceneIndex = HdRetainedSceneIndex::New();
+  }
+
+  if (!_cameraLightValid || !(_cameraLight == light)) {
+    _cameraLight = light;
+    _cameraLightValid = true;
+    // Re-adding an existing path replaces its data source.
+    _cameraLightSceneIndex->AddPrims(
+        {{kCameraLightPath, HdPrimTypeTokens->diskLight, _BuildCameraLightDataSource(light)}});
+  }
+
+  SetCameraLightVisible(visible);
+}
+
+void WolfiHydraEngine::SetCameraLightVisible(bool visible)
+{
+  _cameraLightVisible = visible;
+
+  if (!_mergingSceneIndex || !_cameraLightSceneIndex) {
+    return;
+  }
+
+  if (visible) {
+    if (!_cameraLightInserted) {
+      _mergingSceneIndex->InsertInputScenes({{_cameraLightSceneIndex, kCameraLightPath}});
+      _cameraLightInserted = true;
+    }
+  }
+  else if (_cameraLightInserted) {
+    _mergingSceneIndex->RemoveInputScene(_cameraLightSceneIndex);
+    _cameraLightInserted = false;
   }
 }
 
@@ -1642,6 +1774,10 @@ bool WolfiHydraEngine::_CreateSceneIndicesAndRenderer(HdRendererPluginHandle con
   if (_transformGizmoVisible && _transformGizmoSceneIndex) {
     _mergingSceneIndex->InsertInputScenes({{_transformGizmoSceneIndex, kTransformGizmoRootPath}});
     _transformGizmoInserted = true;
+  }
+  if (_cameraLightVisible && _cameraLightSceneIndex) {
+    _mergingSceneIndex->InsertInputScenes({{_cameraLightSceneIndex, kCameraLightPath}});
+    _cameraLightInserted = true;
   }
 
   {

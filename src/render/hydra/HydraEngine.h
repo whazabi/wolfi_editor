@@ -16,8 +16,8 @@
 #include "pxr/imaging/hd/noticeBatchingSceneIndex.h"
 #include "pxr/imaging/hd/pluginRendererUniqueHandle.h"
 #include "pxr/imaging/hd/rendererCreateArgsSchema.h"
-#include "pxr/imaging/hd/rprimCollection.h"
 #include "pxr/imaging/hd/retainedSceneIndex.h"
+#include "pxr/imaging/hd/rprimCollection.h"
 #include "pxr/imaging/hd/sceneIndex.h"
 
 #include "pxr/imaging/hdx/renderSetupTask.h"
@@ -76,6 +76,18 @@ using pxr::UsdStage;
 using UsdStageWeakPtr = TfWeakPtr<UsdStage>;
 
 enum class WolfiHydraTransformGizmoMode { None, Move, Rotate, Scale };
+
+/// Engine-local disk spot light attached to the viewing camera. It is injected
+/// into this engine's Hydra scene only and never authored on the USD stage.
+struct WolfiHydraCameraLight {
+  GfMatrix4d transform{1.0};
+  float radius = 0.05f;
+  float intensity = 1.0f;
+  float coneAngle = 45.0f;
+  float coneSoftness = 0.25f;
+
+  bool operator==(const WolfiHydraCameraLight&) const = default;
+};
 
 namespace WolfiHydraEngine_Impl {
 using _AppSceneIndicesSharedPtr = std::shared_ptr<struct _AppSceneIndices>;
@@ -198,6 +210,12 @@ class WolfiHydraEngine {
 
   WOLFIHYDRA_API
   void SetTransformGizmoVisible(bool visible);
+
+  WOLFIHYDRA_API
+  void SetCameraLight(const WolfiHydraCameraLight& light, bool visible);
+
+  WOLFIHYDRA_API
+  void SetCameraLightVisible(bool visible);
 
   /// @}
 
@@ -811,6 +829,11 @@ class WolfiHydraEngine {
   bool _transformGizmoVisible = false;
   bool _transformGizmoInserted = false;
   double _transformGizmoSize = 0.0;
+  HdRetainedSceneIndexRefPtr _cameraLightSceneIndex;
+  WolfiHydraCameraLight _cameraLight;
+  bool _cameraLightValid = false;
+  bool _cameraLightVisible = false;
+  bool _cameraLightInserted = false;
 
   HdMergingSceneIndexRefPtr _mergingSceneIndex;
   HdCachingSceneIndexRefPtr _cachingSceneIndex;

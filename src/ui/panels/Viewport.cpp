@@ -132,6 +132,10 @@ constexpr double kDegToRad = kPi / 180.0;
 constexpr double kMinPitch = -89.0 * kDegToRad;
 constexpr double kMaxPitch = 89.0 * kDegToRad;
 constexpr double kPerspectiveFov = 45.0;
+constexpr double kCameraLightOffsetRatio = 0.03;
+constexpr double kCameraLightRadiusRatio = 0.005;
+constexpr float kCameraLightConeAngle = 45.0f;
+constexpr float kCameraLightConeSoftness = 0.25f;
 constexpr double kMouseLookSensitivity = 0.003;
 constexpr double kOrbitSensitivity = 0.006;
 constexpr double kPanSensitivity = 0.0025;
@@ -355,12 +359,7 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   _ApplyPendingTransformDrag();
   _UpdateHydraSelection();
   _UpdateTransformGizmo();
-  if (_StageHasSceneLights()) {
-    _ClearFallbackLighting();
-  }
-  else {
-    _ApplyFallbackLighting();
-  }
+  _UpdateCameraLight();
 
   hydra::WolfiHydraRenderParams params;
   params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
@@ -670,7 +669,7 @@ bool Viewport::_StageHasSceneLights() const
     return false;
   }
 
-  for (const pxr::UsdPrim& prim : _stage->Traverse()) {
+  for (const pxr::UsdPrim& prim : _stage->Traverse(pxr::UsdTraverseInstanceProxies())) {
     if (prim.HasAPI<pxr::UsdLuxLightAPI>()) {
       return true;
     }
@@ -1603,36 +1602,29 @@ void Viewport::_SelectNavigationMode(ViewportNavigationMode mode)
   _SyncAnglesFromCamera();
 }
 
-void Viewport::_ApplyFallbackLighting()
+void Viewport::_UpdateCameraLight()
 {
-  if (_hydraEngine == nullptr || _fallbackLightingActive) {
+  if (_hydraEngine == nullptr) {
     return;
   }
 
-  pxr::GlfSimpleLight light(pxr::GfVec4f(0.0f, 0.0f, 1.0f, 0.0f));
-  light.SetAmbient(pxr::GfVec4f(0.08f, 0.08f, 0.08f, 1.0f));
-  light.SetDiffuse(pxr::GfVec4f(0.85f, 0.85f, 0.82f, 1.0f));
-  light.SetSpecular(pxr::GfVec4f(0.15f, 0.15f, 0.15f, 1.0f));
-  light.SetIsCameraSpaceLight(true);
-
-  pxr::GlfSimpleMaterial material;
-  material.SetAmbient(pxr::GfVec4f(0.2f, 0.2f, 0.2f, 1.0f));
-  material.SetDiffuse(pxr::GfVec4f(0.8f, 0.8f, 0.8f, 1.0f));
-  material.SetSpecular(pxr::GfVec4f(0.1f, 0.1f, 0.1f, 1.0f));
-  material.SetShininess(16.0);
-
-  _hydraEngine->SetLightingState({light}, material, pxr::GfVec4f(0.04f, 0.04f, 0.04f, 1.0f));
-  _fallbackLightingActive = true;
-}
-
-void Viewport::_ClearFallbackLighting()
-{
-  if (_hydraEngine == nullptr || !_fallbackLightingActive) {
+  // The camera light only lives in this viewport's Hydra scene. It is never
+  // authored on the shared USD stage, and is only used while the stage
+  // provides no lights of its own.
+  if (_StageHasSceneLights()) {
+    _hydraEngine->SetCameraLightVisible(false);
     return;
   }
 
-  _hydraEngine->SetLightingState(pxr::GlfSimpleLightVector(), pxr::GlfSimpleMaterial(), pxr::GfVec4f(0.0f));
-  _fallbackLightingActive = false;
+  const pxr::GfMatrix4d offset = pxr::GfMatrix4d().SetTranslate(pxr::GfVec3d(0.0, _sceneSize * kCameraLightOffsetRatio, 0.0));
+  hydra::WolfiHydraCameraLight light;
+  light.transform = offset * _viewMatrix.GetInverse();
+  light.radius = static_cast<float>(_sceneSize * kCameraLightRadiusRatio);
+  // Scale power for distance falloff at the framing distance.
+  light.intensity = static_cast<float>(_sceneSize * _sceneSize);
+  light.coneAngle = kCameraLightConeAngle;
+  light.coneSoftness = kCameraLightConeSoftness;
+  _hydraEngine->SetCameraLight(light, true);
 }
 
 void Viewport::_ClearHydraOutput(render::VulkanDevice* device)
@@ -1688,7 +1680,6 @@ bool Viewport::_ActivateRenderer(const pxr::TfToken& id)
   _ClearHydraOutput(_device);
   _hydraEngine = std::move(candidate);
   _rendererPluginId = _hydraEngine->GetCurrentRendererId();
-  _fallbackLightingActive = false;
   _lastHydraSelectedPaths.clear();
   _RefreshRendererButtonLabel();
   wolfi::logging::Logger::Log("Active Hydra renderer: " + _rendererPluginId.GetString());
