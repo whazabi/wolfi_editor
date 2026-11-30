@@ -78,6 +78,8 @@ constexpr double kFrameStatsRefreshSeconds = 0.25;
 constexpr float kFrameStatsTextSize = 14.0f;
 constexpr float kFrameStatsLineHeight = 18.0f;
 constexpr float kFrameStatsWidth = 170.0f;
+// Boolean render setting HdWolfi uses to switch temporal anti-aliasing on and off.
+const pxr::TfToken kEnableTaaSetting("wolfi:enableTAA");
 
 // Viewport background as it should appear on screen (linear-encoded display values).
 constexpr float kViewportBackgroundLinear[3] = {0.00719f, 0.00854f, 0.01341f};
@@ -204,6 +206,11 @@ Viewport::Viewport()
   _fpsCheckbox.height = 22.0f;
   _fpsCheckbox.text = "FPS";
   _fpsCheckbox.onToggle = [this](bool) { _ResetFrameStats(); };
+
+  _antiAliasingCheckbox.width = 44.0f;
+  _antiAliasingCheckbox.height = 22.0f;
+  _antiAliasingCheckbox.text = "AA";
+  _antiAliasingCheckbox.onToggle = [this](bool) { _ApplyAntiAliasingSetting(); };
 
   _navigationButton.width = 92.0f;
   _navigationButton.height = 22.0f;
@@ -380,6 +387,9 @@ void Viewport::Draw()
   const float navigationLabelY = _header.size + kControlsTopMargin + (kControlsRowHeight - kControlTextSize) * 0.5f;
   DrawText(kNavigationLabel, navigationLabelX, navigationLabelY, kControlTextSize, kControlLabelColor);
   _navigationButton.Draw(*this);
+  if (_rendererSupportsAntiAliasing) {
+    _antiAliasingCheckbox.Draw(*this);
+  }
   _fpsCheckbox.Draw(*this);
   _rendererButton.Draw(*this);
   if (_fpsCheckbox.checked) {
@@ -414,6 +424,9 @@ void Viewport::OnCursorPos(double x, double y)
   _navigationButton.OnCursorPos(localX, localY);
   _rendererButton.OnCursorPos(localX, localY);
   _fpsCheckbox.OnCursorPos(localX, localY);
+  if (_rendererSupportsAntiAliasing) {
+    _antiAliasingCheckbox.OnCursorPos(localX, localY);
+  }
 
   if (_hasLastCursor) {
     const double dx = x - _lastCursorX;
@@ -476,6 +489,9 @@ void Viewport::OnMouseButton(int button, int action, int mods)
   _navigationButton.OnMouseButton(button, action);
   _rendererButton.OnMouseButton(button, action);
   _fpsCheckbox.OnMouseButton(button, action);
+  if (_rendererSupportsAntiAliasing) {
+    _antiAliasingCheckbox.OnMouseButton(button, action);
+  }
 
   if (controlsCaptureClick || !_PointerInContent(localX, localY)) {
     return;
@@ -695,7 +711,8 @@ bool Viewport::_PointerOverControls(float localX, float localY) const
     return ContainsButton(button, localX, localY);
   });
   return overToolButton || ContainsDropdown(_navigationButton, localX, localY) ||
-         ContainsDropdown(_rendererButton, localX, localY) || _fpsCheckbox.Contains(localX, localY);
+         ContainsDropdown(_rendererButton, localX, localY) || _fpsCheckbox.Contains(localX, localY) ||
+         (_rendererSupportsAntiAliasing && _antiAliasingCheckbox.Contains(localX, localY));
 }
 
 pxr::GfMatrix4d Viewport::_ComputeProjectionMatrix(uint32_t width, uint32_t height) const
@@ -1645,10 +1662,28 @@ bool Viewport::_ActivateRenderer(const pxr::TfToken& id)
   _hydraEngine = std::move(candidate);
   _rendererPluginId = _hydraEngine->GetCurrentRendererId();
   _ResetFrameStats();
+
+  _rendererSupportsAntiAliasing = false;
+  for (const hydra::WolfiHydraRendererSetting& setting : _hydraEngine->GetRendererSettingsList()) {
+    if (setting.key == kEnableTaaSetting && setting.type == hydra::WolfiHydraRendererSetting::TYPE_FLAG) {
+      _rendererSupportsAntiAliasing = true;
+      break;
+    }
+  }
+  _ApplyAntiAliasingSetting();
   _lastHydraSelectedPaths.clear();
   _RefreshRendererButtonLabel();
   wolfi::logging::Logger::Log("Active Hydra renderer: " + _rendererPluginId.GetString());
   return true;
+}
+
+void Viewport::_ApplyAntiAliasingSetting()
+{
+  if (_hydraEngine == nullptr || !_rendererSupportsAntiAliasing) {
+    return;
+  }
+  // The checkbox state carries over when switching between renderers that support TAA.
+  _hydraEngine->SetRendererSetting(kEnableTaaSetting, pxr::VtValue(_antiAliasingCheckbox.checked));
 }
 
 void Viewport::_RefreshRendererButtonLabel()
@@ -1719,6 +1754,8 @@ void Viewport::_LayoutControls()
   _rendererButton.y = 3.0f;
   _fpsCheckbox.x = std::max(12.0f, _rendererButton.x - _fpsCheckbox.width - kControlGap);
   _fpsCheckbox.y = _rendererButton.y;
+  _antiAliasingCheckbox.x = std::max(12.0f, _fpsCheckbox.x - _antiAliasingCheckbox.width - kControlGap);
+  _antiAliasingCheckbox.y = _rendererButton.y;
 
   float toolY = controlsY + kControlsRowHeight + 16.0f;
   for (Button& button : _toolButtons) {
