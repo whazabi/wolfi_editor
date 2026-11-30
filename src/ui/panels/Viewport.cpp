@@ -187,7 +187,6 @@ namespace wolfi::ui {
 
 namespace {
 
-
 }  // namespace
 
 Viewport::Viewport()
@@ -659,7 +658,7 @@ void Viewport::OnTick(double deltaSeconds)
     return;
   }
 
-  const double speedMultiplier = (_keyDown[GLFW_KEY_LEFT_SHIFT] || _keyDown[GLFW_KEY_RIGHT_SHIFT]) ? 3.0 : 1.0;
+  const double speedMultiplier = (_keyDown[GLFW_KEY_LEFT_SHIFT] || _keyDown[GLFW_KEY_RIGHT_SHIFT]) ? 1.0 : 0.05;
   const double speed = std::max(_sceneSize * 0.35, 1.0) * speedMultiplier;
   const pxr::GfVec3d delta = movement.GetNormalized() * speed * deltaSeconds;
   _cameraEye += delta;
@@ -1852,14 +1851,15 @@ void Viewport::_RecordFrameTime()
   }
   _frameSamples.push_back(FrameSample{now, frameSeconds});
 
-  const Clock::time_point windowStart =
-    now - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(kFrameStatsWindowSeconds));
+  const Clock::time_point windowStart = now - std::chrono::duration_cast<Clock::duration>(
+                                                  std::chrono::duration<double>(kFrameStatsWindowSeconds));
   while (!_frameSamples.empty() && _frameSamples.front().time < windowStart) {
     _frameSamples.pop_front();
   }
 
   if (std::chrono::duration<double>(now - _lastStatsRefresh).count() < kFrameStatsRefreshSeconds &&
-      _displayedCurrentFps > 0.0) {
+      _displayedCurrentFps > 0.0)
+  {
     return;
   }
   _lastStatsRefresh = now;
