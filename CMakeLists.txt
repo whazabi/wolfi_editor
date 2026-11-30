@@ -25,6 +25,8 @@ endif()
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(msdfgen CONFIG REQUIRED)
+find_package(NanoSVG CONFIG REQUIRED)
+find_package(PNG REQUIRED)
 find_package(pxr REQUIRED)
 if(PXR_VERSION LESS 2608)
     message(FATAL_ERROR "Wolfi Hydra requires OpenUSD 26.08 or newer (found ${PXR_VERSION}).")
@@ -75,6 +77,8 @@ set(WOLFI_SHADER_SOURCES
     src/render/shaders/panel_rect.frag
     src/render/shaders/panel_text.vert
     src/render/shaders/panel_text.frag
+    src/render/shaders/panel_image.vert
+    src/render/shaders/panel_image.frag
     src/render/shaders/composite.vert
     src/render/shaders/composite.frag
 )
@@ -116,6 +120,8 @@ add_executable(wolfi-editor
     src/app/PluginPathResolver.h
     src/app/Workspace.h
     src/render/DrawCommands.h
+    src/render/ImageLoader.cpp
+    src/render/ImageLoader.h
     src/render/Vma.cpp
     src/render/VulkanDevice.cpp
     src/render/VulkanDevice.h
@@ -147,6 +153,7 @@ add_executable(wolfi-editor
     src/ui/MenuBar.h
     src/ui/FileDialog.cpp
     src/ui/FileDialog.h
+    src/ui/Icons.h
     src/ui/panels/LogPanel.cpp
     src/ui/panels/LogPanel.h
     src/ui/panels/Viewport.h
@@ -196,6 +203,9 @@ target_link_libraries(wolfi-editor PRIVATE
     usdUI
     usdShade
     ${WOLFI_MSDFGEN_LIBS}
+    NanoSVG::nanosvg
+    NanoSVG::nanosvgrast
+    PNG::PNG
     ${PXR_LIBRARIES}
 )
 
