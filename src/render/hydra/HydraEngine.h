@@ -199,8 +199,10 @@ class WolfiHydraEngine {
   WOLFIHYDRA_API
   void SetRootVisibility(bool isVisible);
 
+  /// Sets the Hydra-side viewport guide (the vertical Y axis of length \p size). The ground grid itself
+  /// is drawn by the viewport composite pass.
   WOLFIHYDRA_API
-  void SetViewportGuide(double size, double spacing, bool visible);
+  void SetViewportGuide(double size, bool visible);
 
   WOLFIHYDRA_API
   void SetViewportGuideVisible(bool visible);
@@ -822,7 +824,6 @@ class WolfiHydraEngine {
   bool _viewportGuideVisible = false;
   bool _viewportGuideInserted = false;
   double _viewportGuideSize = 0.0;
-  double _viewportGuideSpacing = 0.0;
   HdRetainedSceneIndexRefPtr _transformGizmoSceneIndex;
   GfVec3d _transformGizmoPivot{0.0, 0.0, 0.0};
   WolfiHydraTransformGizmoMode _transformGizmoMode = WolfiHydraTransformGizmoMode::None;

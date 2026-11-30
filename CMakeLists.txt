@@ -81,6 +81,7 @@ set(WOLFI_SHADER_SOURCES
     src/render/shaders/panel_image.frag
     src/render/shaders/composite.vert
     src/render/shaders/composite.frag
+    src/render/shaders/viewport_composite.frag
 )
 
 set(WOLFI_SHADER_OUTPUTS)

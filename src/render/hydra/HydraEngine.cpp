@@ -76,9 +76,7 @@ TF_DEFINE_ENV_SETTING(WOLFIHYDRA_ENGINE_ENABLE_CACHING_SCENE_INDEX, false, "Use 
 namespace {
 
 constexpr double kViewportGuideEpsilon = 1e-6;
-constexpr int kViewportGuideMaxHalfSteps = 1000;
 const SdfPath kViewportGuideRootPath("/__WolfiViewportGuide");
-const SdfPath kViewportGuideGridPath("/__WolfiViewportGuide/Grid");
 const SdfPath kViewportGuideAxesPath("/__WolfiViewportGuide/Axes");
 const SdfPath kTransformGizmoRootPath("/__WolfiTransformGizmo");
 const SdfPath kTransformGizmoAxesPath("/__WolfiTransformGizmo/Axes");
@@ -163,62 +161,30 @@ GfVec3f _DisplayColor(float r, float g, float b)
   return GfVec3f(_SrgbToLinear(r), _SrgbToLinear(g), _SrgbToLinear(b));
 }
 
-void _BuildGuidePrims(double size, double spacing, HdRetainedSceneIndex::AddedPrimEntries* entries)
+// The ground grid and the X/Z axes are drawn procedurally in the viewport composite pass. Only the
+// vertical Y axis, which does not lie in the ground plane, remains a Hydra guide.
+void _BuildGuidePrims(double size, HdRetainedSceneIndex::AddedPrimEntries* entries)
 {
   entries->clear();
-  if (size <= 0.0 || spacing <= 0.0) {
+  if (size <= 0.0) {
     return;
   }
 
-  const int halfSteps = std::clamp(static_cast<int>(std::ceil(size / spacing)), 1, kViewportGuideMaxHalfSteps);
-  const float extent = static_cast<float>(static_cast<double>(halfSteps) * spacing);
-
-  VtArray<GfVec3f> gridPoints;
-  VtArray<int> gridVertexCounts;
-  gridPoints.reserve(static_cast<size_t>((halfSteps * 2 + 1) * 4));
-  gridVertexCounts.reserve(static_cast<size_t>((halfSteps * 2 + 1) * 2));
-
-  for (int i = -halfSteps; i <= halfSteps; ++i) {
-    const float offset = static_cast<float>(static_cast<double>(i) * spacing);
-    gridPoints.push_back(GfVec3f(-extent, 0.0f, offset));
-    gridPoints.push_back(GfVec3f(extent, 0.0f, offset));
-    gridVertexCounts.push_back(2);
-    gridPoints.push_back(GfVec3f(offset, 0.0f, -extent));
-    gridPoints.push_back(GfVec3f(offset, 0.0f, extent));
-    gridVertexCounts.push_back(2);
-  }
-
-  VtArray<GfVec3f> gridColor;
-  gridColor.push_back(_DisplayColor(0.32f, 0.35f, 0.40f));
+  const float extent = static_cast<float>(size);
 
   VtArray<GfVec3f> axisPoints;
   VtArray<int> axisVertexCounts;
   VtArray<GfVec3f> axisColors;
-  axisPoints.reserve(6);
-  axisVertexCounts.reserve(3);
-  axisColors.reserve(6);
-
-  auto addAxis = [&](const GfVec3f& a, const GfVec3f& b, const GfVec3f& color) {
-    axisPoints.push_back(a);
-    axisPoints.push_back(b);
-    axisVertexCounts.push_back(2);
-    axisColors.push_back(color);
-    axisColors.push_back(color);
-  };
-
-  addAxis(GfVec3f(-extent, 0.0f, 0.0f), GfVec3f(extent, 0.0f, 0.0f), _DisplayColor(0.88f, 0.20f, 0.20f));
-  addAxis(GfVec3f(0.0f, 0.0f, 0.0f), GfVec3f(0.0f, extent, 0.0f), _DisplayColor(0.20f, 0.82f, 0.35f));
-  addAxis(GfVec3f(0.0f, 0.0f, -extent), GfVec3f(0.0f, 0.0f, extent), _DisplayColor(0.22f, 0.48f, 0.92f));
+  axisPoints.push_back(GfVec3f(0.0f, 0.0f, 0.0f));
+  axisPoints.push_back(GfVec3f(0.0f, extent, 0.0f));
+  axisVertexCounts.push_back(2);
+  axisColors.push_back(_DisplayColor(0.20f, 0.82f, 0.35f));
 
   entries->push_back({kViewportGuideRootPath, TfToken(), _BuildGuideRootDataSource()});
   entries->push_back(
-      {kViewportGuideGridPath,
-       HdPrimTypeTokens->basisCurves,
-       _BuildCurveDataSource(gridPoints, gridVertexCounts, gridColor, HdPrimvarSchemaTokens->constant, 1.0f)});
-  entries->push_back(
       {kViewportGuideAxesPath,
        HdPrimTypeTokens->basisCurves,
-       _BuildCurveDataSource(axisPoints, axisVertexCounts, axisColors, HdPrimvarSchemaTokens->vertex, 2.5f)});
+       _BuildCurveDataSource(axisPoints, axisVertexCounts, axisColors, HdPrimvarSchemaTokens->constant, 2.5f)});
 }
 
 void _AddLine(VtArray<GfVec3f>* points,
@@ -1015,19 +981,16 @@ void WolfiHydraEngine::SetRootVisibility(const bool isVisible)
   _rootOverridesSceneIndex->SetRootVisibility(isVisible);
 }
 
-void WolfiHydraEngine::SetViewportGuide(double size, double spacing, bool visible)
+void WolfiHydraEngine::SetViewportGuide(double size, bool visible)
 {
   size = std::max(size, 0.0);
-  spacing = std::max(spacing, 0.0);
 
-  const bool sameShape = std::abs(_viewportGuideSize - size) < kViewportGuideEpsilon &&
-                         std::abs(_viewportGuideSpacing - spacing) < kViewportGuideEpsilon;
+  const bool sameShape = std::abs(_viewportGuideSize - size) < kViewportGuideEpsilon;
   if (sameShape && _viewportGuideVisible == visible) {
     return;
   }
 
   _viewportGuideSize = size;
-  _viewportGuideSpacing = spacing;
   _viewportGuideVisible = visible;
 
   if (!_viewportGuideSceneIndex) {
@@ -1036,9 +999,9 @@ void WolfiHydraEngine::SetViewportGuide(double size, double spacing, bool visibl
 
   _viewportGuideSceneIndex->RemovePrims({HdSceneIndexObserver::RemovedPrimEntry(kViewportGuideRootPath)});
 
-  if (size > 0.0 && spacing > 0.0) {
+  if (size > 0.0) {
     HdRetainedSceneIndex::AddedPrimEntries entries;
-    _BuildGuidePrims(size, spacing, &entries);
+    _BuildGuidePrims(size, &entries);
     if (!entries.empty()) {
       _viewportGuideSceneIndex->AddPrims(entries);
     }

@@ -29,6 +29,24 @@
 
 namespace wolfi::render {
 
+// Parameters for the procedural ground grid drawn by VulkanDevice::RecordViewportComposite.
+// The camera is described by its frame rather than a matrix so the shader can build rays without
+// precision loss when the near plane is very small.
+struct ViewportGridParams {
+  float eye[3] = {0.0f, 0.0f, 0.0f};
+  float forward[3] = {0.0f, 0.0f, -1.0f};
+  // Camera right/up scaled by 1 / P[0][0] and 1 / P[1][1]: the per-NDC-unit ray offset (perspective) or
+  // origin offset (orthographic).
+  float right[3] = {1.0f, 0.0f, 0.0f};
+  float up[3] = {0.0f, 1.0f, 0.0f};
+  float nearPlane = 0.1f;
+  float farPlane = 1000.0f;
+  bool orthographic = false;
+  float spacing = 1.0f;
+  float opacity = 1.0f;
+  bool enabled = true;
+};
+
 class VulkanDevice {
  public:
   VulkanDevice() = default;
@@ -62,7 +80,9 @@ class VulkanDevice {
   // SVGs are rasterized at pixelWidth x pixelHeight; PNGs keep their native size and are cached per path.
   // Returns kInvalidImage if the file cannot be loaded (the failure is cached and logged once).
   [[nodiscard]] ImageHandle AcquireImage(const std::filesystem::path& path, uint32_t pixelWidth, uint32_t pixelHeight);
-  [[nodiscard]] VkImageView PrepareHydraColor(const pxr::HgiTextureHandle& texture);
+  // Transitions a Hydra AOV texture (color or depth) for sampling and returns its image view. The original
+  // layout is restored at the end of the frame.
+  [[nodiscard]] VkImageView PrepareHydraTexture(const pxr::HgiTextureHandle& texture);
   [[nodiscard]] VkDescriptorSet AllocateSampledImageDescriptorSet() const;
   void FreeDescriptorSet(VkDescriptorSet descriptorSet) const;
   void UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
@@ -72,6 +92,15 @@ class VulkanDevice {
                        VkDescriptorSet descriptorSet,
                        float width,
                        float height) const;
+  // Descriptor set with binding 0 = Hydra color, binding 1 = Hydra depth.
+  [[nodiscard]] VkDescriptorSet AllocateViewportDescriptorSet() const;
+  void UpdateViewportDescriptor(VkDescriptorSet descriptorSet, VkImageView colorView, VkImageView depthView) const;
+  // Draws the Hydra color output with the ground grid composited on top, occluded by Hydra depth.
+  void RecordViewportComposite(VkCommandBuffer commandBuffer,
+                               VkDescriptorSet descriptorSet,
+                               float width,
+                               float height,
+                               const ViewportGridParams& grid) const;
 
   [[nodiscard]] VkInstance GetInstance() const { return _instance; }
   [[nodiscard]] VkDevice GetDevice() const { return _device; }
@@ -171,6 +200,19 @@ class VulkanDevice {
     float padding[2];
   };
 
+  // Must match ViewportPush in viewport_composite.frag; its prefix matches composite.vert.
+  struct ViewportCompositePushConstants {
+    float rect[4];
+    float targetSize[2];
+    float padding[2];
+    float eye[4];
+    float forward[4];
+    float right[4];
+    float up[4];
+    float misc[4];
+  };
+  static_assert(sizeof(ViewportCompositePushConstants) <= 128, "push constants exceed the guaranteed minimum");
+
   void _RestoreHydraLayouts();
   void _CreateHgi();
   void _AdoptHgiDevice();
@@ -255,16 +297,20 @@ class VulkanDevice {
 
   VkDescriptorPool _descriptorPool = VK_NULL_HANDLE;
   VkDescriptorSetLayout _sampledImageDescriptorSetLayout = VK_NULL_HANDLE;
+  VkDescriptorSetLayout _viewportDescriptorSetLayout = VK_NULL_HANDLE;
   VkSampler _linearSampler = VK_NULL_HANDLE;
+  VkSampler _nearestSampler = VK_NULL_HANDLE;
 
   VkPipelineLayout _rectPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout _textPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout _blitPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout _imagePipelineLayout = VK_NULL_HANDLE;
+  VkPipelineLayout _viewportPipelineLayout = VK_NULL_HANDLE;
   VkPipeline _rectPipeline = VK_NULL_HANDLE;
   VkPipeline _textPipeline = VK_NULL_HANDLE;
   VkPipeline _blitPipeline = VK_NULL_HANDLE;
   VkPipeline _imagePipeline = VK_NULL_HANDLE;
+  VkPipeline _viewportPipeline = VK_NULL_HANDLE;
 
   VkCommandPool _commandPool = VK_NULL_HANDLE;
   VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;

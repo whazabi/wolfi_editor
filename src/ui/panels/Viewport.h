@@ -150,6 +150,13 @@ class Viewport : public Panel {
   std::vector<TransformDragEntry> _transformDragEntries;
   std::array<bool, GLFW_KEY_LAST + 1> _keyDown{};
   VkDescriptorSet _hydraDescriptorSet = VK_NULL_HANDLE;
+  // Color + depth set for the grid composite; only valid for the current frame when _gridCompositeReady.
+  VkDescriptorSet _viewportDescriptorSet = VK_NULL_HANDLE;
+  bool _gridCompositeReady = false;
+  bool _loggedMissingDepthAov = false;
+  // Camera matrices of the frame the Hydra output was rendered with, for the ground grid shader.
+  pxr::GfMatrix4d _gridViewMatrix{1.0};
+  pxr::GfMatrix4d _gridProjectionMatrix{1.0};
   double _yaw = 0.0;
   double _pitch = 0.0;
   double _orbitDistance = 10.0;

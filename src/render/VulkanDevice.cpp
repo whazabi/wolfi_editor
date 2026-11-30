@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -137,9 +138,17 @@ void VulkanDevice::Shutdown()
     vkDestroySampler(_device, _linearSampler, nullptr);
     _linearSampler = VK_NULL_HANDLE;
   }
+  if (_nearestSampler != VK_NULL_HANDLE) {
+    vkDestroySampler(_device, _nearestSampler, nullptr);
+    _nearestSampler = VK_NULL_HANDLE;
+  }
   if (_sampledImageDescriptorSetLayout != VK_NULL_HANDLE) {
     vkDestroyDescriptorSetLayout(_device, _sampledImageDescriptorSetLayout, nullptr);
     _sampledImageDescriptorSetLayout = VK_NULL_HANDLE;
+  }
+  if (_viewportDescriptorSetLayout != VK_NULL_HANDLE) {
+    vkDestroyDescriptorSetLayout(_device, _viewportDescriptorSetLayout, nullptr);
+    _viewportDescriptorSetLayout = VK_NULL_HANDLE;
   }
   if (_descriptorPool != VK_NULL_HANDLE) {
     vkDestroyDescriptorPool(_device, _descriptorPool, nullptr);
@@ -450,19 +459,19 @@ ImageHandle VulkanDevice::AcquireImage(const std::filesystem::path& path, uint32
   return handle;
 }
 
-VkImageView VulkanDevice::PrepareHydraColor(const pxr::HgiTextureHandle& texture)
+VkImageView VulkanDevice::PrepareHydraTexture(const pxr::HgiTextureHandle& texture)
 {
-  auto* color = texture ? dynamic_cast<pxr::HgiVulkanTexture*>(texture.Get()) : nullptr;
-  if (!color || color->GetDevice() != _hgi->GetPrimaryDevice()) {
+  auto* vulkanTexture = texture ? dynamic_cast<pxr::HgiVulkanTexture*>(texture.Get()) : nullptr;
+  if (!vulkanTexture || vulkanTexture->GetDevice() != _hgi->GetPrimaryDevice()) {
     return VK_NULL_HANDLE;
   }
-  if (color->GetImageLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-    const auto previous = color->SubmitLayoutChange(pxr::HgiTextureUsageBitsShaderRead);
+  if (vulkanTexture->GetImageLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+    const auto previous = vulkanTexture->SubmitLayoutChange(pxr::HgiTextureUsageBitsShaderRead);
     _borrowedTextures.emplace_back(texture, previous);
   }
   // Submit both the producer's work and the sampling barrier on our shared graphics queue.
   _hgi->GetPrimaryDevice()->GetCommandQueue()->Flush(pxr::HgiSubmitWaitTypeNoWait);
-  return color->GetImageView();
+  return vulkanTexture->GetImageView();
 }
 
 void VulkanDevice::_RestoreHydraLayouts()
@@ -470,7 +479,7 @@ void VulkanDevice::_RestoreHydraLayouts()
   if (_borrowedTextures.empty()) {
     return;
   }
-  // Storm's next render assumes its color target is back in attachment layout.
+  // Storm's next render assumes its color and depth targets are back in attachment layout.
   for (const auto& [texture, originalUsage] : _borrowedTextures) {
     texture->SubmitLayoutChange(originalUsage);
   }
@@ -539,6 +548,82 @@ void VulkanDevice::RecordBlitImage(VkCommandBuffer commandBuffer,
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                      0,
                      static_cast<uint32_t>(sizeof(BlitPushConstants)),
+                     &pushConstants);
+  vkCmdDraw(commandBuffer, 6, 1, 0, 0);
+}
+
+VkDescriptorSet VulkanDevice::AllocateViewportDescriptorSet() const
+{
+  VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+  VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  allocateInfo.descriptorPool = _descriptorPool;
+  allocateInfo.descriptorSetCount = 1;
+  allocateInfo.pSetLayouts = &_viewportDescriptorSetLayout;
+  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &descriptorSet),
+          "Failed to allocate viewport descriptor set");
+  return descriptorSet;
+}
+
+void VulkanDevice::UpdateViewportDescriptor(VkDescriptorSet descriptorSet,
+                                            VkImageView colorView,
+                                            VkImageView depthView) const
+{
+  std::array<VkDescriptorImageInfo, 2> imageInfos{};
+  imageInfos[0].sampler = _linearSampler;
+  imageInfos[0].imageView = colorView;
+  imageInfos[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  // Depth is read with texelFetch; a nearest sampler avoids requiring linear filtering on depth formats.
+  imageInfos[1].sampler = _nearestSampler;
+  imageInfos[1].imageView = depthView;
+  imageInfos[1].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+  std::array<VkWriteDescriptorSet, 2> writes{};
+  for (uint32_t i = 0; i < writes.size(); ++i) {
+    writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    writes[i].dstSet = descriptorSet;
+    writes[i].dstBinding = i;
+    writes[i].descriptorCount = 1;
+    writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[i].pImageInfo = &imageInfos[i];
+  }
+  vkUpdateDescriptorSets(_device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+}
+
+void VulkanDevice::RecordViewportComposite(VkCommandBuffer commandBuffer,
+                                           VkDescriptorSet descriptorSet,
+                                           float width,
+                                           float height,
+                                           const ViewportGridParams& grid) const
+{
+  if (descriptorSet == VK_NULL_HANDLE || width <= 0.0f || height <= 0.0f) {
+    return;
+  }
+
+  vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _viewportPipeline);
+  vkCmdBindDescriptorSets(
+      commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _viewportPipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+
+  ViewportCompositePushConstants pushConstants{};
+  pushConstants.rect[2] = width;
+  pushConstants.rect[3] = height;
+  pushConstants.targetSize[0] = width;
+  pushConstants.targetSize[1] = height;
+  std::copy(std::begin(grid.eye), std::end(grid.eye), std::begin(pushConstants.eye));
+  std::copy(std::begin(grid.forward), std::end(grid.forward), std::begin(pushConstants.forward));
+  std::copy(std::begin(grid.right), std::end(grid.right), std::begin(pushConstants.right));
+  std::copy(std::begin(grid.up), std::end(grid.up), std::begin(pushConstants.up));
+  pushConstants.eye[3] = grid.nearPlane;
+  pushConstants.forward[3] = grid.farPlane;
+  pushConstants.right[3] = grid.orthographic ? 1.0f : 0.0f;
+  pushConstants.up[3] = grid.spacing;
+  pushConstants.misc[0] = grid.opacity;
+  pushConstants.misc[1] = grid.enabled ? 1.0f : 0.0f;
+
+  vkCmdPushConstants(commandBuffer,
+                     _viewportPipelineLayout,
+                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                     0,
+                     static_cast<uint32_t>(sizeof(ViewportCompositePushConstants)),
                      &pushConstants);
   vkCmdDraw(commandBuffer, 6, 1, 0, 0);
 }
@@ -794,6 +879,21 @@ void VulkanDevice::_CreateDescriptorSetLayout()
 
   CheckVk(vkCreateDescriptorSetLayout(_device, &createInfo, nullptr, &_sampledImageDescriptorSetLayout),
           "Failed to create descriptor set layout");
+
+  std::array<VkDescriptorSetLayoutBinding, 2> viewportBindings{};
+  for (uint32_t i = 0; i < viewportBindings.size(); ++i) {
+    viewportBindings[i].binding = i;
+    viewportBindings[i].descriptorCount = 1;
+    viewportBindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    viewportBindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  }
+
+  VkDescriptorSetLayoutCreateInfo viewportCreateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  viewportCreateInfo.bindingCount = static_cast<uint32_t>(viewportBindings.size());
+  viewportCreateInfo.pBindings = viewportBindings.data();
+
+  CheckVk(vkCreateDescriptorSetLayout(_device, &viewportCreateInfo, nullptr, &_viewportDescriptorSetLayout),
+          "Failed to create viewport descriptor set layout");
 }
 
 void VulkanDevice::_CreateSampler()
@@ -808,6 +908,11 @@ void VulkanDevice::_CreateSampler()
   createInfo.maxLod = 1.0f;
 
   CheckVk(vkCreateSampler(_device, &createInfo, nullptr, &_linearSampler), "Failed to create sampler");
+
+  createInfo.magFilter = VK_FILTER_NEAREST;
+  createInfo.minFilter = VK_FILTER_NEAREST;
+  createInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  CheckVk(vkCreateSampler(_device, &createInfo, nullptr, &_nearestSampler), "Failed to create nearest sampler");
 }
 
 void VulkanDevice::_CreatePipelines()
@@ -831,6 +936,7 @@ void VulkanDevice::_CreatePipelines()
   createLayout(_textPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(TextPushConstants));
   createLayout(_blitPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(BlitPushConstants));
   createLayout(_imagePipelineLayout, _sampledImageDescriptorSetLayout, sizeof(ImagePushConstants));
+  createLayout(_viewportPipelineLayout, _viewportDescriptorSetLayout, sizeof(ViewportCompositePushConstants));
 
   auto createPipeline = [this](const std::filesystem::path& vertPath,
                                const std::filesystem::path& fragPath,
@@ -922,10 +1028,22 @@ void VulkanDevice::_CreatePipelines()
                  _shaderDirectory / "composite.frag.spv",
                  _blitPipelineLayout,
                  _blitPipeline);
+  createPipeline(_shaderDirectory / "composite.vert.spv",
+                 _shaderDirectory / "viewport_composite.frag.spv",
+                 _viewportPipelineLayout,
+                 _viewportPipeline);
 }
 
 void VulkanDevice::_DestroyPipelines()
 {
+  if (_viewportPipeline != VK_NULL_HANDLE) {
+    vkDestroyPipeline(_device, _viewportPipeline, nullptr);
+    _viewportPipeline = VK_NULL_HANDLE;
+  }
+  if (_viewportPipelineLayout != VK_NULL_HANDLE) {
+    vkDestroyPipelineLayout(_device, _viewportPipelineLayout, nullptr);
+    _viewportPipelineLayout = VK_NULL_HANDLE;
+  }
   if (_imagePipeline != VK_NULL_HANDLE) {
     vkDestroyPipeline(_device, _imagePipeline, nullptr);
     _imagePipeline = VK_NULL_HANDLE;

@@ -54,7 +54,8 @@ constexpr double kZoomBase = 0.88;
 constexpr double kSelectionDragThreshold = 4.0;
 constexpr double kGizmoHitThreshold = 12.0;
 constexpr double kViewportGuideSize = 500.0;
-constexpr double kViewportGuideSpacing = 1.0;
+// Finest ground grid cell size in world units; coarser powers of ten take over as the view zooms out.
+constexpr double kViewportGridSpacing = 1.0;
 constexpr double kTransformRotateDegreesPerPixel = 0.5;
 constexpr double kTransformScalePerPixel = 0.005;
 constexpr double kTransformScreenVectorEpsilon = 4.0;
@@ -69,14 +70,13 @@ constexpr float kControlsRowHeight = 24.0f;
 constexpr std::string_view kNavigationLabel = "Camera Mode";
 constexpr wolfi::render::Color kControlLabelColor{0.74f, 0.78f, 0.86f, 1.0f};
 
-// Viewport background as it should appear on screen (sRGB-encoded display values).
-constexpr float kViewportBackgroundSrgb[3] = {0.08f, 0.09f, 0.12f};
+// Viewport background as it should appear on screen (linear-encoded display values).
 constexpr float kViewportBackgroundLinear[3] = {0.00719f, 0.00854f, 0.01341f};
 
 // The clear color is written into the linear color AOV before sRGB color correction.
 pxr::GfVec4f ViewportClearColor()
 {
-  return pxr::GfVec4f(kViewportBackgroundSrgb[0], kViewportBackgroundSrgb[1], kViewportBackgroundSrgb[2], 1.0f);
+  return pxr::GfVec4f(kViewportBackgroundLinear[0], kViewportBackgroundLinear[1], kViewportBackgroundLinear[2], 1.0f);
 }
 
 pxr::GfVec3d Normalized(const pxr::GfVec3d& value, const pxr::GfVec3d& fallback)
@@ -166,6 +166,52 @@ double DistanceToSegment2d(const pxr::GfVec3d& p, const pxr::GfVec3d& a, const p
 }  // namespace
 
 namespace wolfi::ui {
+
+namespace {
+
+// Describes the camera to the ground grid shader by its frame and projection scale. Everything is
+// derived in double precision; the shader never has to invert a (possibly ill-conditioned) matrix.
+render::ViewportGridParams BuildGridParams(const pxr::GfMatrix4d& viewMatrix, const pxr::GfMatrix4d& projectionMatrix)
+{
+  // Gf uses row vectors: the rows of the inverse view matrix are the camera's world-space basis and origin.
+  const pxr::GfMatrix4d cameraToWorld = viewMatrix.GetInverse();
+  const pxr::GfVec3d right(cameraToWorld[0][0], cameraToWorld[0][1], cameraToWorld[0][2]);
+  const pxr::GfVec3d up(cameraToWorld[1][0], cameraToWorld[1][1], cameraToWorld[1][2]);
+  const pxr::GfVec3d back(cameraToWorld[2][0], cameraToWorld[2][1], cameraToWorld[2][2]);
+  const pxr::GfVec3d eye(cameraToWorld[3][0], cameraToWorld[3][1], cameraToWorld[3][2]);
+  const pxr::GfVec3d forward = -back.GetNormalized();
+
+  const pxr::GfMatrix4d& p = projectionMatrix;
+  const bool orthographic = std::abs(p[3][3]) > 0.5;
+  // Recover near/far from the GL-style projection produced by GfFrustum.
+  double nearPlane = 0.0;
+  double farPlane = 0.0;
+  if (orthographic) {
+    nearPlane = (p[3][2] + 1.0) / p[2][2];
+    farPlane = (p[3][2] - 1.0) / p[2][2];
+  }
+  else {
+    nearPlane = p[3][2] / (p[2][2] - 1.0);
+    farPlane = p[3][2] / (p[2][2] + 1.0);
+  }
+
+  const pxr::GfVec3d scaledRight = right.GetNormalized() / p[0][0];
+  const pxr::GfVec3d scaledUp = up.GetNormalized() / p[1][1];
+
+  render::ViewportGridParams grid;
+  for (int i = 0; i < 3; ++i) {
+    grid.eye[i] = static_cast<float>(eye[i]);
+    grid.forward[i] = static_cast<float>(forward[i]);
+    grid.right[i] = static_cast<float>(scaledRight[i]);
+    grid.up[i] = static_cast<float>(scaledUp[i]);
+  }
+  grid.nearPlane = static_cast<float>(nearPlane);
+  grid.farPlane = static_cast<float>(farPlane);
+  grid.orthographic = orthographic;
+  return grid;
+}
+
+}  // namespace
 
 Viewport::Viewport()
 {
@@ -282,12 +328,30 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   device.GetHgi()->StartFrame();
   _hydraEngine->Render(_stage->GetPseudoRoot(), params);
   const pxr::HgiTextureHandle texture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->color);
-  const VkImageView color = device.PrepareHydraColor(texture);
+  const VkImageView color = device.PrepareHydraTexture(texture);
+  _gridCompositeReady = false;
   if (color != VK_NULL_HANDLE) {
     if (_hydraDescriptorSet == VK_NULL_HANDLE) {
       _hydraDescriptorSet = device.AllocateSampledImageDescriptorSet();
     }
     device.UpdateSampledImageDescriptor(_hydraDescriptorSet, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    // The ground grid is drawn in the composite pass and needs Hydra's depth for occlusion.
+    const pxr::HgiTextureHandle depthTexture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->depth);
+    const VkImageView depth = device.PrepareHydraTexture(depthTexture);
+    if (depth != VK_NULL_HANDLE) {
+      if (_viewportDescriptorSet == VK_NULL_HANDLE) {
+        _viewportDescriptorSet = device.AllocateViewportDescriptorSet();
+      }
+      device.UpdateViewportDescriptor(_viewportDescriptorSet, color, depth);
+      _gridViewMatrix = _viewMatrix;
+      _gridProjectionMatrix = _projectionMatrix;
+      _gridCompositeReady = true;
+    }
+    else if (!_loggedMissingDepthAov) {
+      wolfi::logging::Logger::Log("Viewport: renderer provides no depth AOV; ground grid disabled");
+      _loggedMissingDepthAov = true;
+    }
   }
   else {
     _ClearHydraOutput(&device);
@@ -302,10 +366,16 @@ void Viewport::RecordRenderCommands(render::VulkanDevice& device)
     const VkRect2D scissor = GetScissor();
     vkCmdSetViewport(GetCommandBuffer(), 0, 1, &viewport);
     vkCmdSetScissor(GetCommandBuffer(), 0, 1, &scissor);
-    device.RecordBlitImage(GetCommandBuffer(),
-                           _hydraDescriptorSet,
-                           static_cast<float>(std::max(_bounds.extent.width, 1u)),
-                           static_cast<float>(std::max(_bounds.extent.height, 1u)));
+    const float width = static_cast<float>(std::max(_bounds.extent.width, 1u));
+    const float height = static_cast<float>(std::max(_bounds.extent.height, 1u));
+    if (_gridCompositeReady && _viewportDescriptorSet != VK_NULL_HANDLE) {
+      render::ViewportGridParams grid = BuildGridParams(_gridViewMatrix, _gridProjectionMatrix);
+      grid.spacing = static_cast<float>(kViewportGridSpacing);
+      device.RecordViewportComposite(GetCommandBuffer(), _viewportDescriptorSet, width, height, grid);
+    }
+    else {
+      device.RecordBlitImage(GetCommandBuffer(), _hydraDescriptorSet, width, height);
+    }
   }
 
   Panel::RecordRenderCommands(device);
@@ -885,7 +955,7 @@ void Viewport::_UpdateViewportGuide()
     return;
   }
 
-  _hydraEngine->SetViewportGuide(kViewportGuideSize, kViewportGuideSpacing, true);
+  _hydraEngine->SetViewportGuide(kViewportGuideSize, true);
 }
 
 void Viewport::_UpdateTransformGizmo()
@@ -1538,6 +1608,11 @@ void Viewport::_ClearHydraOutput(render::VulkanDevice* device)
     device->FreeDescriptorSet(_hydraDescriptorSet);
   }
   _hydraDescriptorSet = VK_NULL_HANDLE;
+  if (device != nullptr && _viewportDescriptorSet != VK_NULL_HANDLE) {
+    device->FreeDescriptorSet(_viewportDescriptorSet);
+  }
+  _viewportDescriptorSet = VK_NULL_HANDLE;
+  _gridCompositeReady = false;
 }
 
 void Viewport::_EnsureEngine()
