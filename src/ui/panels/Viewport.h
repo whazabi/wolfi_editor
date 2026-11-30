@@ -123,6 +123,7 @@ class Viewport : public Panel {
   void _SelectNavigationMode(ViewportNavigationMode mode);
   void _ResetFrameStats();
   void _ApplyAntiAliasingSetting();
+  void _ApplyShadowSetting();
   void _RecordFrameTime();
   void _DrawFrameStats();
 
@@ -138,6 +139,10 @@ class Viewport : public Panel {
   // Toggles the renderer's temporal anti-aliasing; only shown when the active renderer exposes it.
   Checkbox _antiAliasingCheckbox;
   bool _rendererSupportsAntiAliasing = false;
+  // Selects the renderer's shadow technique (off / PCF / PCSS); only shown when the active renderer exposes it.
+  DropdownButton _shadowButton;
+  int _shadowModeIndex = 1;
+  bool _rendererSupportsShadowModes = false;
   // Frame intervals of the last few seconds, used for the FPS overlay.
   std::deque<FrameSample> _frameSamples;
   std::chrono::steady_clock::time_point _lastFrameTime{};

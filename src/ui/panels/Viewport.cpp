@@ -80,6 +80,13 @@ constexpr float kFrameStatsLineHeight = 18.0f;
 constexpr float kFrameStatsWidth = 170.0f;
 // Boolean render setting HdWolfi uses to switch temporal anti-aliasing on and off.
 const pxr::TfToken kEnableTaaSetting("wolfi:enableTAA");
+// Boolean render settings HdWolfi uses to switch shadows on and to pick PCSS (true) over PCF (false).
+const pxr::TfToken kEnableShadowsSetting("wolfi:enableShadows");
+const pxr::TfToken kSoftShadowsSetting("wolfi:softShadows");
+// Entries of the shadow dropdown, indexed by Viewport::_shadowModeIndex.
+constexpr int kShadowModeOff = 0;
+constexpr int kShadowModePcss = 2;
+const std::vector<std::string> kShadowModeLabels = {"No Shadows", "PCF", "PCSS"};
 
 // Viewport background as it should appear on screen (linear-encoded display values).
 constexpr float kViewportBackgroundLinear[3] = {0.00719f, 0.00854f, 0.01341f};
@@ -211,6 +218,19 @@ Viewport::Viewport()
   _antiAliasingCheckbox.height = 22.0f;
   _antiAliasingCheckbox.text = "AA";
   _antiAliasingCheckbox.onToggle = [this](bool) { _ApplyAntiAliasingSetting(); };
+
+  _shadowButton.width = 104.0f;
+  _shadowButton.height = 22.0f;
+  _shadowButton.options = kShadowModeLabels;
+  _shadowButton.label.text = kShadowModeLabels[static_cast<size_t>(_shadowModeIndex)];
+  _shadowButton.onSelect = [this](int index) {
+    if (index < 0 || index >= static_cast<int>(kShadowModeLabels.size())) {
+      return;
+    }
+    _shadowModeIndex = index;
+    _shadowButton.label.text = kShadowModeLabels[static_cast<size_t>(index)];
+    _ApplyShadowSetting();
+  };
 
   _navigationButton.width = 92.0f;
   _navigationButton.height = 22.0f;
@@ -392,6 +412,9 @@ void Viewport::Draw()
   }
   _fpsCheckbox.Draw(*this);
   _rendererButton.Draw(*this);
+  if (_rendererSupportsShadowModes) {
+    _shadowButton.Draw(*this);
+  }
   if (_fpsCheckbox.checked) {
     _DrawFrameStats();
   }
@@ -426,6 +449,9 @@ void Viewport::OnCursorPos(double x, double y)
   _fpsCheckbox.OnCursorPos(localX, localY);
   if (_rendererSupportsAntiAliasing) {
     _antiAliasingCheckbox.OnCursorPos(localX, localY);
+  }
+  if (_rendererSupportsShadowModes) {
+    _shadowButton.OnCursorPos(localX, localY);
   }
 
   if (_hasLastCursor) {
@@ -469,7 +495,8 @@ void Viewport::OnMouseButton(int button, int action, int mods)
   const float localX = (static_cast<float>(_lastCursorX) - static_cast<float>(_bounds.offset.x)) / scale;
   const float localY = (static_cast<float>(_lastCursorY) - static_cast<float>(_bounds.offset.y)) / scale;
   const bool controlsCaptureClick = _PointerOverControls(localX, localY) || _navigationButton.IsOpen() ||
-                                    _rendererButton.IsOpen();
+                                    _rendererButton.IsOpen() ||
+                                    (_rendererSupportsShadowModes && _shadowButton.IsOpen());
 
   if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
     if (_selectionDragActive) {
@@ -491,6 +518,9 @@ void Viewport::OnMouseButton(int button, int action, int mods)
   _fpsCheckbox.OnMouseButton(button, action);
   if (_rendererSupportsAntiAliasing) {
     _antiAliasingCheckbox.OnMouseButton(button, action);
+  }
+  if (_rendererSupportsShadowModes) {
+    _shadowButton.OnMouseButton(button, action);
   }
 
   if (controlsCaptureClick || !_PointerInContent(localX, localY)) {
@@ -712,7 +742,8 @@ bool Viewport::_PointerOverControls(float localX, float localY) const
   });
   return overToolButton || ContainsDropdown(_navigationButton, localX, localY) ||
          ContainsDropdown(_rendererButton, localX, localY) || _fpsCheckbox.Contains(localX, localY) ||
-         (_rendererSupportsAntiAliasing && _antiAliasingCheckbox.Contains(localX, localY));
+         (_rendererSupportsAntiAliasing && _antiAliasingCheckbox.Contains(localX, localY)) ||
+         (_rendererSupportsShadowModes && ContainsDropdown(_shadowButton, localX, localY));
 }
 
 pxr::GfMatrix4d Viewport::_ComputeProjectionMatrix(uint32_t width, uint32_t height) const
@@ -1671,6 +1702,18 @@ bool Viewport::_ActivateRenderer(const pxr::TfToken& id)
     }
   }
   _ApplyAntiAliasingSetting();
+
+  bool hasEnableShadows = false;
+  bool hasSoftShadows = false;
+  for (const hydra::WolfiHydraRendererSetting& setting : _hydraEngine->GetRendererSettingsList()) {
+    if (setting.type != hydra::WolfiHydraRendererSetting::TYPE_FLAG) {
+      continue;
+    }
+    hasEnableShadows = hasEnableShadows || setting.key == kEnableShadowsSetting;
+    hasSoftShadows = hasSoftShadows || setting.key == kSoftShadowsSetting;
+  }
+  _rendererSupportsShadowModes = hasEnableShadows && hasSoftShadows;
+  _ApplyShadowSetting();
   _lastHydraSelectedPaths.clear();
   _RefreshRendererButtonLabel();
   wolfi::logging::Logger::Log("Active Hydra renderer: " + _rendererPluginId.GetString());
@@ -1684,6 +1727,16 @@ void Viewport::_ApplyAntiAliasingSetting()
   }
   // The checkbox state carries over when switching between renderers that support TAA.
   _hydraEngine->SetRendererSetting(kEnableTaaSetting, pxr::VtValue(_antiAliasingCheckbox.checked));
+}
+
+void Viewport::_ApplyShadowSetting()
+{
+  if (_hydraEngine == nullptr || !_rendererSupportsShadowModes) {
+    return;
+  }
+  // The selected mode carries over when switching between renderers that support it.
+  _hydraEngine->SetRendererSetting(kEnableShadowsSetting, pxr::VtValue(_shadowModeIndex != kShadowModeOff));
+  _hydraEngine->SetRendererSetting(kSoftShadowsSetting, pxr::VtValue(_shadowModeIndex == kShadowModePcss));
 }
 
 void Viewport::_RefreshRendererButtonLabel()
@@ -1756,6 +1809,10 @@ void Viewport::_LayoutControls()
   _fpsCheckbox.y = _rendererButton.y;
   _antiAliasingCheckbox.x = std::max(12.0f, _fpsCheckbox.x - _antiAliasingCheckbox.width - kControlGap);
   _antiAliasingCheckbox.y = _rendererButton.y;
+  // Keep the shadow dropdown next to the FPS checkbox when the AA checkbox is hidden.
+  const float shadowAnchorX = _rendererSupportsAntiAliasing ? _antiAliasingCheckbox.x : _fpsCheckbox.x;
+  _shadowButton.x = std::max(12.0f, shadowAnchorX - _shadowButton.width - kControlGap);
+  _shadowButton.y = _rendererButton.y;
 
   float toolY = controlsY + kControlsRowHeight + 16.0f;
   for (Button& button : _toolButtons) {
