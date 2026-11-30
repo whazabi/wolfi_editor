@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <pxr/base/gf/vec3d.h>
+
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -589,6 +591,46 @@ void VulkanDevice::UpdateViewportDescriptor(VkDescriptorSet descriptorSet,
   vkUpdateDescriptorSets(_device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
 
+CameraRayFrame BuildCameraRayFrame(const pxr::GfMatrix4d& viewMatrix, const pxr::GfMatrix4d& projectionMatrix)
+{
+  // Gf uses row vectors: the rows of the inverse view matrix are the camera's world-space basis and origin.
+  const pxr::GfMatrix4d cameraToWorld = viewMatrix.GetInverse();
+  const pxr::GfVec3d right(cameraToWorld[0][0], cameraToWorld[0][1], cameraToWorld[0][2]);
+  const pxr::GfVec3d up(cameraToWorld[1][0], cameraToWorld[1][1], cameraToWorld[1][2]);
+  const pxr::GfVec3d back(cameraToWorld[2][0], cameraToWorld[2][1], cameraToWorld[2][2]);
+  const pxr::GfVec3d eye(cameraToWorld[3][0], cameraToWorld[3][1], cameraToWorld[3][2]);
+  const pxr::GfVec3d forward = -back.GetNormalized();
+
+  const pxr::GfMatrix4d& p = projectionMatrix;
+  const bool orthographic = std::abs(p[3][3]) > 0.5;
+  // Recover near/far from the GL-style projection produced by GfFrustum.
+  double nearPlane = 0.0;
+  double farPlane = 0.0;
+  if (orthographic) {
+    nearPlane = (p[3][2] + 1.0) / p[2][2];
+    farPlane = (p[3][2] - 1.0) / p[2][2];
+  }
+  else {
+    nearPlane = p[3][2] / (p[2][2] - 1.0);
+    farPlane = p[3][2] / (p[2][2] + 1.0);
+  }
+
+  const pxr::GfVec3d scaledRight = right.GetNormalized() / p[0][0];
+  const pxr::GfVec3d scaledUp = up.GetNormalized() / p[1][1];
+
+  CameraRayFrame camera;
+  for (int i = 0; i < 3; ++i) {
+    camera.eye[i] = static_cast<float>(eye[i]);
+    camera.forward[i] = static_cast<float>(forward[i]);
+    camera.right[i] = static_cast<float>(scaledRight[i]);
+    camera.up[i] = static_cast<float>(scaledUp[i]);
+  }
+  camera.nearPlane = static_cast<float>(nearPlane);
+  camera.farPlane = static_cast<float>(farPlane);
+  camera.orthographic = orthographic;
+  return camera;
+}
+
 void VulkanDevice::RecordViewportComposite(VkCommandBuffer commandBuffer,
                                            VkDescriptorSet descriptorSet,
                                            float width,
@@ -608,13 +650,14 @@ void VulkanDevice::RecordViewportComposite(VkCommandBuffer commandBuffer,
   pushConstants.rect[3] = height;
   pushConstants.targetSize[0] = width;
   pushConstants.targetSize[1] = height;
-  std::copy(std::begin(grid.eye), std::end(grid.eye), std::begin(pushConstants.eye));
-  std::copy(std::begin(grid.forward), std::end(grid.forward), std::begin(pushConstants.forward));
-  std::copy(std::begin(grid.right), std::end(grid.right), std::begin(pushConstants.right));
-  std::copy(std::begin(grid.up), std::end(grid.up), std::begin(pushConstants.up));
-  pushConstants.eye[3] = grid.nearPlane;
-  pushConstants.forward[3] = grid.farPlane;
-  pushConstants.right[3] = grid.orthographic ? 1.0f : 0.0f;
+  const CameraRayFrame& camera = grid.camera;
+  std::copy(std::begin(camera.eye), std::end(camera.eye), std::begin(pushConstants.eye));
+  std::copy(std::begin(camera.forward), std::end(camera.forward), std::begin(pushConstants.forward));
+  std::copy(std::begin(camera.right), std::end(camera.right), std::begin(pushConstants.right));
+  std::copy(std::begin(camera.up), std::end(camera.up), std::begin(pushConstants.up));
+  pushConstants.eye[3] = camera.nearPlane;
+  pushConstants.forward[3] = camera.farPlane;
+  pushConstants.right[3] = camera.orthographic ? 1.0f : 0.0f;
   pushConstants.up[3] = grid.spacing;
   pushConstants.misc[0] = grid.opacity;
   pushConstants.misc[1] = grid.enabled ? 1.0f : 0.0f;

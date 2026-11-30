@@ -25,14 +25,15 @@
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
+#include <pxr/base/gf/matrix4d.h>
 #include <pxr/imaging/hgiVulkan/hgi.h>
 
 namespace wolfi::render {
 
-// Parameters for the procedural ground grid drawn by VulkanDevice::RecordViewportComposite.
-// The camera is described by its frame rather than a matrix so the shader can build rays without
-// precision loss when the near plane is very small.
-struct ViewportGridParams {
+// A camera described by its world-space frame rather than by matrices, so shaders can build per-pixel
+// rays without inverting a (possibly ill-conditioned) view-projection matrix in float32. This matters
+// when the near plane is very small. Assumes a symmetric (on-axis) frustum.
+struct CameraRayFrame {
   float eye[3] = {0.0f, 0.0f, 0.0f};
   float forward[3] = {0.0f, 0.0f, -1.0f};
   // Camera right/up scaled by 1 / P[0][0] and 1 / P[1][1]: the per-NDC-unit ray offset (perspective) or
@@ -42,6 +43,16 @@ struct ViewportGridParams {
   float nearPlane = 0.1f;
   float farPlane = 1000.0f;
   bool orthographic = false;
+};
+
+// Builds a CameraRayFrame from a Gf view matrix and a GL-style projection matrix (as produced by GfFrustum).
+// Everything is derived in double precision before narrowing to float.
+[[nodiscard]] CameraRayFrame BuildCameraRayFrame(const pxr::GfMatrix4d& viewMatrix,
+                                                 const pxr::GfMatrix4d& projectionMatrix);
+
+// Parameters for the procedural ground grid drawn by VulkanDevice::RecordViewportComposite.
+struct ViewportGridParams {
+  CameraRayFrame camera;
   float spacing = 1.0f;
   float opacity = 1.0f;
   bool enabled = true;

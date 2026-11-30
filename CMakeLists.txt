@@ -173,6 +173,8 @@ add_executable(wolfi-editor
     src/ui/button/Button.cpp
     src/ui/button/DropdownButton.h
     src/ui/button/DropdownButton.cpp
+    src/ui/button/Checkbox.h
+    src/ui/button/Checkbox.cpp
     src/logging/Logger.cpp
     src/logging/Logger.h
 )

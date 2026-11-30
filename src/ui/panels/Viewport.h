@@ -2,6 +2,7 @@
 
 #include "ui/Panel.h"
 #include "ui/button/Button.h"
+#include "ui/button/Checkbox.h"
 #include "ui/button/DropdownButton.h"
 
 #include <pxr/base/gf/matrix4d.h>
@@ -13,6 +14,8 @@
 #include <GLFW/glfw3.h>
 
 #include <array>
+#include <chrono>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -118,10 +121,27 @@ class Viewport : public Panel {
   void _ApplyTransformDrag(const pxr::GfMatrix4d& delta);
   void _AuthorLocalTransform(const pxr::SdfPath& path, const pxr::GfMatrix4d& localTransform);
   void _SelectNavigationMode(ViewportNavigationMode mode);
+  void _ResetFrameStats();
+  void _RecordFrameTime();
+  void _DrawFrameStats();
+
+  struct FrameSample {
+    std::chrono::steady_clock::time_point time;
+    double seconds = 0.0;
+  };
 
   std::array<Button, 4> _toolButtons;
   DropdownButton _navigationButton;
   DropdownButton _rendererButton;
+  Checkbox _fpsCheckbox;
+  // Frame intervals of the last few seconds, used for the FPS overlay.
+  std::deque<FrameSample> _frameSamples;
+  std::chrono::steady_clock::time_point _lastFrameTime{};
+  std::chrono::steady_clock::time_point _lastStatsRefresh{};
+  bool _hasLastFrameTime = false;
+  double _displayedCurrentFps = 0.0;
+  double _displayedAverageFps = 0.0;
+  double _displayedP95Fps = 0.0;
   pxr::TfTokenVector _rendererPluginIds;
   pxr::TfToken _rendererPluginId;
   std::unique_ptr<hydra::WolfiHydraEngine> _hydraEngine;

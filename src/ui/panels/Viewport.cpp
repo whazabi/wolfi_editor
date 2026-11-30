@@ -31,10 +31,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <exception>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -69,6 +71,13 @@ constexpr float kControlsTopMargin = 12.0f;
 constexpr float kControlsRowHeight = 24.0f;
 constexpr std::string_view kNavigationLabel = "Camera Mode";
 constexpr wolfi::render::Color kControlLabelColor{0.74f, 0.78f, 0.86f, 1.0f};
+// Window over which average and 95th-percentile frame rates are accumulated.
+constexpr double kFrameStatsWindowSeconds = 5.0;
+// How often the displayed FPS numbers are refreshed, so they stay readable.
+constexpr double kFrameStatsRefreshSeconds = 0.25;
+constexpr float kFrameStatsTextSize = 14.0f;
+constexpr float kFrameStatsLineHeight = 18.0f;
+constexpr float kFrameStatsWidth = 170.0f;
 
 // Viewport background as it should appear on screen (linear-encoded display values).
 constexpr float kViewportBackgroundLinear[3] = {0.00719f, 0.00854f, 0.01341f};
@@ -169,47 +178,6 @@ namespace wolfi::ui {
 
 namespace {
 
-// Describes the camera to the ground grid shader by its frame and projection scale. Everything is
-// derived in double precision; the shader never has to invert a (possibly ill-conditioned) matrix.
-render::ViewportGridParams BuildGridParams(const pxr::GfMatrix4d& viewMatrix, const pxr::GfMatrix4d& projectionMatrix)
-{
-  // Gf uses row vectors: the rows of the inverse view matrix are the camera's world-space basis and origin.
-  const pxr::GfMatrix4d cameraToWorld = viewMatrix.GetInverse();
-  const pxr::GfVec3d right(cameraToWorld[0][0], cameraToWorld[0][1], cameraToWorld[0][2]);
-  const pxr::GfVec3d up(cameraToWorld[1][0], cameraToWorld[1][1], cameraToWorld[1][2]);
-  const pxr::GfVec3d back(cameraToWorld[2][0], cameraToWorld[2][1], cameraToWorld[2][2]);
-  const pxr::GfVec3d eye(cameraToWorld[3][0], cameraToWorld[3][1], cameraToWorld[3][2]);
-  const pxr::GfVec3d forward = -back.GetNormalized();
-
-  const pxr::GfMatrix4d& p = projectionMatrix;
-  const bool orthographic = std::abs(p[3][3]) > 0.5;
-  // Recover near/far from the GL-style projection produced by GfFrustum.
-  double nearPlane = 0.0;
-  double farPlane = 0.0;
-  if (orthographic) {
-    nearPlane = (p[3][2] + 1.0) / p[2][2];
-    farPlane = (p[3][2] - 1.0) / p[2][2];
-  }
-  else {
-    nearPlane = p[3][2] / (p[2][2] - 1.0);
-    farPlane = p[3][2] / (p[2][2] + 1.0);
-  }
-
-  const pxr::GfVec3d scaledRight = right.GetNormalized() / p[0][0];
-  const pxr::GfVec3d scaledUp = up.GetNormalized() / p[1][1];
-
-  render::ViewportGridParams grid;
-  for (int i = 0; i < 3; ++i) {
-    grid.eye[i] = static_cast<float>(eye[i]);
-    grid.forward[i] = static_cast<float>(forward[i]);
-    grid.right[i] = static_cast<float>(scaledRight[i]);
-    grid.up[i] = static_cast<float>(scaledUp[i]);
-  }
-  grid.nearPlane = static_cast<float>(nearPlane);
-  grid.farPlane = static_cast<float>(farPlane);
-  grid.orthographic = orthographic;
-  return grid;
-}
 
 }  // namespace
 
@@ -231,6 +199,11 @@ Viewport::Viewport()
   _rendererButton.width = 144.0f;
   _rendererButton.height = 22.0f;
   _rendererButton.label.text = "Renderer";
+
+  _fpsCheckbox.width = 52.0f;
+  _fpsCheckbox.height = 22.0f;
+  _fpsCheckbox.text = "FPS";
+  _fpsCheckbox.onToggle = [this](bool) { _ResetFrameStats(); };
 
   _navigationButton.width = 92.0f;
   _navigationButton.height = 22.0f;
@@ -357,6 +330,10 @@ void Viewport::RenderContent(render::VulkanDevice& device)
     _ClearHydraOutput(&device);
   }
   device.GetHgi()->EndFrame();
+
+  if (_fpsCheckbox.checked) {
+    _RecordFrameTime();
+  }
 }
 
 void Viewport::RecordRenderCommands(render::VulkanDevice& device)
@@ -369,7 +346,8 @@ void Viewport::RecordRenderCommands(render::VulkanDevice& device)
     const float width = static_cast<float>(std::max(_bounds.extent.width, 1u));
     const float height = static_cast<float>(std::max(_bounds.extent.height, 1u));
     if (_gridCompositeReady && _viewportDescriptorSet != VK_NULL_HANDLE) {
-      render::ViewportGridParams grid = BuildGridParams(_gridViewMatrix, _gridProjectionMatrix);
+      render::ViewportGridParams grid;
+      grid.camera = render::BuildCameraRayFrame(_gridViewMatrix, _gridProjectionMatrix);
       grid.spacing = static_cast<float>(kViewportGridSpacing);
       device.RecordViewportComposite(GetCommandBuffer(), _viewportDescriptorSet, width, height, grid);
     }
@@ -402,7 +380,11 @@ void Viewport::Draw()
   const float navigationLabelY = _header.size + kControlsTopMargin + (kControlsRowHeight - kControlTextSize) * 0.5f;
   DrawText(kNavigationLabel, navigationLabelX, navigationLabelY, kControlTextSize, kControlLabelColor);
   _navigationButton.Draw(*this);
+  _fpsCheckbox.Draw(*this);
   _rendererButton.Draw(*this);
+  if (_fpsCheckbox.checked) {
+    _DrawFrameStats();
+  }
   for (size_t i = 0; i < _toolButtons.size(); ++i) {
     _toolButtons[i].Draw(*this);
     const ViewportTool tool = static_cast<ViewportTool>(i);
@@ -431,6 +413,7 @@ void Viewport::OnCursorPos(double x, double y)
   }
   _navigationButton.OnCursorPos(localX, localY);
   _rendererButton.OnCursorPos(localX, localY);
+  _fpsCheckbox.OnCursorPos(localX, localY);
 
   if (_hasLastCursor) {
     const double dx = x - _lastCursorX;
@@ -492,6 +475,7 @@ void Viewport::OnMouseButton(int button, int action, int mods)
   }
   _navigationButton.OnMouseButton(button, action);
   _rendererButton.OnMouseButton(button, action);
+  _fpsCheckbox.OnMouseButton(button, action);
 
   if (controlsCaptureClick || !_PointerInContent(localX, localY)) {
     return;
@@ -711,7 +695,7 @@ bool Viewport::_PointerOverControls(float localX, float localY) const
     return ContainsButton(button, localX, localY);
   });
   return overToolButton || ContainsDropdown(_navigationButton, localX, localY) ||
-         ContainsDropdown(_rendererButton, localX, localY);
+         ContainsDropdown(_rendererButton, localX, localY) || _fpsCheckbox.Contains(localX, localY);
 }
 
 pxr::GfMatrix4d Viewport::_ComputeProjectionMatrix(uint32_t width, uint32_t height) const
@@ -1660,6 +1644,7 @@ bool Viewport::_ActivateRenderer(const pxr::TfToken& id)
   _ClearHydraOutput(_device);
   _hydraEngine = std::move(candidate);
   _rendererPluginId = _hydraEngine->GetCurrentRendererId();
+  _ResetFrameStats();
   _lastHydraSelectedPaths.clear();
   _RefreshRendererButtonLabel();
   wolfi::logging::Logger::Log("Active Hydra renderer: " + _rendererPluginId.GetString());
@@ -1732,6 +1717,8 @@ void Viewport::_LayoutControls()
   _navigationButton.y = controlsY + (kControlsRowHeight - _navigationButton.height) * 0.5f;
   _rendererButton.x = std::max(12.0f, width - _rendererButton.width - 12.0f);
   _rendererButton.y = 3.0f;
+  _fpsCheckbox.x = std::max(12.0f, _rendererButton.x - _fpsCheckbox.width - kControlGap);
+  _fpsCheckbox.y = _rendererButton.y;
 
   float toolY = controlsY + kControlsRowHeight + 16.0f;
   for (Button& button : _toolButtons) {
@@ -1741,6 +1728,89 @@ void Viewport::_LayoutControls()
     button.height = kToolButtonSize;
     toolY += kToolButtonSize + kToolButtonGap;
   }
+}
+
+void Viewport::_ResetFrameStats()
+{
+  _frameSamples.clear();
+  _hasLastFrameTime = false;
+  _lastStatsRefresh = {};
+  _displayedCurrentFps = 0.0;
+  _displayedAverageFps = 0.0;
+  _displayedP95Fps = 0.0;
+}
+
+void Viewport::_RecordFrameTime()
+{
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point now = Clock::now();
+  if (!_hasLastFrameTime) {
+    _lastFrameTime = now;
+    _lastStatsRefresh = now;
+    _hasLastFrameTime = true;
+    return;
+  }
+
+  const double frameSeconds = std::chrono::duration<double>(now - _lastFrameTime).count();
+  _lastFrameTime = now;
+  if (frameSeconds <= 0.0) {
+    return;
+  }
+  _frameSamples.push_back(FrameSample{now, frameSeconds});
+
+  const Clock::time_point windowStart =
+    now - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(kFrameStatsWindowSeconds));
+  while (!_frameSamples.empty() && _frameSamples.front().time < windowStart) {
+    _frameSamples.pop_front();
+  }
+
+  if (std::chrono::duration<double>(now - _lastStatsRefresh).count() < kFrameStatsRefreshSeconds &&
+      _displayedCurrentFps > 0.0) {
+    return;
+  }
+  _lastStatsRefresh = now;
+
+  _displayedCurrentFps = 1.0 / frameSeconds;
+
+  double totalSeconds = 0.0;
+  std::vector<double> frameTimes;
+  frameTimes.reserve(_frameSamples.size());
+  for (const FrameSample& sample : _frameSamples) {
+    totalSeconds += sample.seconds;
+    frameTimes.push_back(sample.seconds);
+  }
+  _displayedAverageFps = totalSeconds > 0.0 ? static_cast<double>(frameTimes.size()) / totalSeconds : 0.0;
+
+  // 95th-percentile frame time (only 5% of frames were slower), expressed as FPS.
+  if (!frameTimes.empty()) {
+    const size_t index = std::min(frameTimes.size() - 1,
+                                  static_cast<size_t>(std::ceil(0.95 * static_cast<double>(frameTimes.size()))) - 1);
+    std::nth_element(frameTimes.begin(), frameTimes.begin() + static_cast<std::ptrdiff_t>(index), frameTimes.end());
+    _displayedP95Fps = 1.0 / frameTimes[index];
+  }
+}
+
+void Viewport::_DrawFrameStats()
+{
+  const float x = std::max(12.0f, GetContentWidth() - kFrameStatsWidth - 12.0f);
+  float y = _header.size + kControlsTopMargin;
+  const float height = kFrameStatsLineHeight * 3.0f + 8.0f;
+  Panel::Draw(x - 6.0f, y - 4.0f, kFrameStatsWidth, height, render::Color{0.05f, 0.06f, 0.08f, 0.7f});
+
+  const auto drawLine = [&](const char* label, double fps) {
+    char buffer[64];
+    if (fps > 0.0) {
+      std::snprintf(buffer, sizeof(buffer), "%-8s %7.1f", label, fps);
+    }
+    else {
+      std::snprintf(buffer, sizeof(buffer), "%-8s     --", label);
+    }
+    DrawText(buffer, x, y, kFrameStatsTextSize, kControlLabelColor);
+    y += kFrameStatsLineHeight;
+  };
+  drawLine("FPS", _displayedCurrentFps);
+  drawLine("Avg 5s", _displayedAverageFps);
+  drawLine("P95", _displayedP95Fps);
 }
 
 }  // namespace wolfi::ui
