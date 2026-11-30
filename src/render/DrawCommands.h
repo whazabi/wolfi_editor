@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace wolfi::render {
@@ -25,6 +26,19 @@ struct TextCommand {
   float y = 0.0f;
   float pixelSize = 16.0f;
   Color color{};
+};
+
+// Handle of a GPU image owned by VulkanDevice (see VulkanDevice::AcquireImage). 0 is invalid.
+using ImageHandle = uint32_t;
+constexpr ImageHandle kInvalidImage = 0;
+
+struct ImageCommand {
+  ImageHandle image = kInvalidImage;
+  float x = 0.0f;
+  float y = 0.0f;
+  float width = 0.0f;
+  float height = 0.0f;
+  Color tint{};
 };
 
 }  // namespace wolfi::render

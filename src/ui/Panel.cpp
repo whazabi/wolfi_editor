@@ -9,6 +9,7 @@
 #include "ui/panels/Viewport.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace wolfi::ui {
@@ -110,6 +111,11 @@ const std::vector<render::TextCommand>& Panel::GetTextCommands() const
   return _textCommands;
 }
 
+const std::vector<render::ImageCommand>& Panel::GetImageCommands() const
+{
+  return _imageCommands;
+}
+
 PanelType Panel::GetPanelType() const
 {
   return PanelType::Base;
@@ -161,6 +167,7 @@ void Panel::ResetCommands()
 {
   _rectCommands.clear();
   _textCommands.clear();
+  _imageCommands.clear();
 }
 
 void Panel::Draw(float x, float y, float width, float height, const render::Color& color)
@@ -178,6 +185,31 @@ void Panel::DrawText(std::string_view text, float x, float y, float pixelSize, c
 {
   const float scale = std::max(GetContentScale(), 1.0f);
   _textCommands.push_back(render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color});
+}
+
+void Panel::DrawImage(const std::filesystem::path& path,
+                      float x,
+                      float y,
+                      float width,
+                      float height,
+                      const render::Color& tint)
+{
+  if (_device == nullptr || width <= 0.0f || height <= 0.0f) {
+    return;
+  }
+
+  const float scale = std::max(GetContentScale(), 1.0f);
+  const float scaledWidth = width * scale;
+  const float scaledHeight = height * scale;
+  // Rasterize vector images at the on-screen pixel size so they stay sharp at any content scale.
+  const render::ImageHandle image = _device->AcquireImage(path,
+                                                          static_cast<uint32_t>(std::ceil(scaledWidth)),
+                                                          static_cast<uint32_t>(std::ceil(scaledHeight)));
+  if (image == render::kInvalidImage) {
+    return;
+  }
+
+  _imageCommands.push_back(render::ImageCommand{image, x * scale, y * scale, scaledWidth, scaledHeight, tint});
 }
 
 VkViewport Panel::GetViewport() const
@@ -219,7 +251,8 @@ void Panel::RenderContent(render::VulkanDevice&) {}
 
 void Panel::RecordRenderCommands(render::VulkanDevice& device)
 {
-  device.RecordPanelCommands(_commandBuffer, _rectCommands, _textCommands, GetViewport(), GetScissor());
+  device.RecordPanelCommands(
+      _commandBuffer, _rectCommands, _textCommands, _imageCommands, GetViewport(), GetScissor());
 }
 
 void Panel::Draw()

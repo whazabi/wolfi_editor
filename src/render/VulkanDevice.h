@@ -53,10 +53,15 @@ class VulkanDevice {
   void RecordPanelCommands(VkCommandBuffer commandBuffer,
                            const std::vector<RectCommand>& rectCommands,
                            const std::vector<TextCommand>& textCommands,
+                           const std::vector<ImageCommand>& imageCommands,
                            const VkViewport& viewport,
                            const VkRect2D& scissor) const;
   void EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
   void ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
+  // Returns a cached GPU image for an SVG or PNG file, loading and uploading it on first use.
+  // SVGs are rasterized at pixelWidth x pixelHeight; PNGs keep their native size and are cached per path.
+  // Returns kInvalidImage if the file cannot be loaded (the failure is cached and logged once).
+  [[nodiscard]] ImageHandle AcquireImage(const std::filesystem::path& path, uint32_t pixelWidth, uint32_t pixelHeight);
   [[nodiscard]] VkImageView PrepareHydraColor(const pxr::HgiTextureHandle& texture);
   [[nodiscard]] VkDescriptorSet AllocateSampledImageDescriptorSet() const;
   void FreeDescriptorSet(VkDescriptorSet descriptorSet) const;
@@ -144,6 +149,22 @@ class VulkanDevice {
     float padding = 0.0f;
   };
 
+  struct ImagePushConstants {
+    float rect[4];
+    float color[4];
+    float canvasSize[2];
+    float padding[2];
+  };
+
+  struct PanelImage {
+    VkImage image = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    VkImageView imageView = VK_NULL_HANDLE;
+    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    uint32_t width = 0;
+    uint32_t height = 0;
+  };
+
   struct BlitPushConstants {
     float rect[4];
     float targetSize[2];
@@ -167,6 +188,13 @@ class VulkanDevice {
   void _DestroyPipelines();
   void _LoadFontAtlas(const std::filesystem::path& fontPath);
   void _DestroyFontAtlas();
+  void _DestroyImages();
+  void _UploadRgbaImage(uint32_t width,
+                        uint32_t height,
+                        const uint8_t* pixels,
+                        VkImage& image,
+                        VmaAllocation& allocation,
+                        VkImageView& imageView) const;
   void _RecreateSwapchain(uint32_t width, uint32_t height);
 
   [[nodiscard]] QueueFamilyIndices _FindQueueFamilies(VkPhysicalDevice device) const;
@@ -202,6 +230,7 @@ class VulkanDevice {
   void _EndSingleUseCommands(VkCommandBuffer commandBuffer) const;
   void _RecordRectDraw(VkCommandBuffer commandBuffer, const VkExtent2D& targetSize, const RectCommand& command) const;
   void _RecordTextDraw(VkCommandBuffer commandBuffer, const VkExtent2D& targetSize, const TextCommand& command) const;
+  void _RecordImageDraw(VkCommandBuffer commandBuffer, const VkExtent2D& targetSize, const ImageCommand& command) const;
 
   GLFWwindow* _window = nullptr;
   std::filesystem::path _shaderDirectory;
@@ -231,15 +260,20 @@ class VulkanDevice {
   VkPipelineLayout _rectPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout _textPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout _blitPipelineLayout = VK_NULL_HANDLE;
+  VkPipelineLayout _imagePipelineLayout = VK_NULL_HANDLE;
   VkPipeline _rectPipeline = VK_NULL_HANDLE;
   VkPipeline _textPipeline = VK_NULL_HANDLE;
   VkPipeline _blitPipeline = VK_NULL_HANDLE;
+  VkPipeline _imagePipeline = VK_NULL_HANDLE;
 
   VkCommandPool _commandPool = VK_NULL_HANDLE;
   VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;
   FrameSync _frameSync{};
   std::vector<std::pair<pxr::HgiTextureHandle, pxr::HgiTextureUsage>> _borrowedTextures;
   FontAtlas _fontAtlas{};
+  // Handle N refers to _images[N - 1]; failed loads map to kInvalidImage in the lookup.
+  std::vector<PanelImage> _images;
+  std::unordered_map<std::string, ImageHandle> _imageLookup;
 
   uint32_t _activeSwapchainImageIndex = 0;
   bool _frameBegun = false;

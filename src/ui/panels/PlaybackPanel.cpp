@@ -1,6 +1,7 @@
 #include "ui/panels/PlaybackPanel.h"
 
 #include "scene/PlaybackState.h"
+#include "ui/Icons.h"
 
 #include <GLFW/glfw3.h>
 
@@ -8,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <sstream>
+#include <string_view>
 
 namespace wolfi::ui {
 namespace {
@@ -18,6 +20,7 @@ constexpr float kSliderHeight = 18.0f;
 constexpr float kButtonSize = 34.0f;
 constexpr float kButtonGap = 10.0f;
 constexpr float kButtonTopGap = 22.0f;
+constexpr float kIconSize = 18.0f;
 constexpr render::Color kTrackColor{0.18f, 0.21f, 0.28f, 1.0f};
 constexpr render::Color kTrackDisabled{0.13f, 0.15f, 0.20f, 1.0f};
 constexpr render::Color kFillColor{0.34f, 0.52f, 0.80f, 1.0f};
@@ -40,21 +43,21 @@ bool Contains(float x, float y, float rx, float ry, float rw, float rh)
   return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
 }
 
-std::string IconFor(PlaybackPanel::TransportAction action, bool playing)
+std::string_view IconFileFor(PlaybackPanel::TransportAction action, bool playing)
 {
   switch (action) {
     case PlaybackPanel::TransportAction::First:
-      return "\xE2\x8F\xAE";
+      return "transport_first.svg";
     case PlaybackPanel::TransportAction::Previous:
-      return "\xE2\x97\x80";
+      return "transport_previous.svg";
     case PlaybackPanel::TransportAction::PlayPause:
-      return playing ? "\xE2\x8F\xB8" : "\xE2\x96\xB6";
+      return playing ? "transport_pause.svg" : "transport_play.svg";
     case PlaybackPanel::TransportAction::Next:
-      return "\xE2\x96\xB6";
+      return "transport_next.svg";
     case PlaybackPanel::TransportAction::Last:
-      return "\xE2\x8F\xAD";
+      return "transport_last.svg";
   }
-  return std::string();
+  return {};
 }
 
 }  // namespace
@@ -206,11 +209,15 @@ void PlaybackPanel::_DrawTransportButton(const TransportButton& button)
   Draw(button.x, button.y, kBorder, button.height, border);
   Draw(button.x + button.width - kBorder, button.y, kBorder, button.height, border);
 
-  const std::string icon = IconFor(button.action, playing);
-  const float iconSize = 16.0f;
-  const float iconX = button.x + (button.width - iconSize) * 0.5f - 1.0f;
-  const float iconY = button.y + (button.height - iconSize) * 0.5f;
-  DrawText(icon, iconX, iconY, iconSize, enabled ? kTextColor : kDisabledIcon);
+  const std::string_view iconFile = IconFileFor(button.action, playing);
+  if (!iconFile.empty()) {
+    DrawImage(IconPath(iconFile),
+              button.x + (button.width - kIconSize) * 0.5f,
+              button.y + (button.height - kIconSize) * 0.5f,
+              kIconSize,
+              kIconSize,
+              enabled ? kTextColor : kDisabledIcon);
+  }
 }
 
 void PlaybackPanel::_Execute(TransportAction action)

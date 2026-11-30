@@ -4,7 +4,9 @@
   "dependencies": [
     "glfw3",
     "glm",
+    "libpng",
     "msdfgen",
+    "nanosvg",
     "vulkan-memory-allocator",
     {
       "name": "usd",

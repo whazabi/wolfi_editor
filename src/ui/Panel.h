@@ -9,6 +9,7 @@
 #  undef DrawText
 #endif
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -55,6 +56,7 @@ class Panel {
   [[nodiscard]] VkCommandBuffer GetCommandBuffer() const;
   [[nodiscard]] const std::vector<render::RectCommand>& GetRectCommands() const;
   [[nodiscard]] const std::vector<render::TextCommand>& GetTextCommands() const;
+  [[nodiscard]] const std::vector<render::ImageCommand>& GetImageCommands() const;
   [[nodiscard]] virtual PanelType GetPanelType() const;
   [[nodiscard]] std::unique_ptr<Panel> TakeRequestedPanelReplacement();
 
@@ -64,6 +66,14 @@ class Panel {
   void Draw(float x, float y, float width, float height, const render::Color& color);
   void Draw(const render::RectCommand& command);
   void DrawText(std::string_view text, float x, float y, float pixelSize, const render::Color& color);
+  // Draws an SVG or PNG file into the given rect (panel-local units, scaled like Draw/DrawText).
+  // The texel color is multiplied by tint, so white SVG icons take on the tint color.
+  void DrawImage(const std::filesystem::path& path,
+                 float x,
+                 float y,
+                 float width,
+                 float height,
+                 const render::Color& tint = render::Color{});
   [[nodiscard]] VkViewport GetViewport() const;
   [[nodiscard]] VkRect2D GetScissor() const;
 
@@ -101,6 +111,7 @@ class Panel {
   VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;
   std::vector<render::RectCommand> _rectCommands;
   std::vector<render::TextCommand> _textCommands;
+  std::vector<render::ImageCommand> _imageCommands;
 
  private:
   struct PanelTypeOption {

@@ -28,7 +28,14 @@ void Button::Draw(Panel& panel) const
   const float textY = y + (height - kTextSize) * 0.5f;
   constexpr render::Color kTextColor{0.95f, 0.97f, 0.98f, 1.0f};
 
-  if (!label.icon.empty() && !label.text.empty()) {
+  const bool hasImage = !label.image.empty();
+  if (hasImage) {
+    panel.DrawImage(label.image, x + kTextPadding, textY, kTextSize, kTextSize, label.imageTint);
+    if (!label.text.empty()) {
+      panel.DrawText(label.text, x + kTextPadding + kTextSize + 4.0f, textY, kTextSize, kTextColor);
+    }
+  }
+  else if (!label.icon.empty() && !label.text.empty()) {
     panel.DrawText(label.icon, x + kTextPadding, textY, kTextSize, kTextColor);
     panel.DrawText(label.text, x + kTextPadding + kTextSize + 4.0f, textY, kTextSize, kTextColor);
   }

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "render/DrawCommands.h"
+
+#include <filesystem>
 #include <functional>
 #include <string>
 
@@ -8,7 +11,9 @@ namespace wolfi::ui {
 class Panel;
 
 struct ButtonLabel {
-  std::string icon;
+  std::string icon;            // text glyph(s) drawn in the icon slot (ASCII only)
+  std::filesystem::path image; // SVG/PNG drawn in the icon slot; takes precedence over `icon`
+  render::Color imageTint{0.95f, 0.97f, 0.98f, 1.0f};
   std::string text;
 };
 

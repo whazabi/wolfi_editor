@@ -1,5 +1,8 @@
 #include "render/VulkanDevice.h"
 
+#include "logging/Logger.h"
+#include "render/ImageLoader.h"
+
 #include <pxr/imaging/hgiVulkan/commandQueue.h>
 #include <pxr/imaging/hgiVulkan/device.h>
 #include <pxr/imaging/hgiVulkan/instance.h>
@@ -19,6 +22,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -124,6 +128,7 @@ void VulkanDevice::Shutdown()
     vkDeviceWaitIdle(_device);
   }
 
+  _DestroyImages();
   _DestroyFontAtlas();
   _DestroyPipelines();
   _DestroySwapchain();
@@ -327,6 +332,7 @@ void VulkanDevice::BeginSecondaryCommandBuffer(VkCommandBuffer commandBuffer) co
 void VulkanDevice::RecordPanelCommands(VkCommandBuffer commandBuffer,
                                        const std::vector<RectCommand>& rectCommands,
                                        const std::vector<TextCommand>& textCommands,
+                                       const std::vector<ImageCommand>& imageCommands,
                                        const VkViewport& viewport,
                                        const VkRect2D& scissor) const
 {
@@ -339,6 +345,30 @@ void VulkanDevice::RecordPanelCommands(VkCommandBuffer commandBuffer,
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _rectPipeline);
     for (const RectCommand& command : rectCommands) {
       _RecordRectDraw(commandBuffer, targetSize, command);
+    }
+  }
+
+  // Images sit between rects and text: above button/panel backgrounds, below labels.
+  if (!imageCommands.empty()) {
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _imagePipeline);
+    ImageHandle boundImage = kInvalidImage;
+    for (const ImageCommand& command : imageCommands) {
+      if (command.image == kInvalidImage || command.image > _images.size()) {
+        continue;
+      }
+      if (command.image != boundImage) {
+        const VkDescriptorSet descriptorSet = _images[command.image - 1].descriptorSet;
+        vkCmdBindDescriptorSets(commandBuffer,
+                                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                _imagePipelineLayout,
+                                0,
+                                1,
+                                &descriptorSet,
+                                0,
+                                nullptr);
+        boundImage = command.image;
+      }
+      _RecordImageDraw(commandBuffer, targetSize, command);
     }
   }
 
@@ -366,6 +396,58 @@ void VulkanDevice::EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) cons
 void VulkanDevice::ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const
 {
   vkCmdExecuteCommands(_commandBuffer, 1, &commandBuffer);
+}
+
+ImageHandle VulkanDevice::AcquireImage(const std::filesystem::path& path, uint32_t pixelWidth, uint32_t pixelHeight)
+{
+  if (_device == VK_NULL_HANDLE || path.empty()) {
+    return kInvalidImage;
+  }
+
+  const bool isVector = IsVectorImage(path);
+  if (isVector && (pixelWidth == 0 || pixelHeight == 0)) {
+    return kInvalidImage;
+  }
+
+  std::string key = path.lexically_normal().string();
+  if (isVector) {
+    key += '@' + std::to_string(pixelWidth) + 'x' + std::to_string(pixelHeight);
+  }
+
+  if (const auto found = _imageLookup.find(key); found != _imageLookup.end()) {
+    return found->second;
+  }
+
+  std::optional<ImageData> data = LoadImageFile(path, pixelWidth, pixelHeight);
+  if (!data) {
+    _imageLookup.emplace(std::move(key), kInvalidImage);
+    return kInvalidImage;
+  }
+
+  PanelImage image{};
+  image.width = data->width;
+  image.height = data->height;
+  try {
+    _UploadRgbaImage(data->width, data->height, data->rgba.data(), image.image, image.allocation, image.imageView);
+    image.descriptorSet = AllocateSampledImageDescriptorSet();
+  }
+  catch (const std::exception& error) {
+    logging::Logger::Log(std::string("[image] Failed to upload ") + path.string() + ": " + error.what());
+    if (image.imageView != VK_NULL_HANDLE) {
+      vkDestroyImageView(_device, image.imageView, nullptr);
+    }
+    if (image.image != VK_NULL_HANDLE) {
+      vmaDestroyImage(_allocator, image.image, image.allocation);
+    }
+    _imageLookup.emplace(std::move(key), kInvalidImage);
+    return kInvalidImage;
+  }
+  UpdateSampledImageDescriptor(image.descriptorSet, image.imageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+  _images.push_back(image);
+  const auto handle = static_cast<ImageHandle>(_images.size());
+  _imageLookup.emplace(std::move(key), handle);
+  return handle;
 }
 
 VkImageView VulkanDevice::PrepareHydraColor(const pxr::HgiTextureHandle& texture)
@@ -748,6 +830,7 @@ void VulkanDevice::_CreatePipelines()
   createLayout(_rectPipelineLayout, VK_NULL_HANDLE, sizeof(RectPushConstants));
   createLayout(_textPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(TextPushConstants));
   createLayout(_blitPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(BlitPushConstants));
+  createLayout(_imagePipelineLayout, _sampledImageDescriptorSetLayout, sizeof(ImagePushConstants));
 
   auto createPipeline = [this](const std::filesystem::path& vertPath,
                                const std::filesystem::path& fragPath,
@@ -831,6 +914,10 @@ void VulkanDevice::_CreatePipelines()
                  _shaderDirectory / "panel_text.frag.spv",
                  _textPipelineLayout,
                  _textPipeline);
+  createPipeline(_shaderDirectory / "panel_image.vert.spv",
+                 _shaderDirectory / "panel_image.frag.spv",
+                 _imagePipelineLayout,
+                 _imagePipeline);
   createPipeline(_shaderDirectory / "composite.vert.spv",
                  _shaderDirectory / "composite.frag.spv",
                  _blitPipelineLayout,
@@ -839,6 +926,14 @@ void VulkanDevice::_CreatePipelines()
 
 void VulkanDevice::_DestroyPipelines()
 {
+  if (_imagePipeline != VK_NULL_HANDLE) {
+    vkDestroyPipeline(_device, _imagePipeline, nullptr);
+    _imagePipeline = VK_NULL_HANDLE;
+  }
+  if (_imagePipelineLayout != VK_NULL_HANDLE) {
+    vkDestroyPipelineLayout(_device, _imagePipelineLayout, nullptr);
+    _imagePipelineLayout = VK_NULL_HANDLE;
+  }
   if (_blitPipeline != VK_NULL_HANDLE) {
     vkDestroyPipeline(_device, _blitPipeline, nullptr);
     _blitPipeline = VK_NULL_HANDLE;
@@ -977,36 +1072,12 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
   destroyFont(font);
   deinitializeFreetype(freetype);
 
-  VkBuffer stagingBuffer = VK_NULL_HANDLE;
-  VmaAllocation stagingAllocation = nullptr;
-  _CreateBuffer(static_cast<VkDeviceSize>(atlasPixels.size()),
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                stagingBuffer,
-                stagingAllocation);
-
-  void* mappedMemory = nullptr;
-  CheckVk(vmaMapMemory(_allocator, stagingAllocation, &mappedMemory), "Failed to map font atlas staging buffer");
-  std::memcpy(mappedMemory, atlasPixels.data(), atlasPixels.size());
-  vmaUnmapMemory(_allocator, stagingAllocation);
-
-  _CreateImage(_fontAtlas.width,
-               _fontAtlas.height,
-               kPanelColorFormat,
-               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-               _fontAtlas.image,
-               _fontAtlas.allocation);
-  _TransitionImageLayout(
-      _fontAtlas.image, kPanelColorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-  _CopyBufferToImage(stagingBuffer, _fontAtlas.image, _fontAtlas.width, _fontAtlas.height);
-  _TransitionImageLayout(_fontAtlas.image,
-                         kPanelColorFormat,
-                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-  vmaDestroyBuffer(_allocator, stagingBuffer, stagingAllocation);
-
-  _fontAtlas.imageView = _CreateImageView(_fontAtlas.image, kPanelColorFormat);
+  _UploadRgbaImage(_fontAtlas.width,
+                   _fontAtlas.height,
+                   atlasPixels.data(),
+                   _fontAtlas.image,
+                   _fontAtlas.allocation,
+                   _fontAtlas.imageView);
 
   VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   allocateInfo.descriptorPool = _descriptorPool;
@@ -1027,6 +1098,61 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
   write.descriptorCount = 1;
   write.pImageInfo = &imageInfo;
   vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
+}
+
+void VulkanDevice::_UploadRgbaImage(uint32_t width,
+                                    uint32_t height,
+                                    const uint8_t* pixels,
+                                    VkImage& image,
+                                    VmaAllocation& allocation,
+                                    VkImageView& imageView) const
+{
+  const VkDeviceSize byteSize = static_cast<VkDeviceSize>(width) * height * 4;
+
+  VkBuffer stagingBuffer = VK_NULL_HANDLE;
+  VmaAllocation stagingAllocation = nullptr;
+  _CreateBuffer(byteSize,
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                stagingBuffer,
+                stagingAllocation);
+
+  void* mappedMemory = nullptr;
+  CheckVk(vmaMapMemory(_allocator, stagingAllocation, &mappedMemory), "Failed to map image staging buffer");
+  std::memcpy(mappedMemory, pixels, static_cast<size_t>(byteSize));
+  vmaUnmapMemory(_allocator, stagingAllocation);
+
+  _CreateImage(width,
+               height,
+               kPanelColorFormat,
+               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+               image,
+               allocation);
+  _TransitionImageLayout(image, kPanelColorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  _CopyBufferToImage(stagingBuffer, image, width, height);
+  _TransitionImageLayout(
+      image, kPanelColorFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+  vmaDestroyBuffer(_allocator, stagingBuffer, stagingAllocation);
+
+  imageView = _CreateImageView(image, kPanelColorFormat);
+}
+
+void VulkanDevice::_DestroyImages()
+{
+  if (_device != VK_NULL_HANDLE) {
+    for (PanelImage& image : _images) {
+      FreeDescriptorSet(image.descriptorSet);
+      if (image.imageView != VK_NULL_HANDLE) {
+        vkDestroyImageView(_device, image.imageView, nullptr);
+      }
+      if (image.image != VK_NULL_HANDLE) {
+        vmaDestroyImage(_allocator, image.image, image.allocation);
+      }
+    }
+  }
+  _images.clear();
+  _imageLookup.clear();
 }
 
 void VulkanDevice::_DestroyFontAtlas()
@@ -1421,6 +1547,31 @@ void VulkanDevice::_RecordRectDraw(VkCommandBuffer commandBuffer,
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                      0,
                      static_cast<uint32_t>(sizeof(RectPushConstants)),
+                     &pushConstants);
+  vkCmdDraw(commandBuffer, 6, 1, 0, 0);
+}
+
+void VulkanDevice::_RecordImageDraw(VkCommandBuffer commandBuffer,
+                                    const VkExtent2D& targetSize,
+                                    const ImageCommand& command) const
+{
+  ImagePushConstants pushConstants{};
+  pushConstants.rect[0] = command.x;
+  pushConstants.rect[1] = command.y;
+  pushConstants.rect[2] = command.width;
+  pushConstants.rect[3] = command.height;
+  pushConstants.color[0] = command.tint.r;
+  pushConstants.color[1] = command.tint.g;
+  pushConstants.color[2] = command.tint.b;
+  pushConstants.color[3] = command.tint.a;
+  pushConstants.canvasSize[0] = static_cast<float>(targetSize.width);
+  pushConstants.canvasSize[1] = static_cast<float>(targetSize.height);
+
+  vkCmdPushConstants(commandBuffer,
+                     _imagePipelineLayout,
+                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                     0,
+                     static_cast<uint32_t>(sizeof(ImagePushConstants)),
                      &pushConstants);
   vkCmdDraw(commandBuffer, 6, 1, 0, 0);
 }
