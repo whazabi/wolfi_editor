@@ -4,7 +4,6 @@
 #include "render/hydra/HydraEngine.h"
 #include "render/hydra/renderParams.h"
 #include "scene/PlaybackState.h"
-#include "scene/StageLoader.h"
 #include "scene/StageSelection.h"
 
 #include <pxr/imaging/hd/tokens.h>
@@ -29,16 +28,6 @@
 #include <pxr/usd/usdGeom/xformable.h>
 #include <pxr/usd/usdLux/lightAPI.h>
 
-#if defined(_WIN32)
-#  if !defined(WIN32_LEAN_AND_MEAN)
-#    define WIN32_LEAN_AND_MEAN
-#  endif
-#  include <Windows.h>
-#  include <shobjidl.h>
-#elif defined(__linux__) || defined(__unix__)
-#  include <cstdio>
-#endif
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,84 +37,6 @@
 #include <utility>
 
 namespace {
-
-std::string OpenUsdFileDialog()
-{
-#if defined(_WIN32)
-  std::string result;
-
-  const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-  const bool shouldUninitialize = SUCCEEDED(hrInit);
-
-  IFileOpenDialog* pfd = nullptr;
-  if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pfd)))) {
-    const COMDLG_FILTERSPEC filters[] = {
-        {L"USD Files", L"*.usd;*.usda;*.usdc;*.usdz"},
-        {L"All Files", L"*.*"},
-    };
-    pfd->SetFileTypes(2, filters);
-    pfd->SetDefaultExtension(L"usd");
-
-    if (SUCCEEDED(pfd->Show(nullptr))) {
-      IShellItem* psi = nullptr;
-      if (SUCCEEDED(pfd->GetResult(&psi))) {
-        PWSTR pszPath = nullptr;
-        if (SUCCEEDED(psi->GetDisplayName(SIGDN_FILESYSPATH, &pszPath))) {
-          const int len = WideCharToMultiByte(CP_UTF8, 0, pszPath, -1, nullptr, 0, nullptr, nullptr);
-          if (len > 1) {
-            result.resize(static_cast<size_t>(len) - 1);
-            WideCharToMultiByte(CP_UTF8, 0, pszPath, -1, result.data(), len, nullptr, nullptr);
-          }
-          CoTaskMemFree(pszPath);
-        }
-        psi->Release();
-      }
-    }
-    pfd->Release();
-  }
-
-  if (shouldUninitialize) {
-    CoUninitialize();
-  }
-  return result;
-#elif defined(__linux__) || defined(__unix__)
-  auto tryDialog = [](const char* cmd) -> std::string {
-    FILE* pipe = popen(cmd, "r");
-    if (!pipe) {
-      return {};
-    }
-    std::string result;
-    char buf[4096];
-    while (fgets(buf, sizeof(buf), pipe) != nullptr) {
-      result += buf;
-    }
-    if (pclose(pipe) != 0) {
-      return {};
-    }
-    if (!result.empty() && result.back() == '\n') {
-      result.pop_back();
-    }
-    return result;
-  };
-
-  std::string path = tryDialog(
-      "zenity --file-selection"
-      " --title='Open USD File'"
-      " --file-filter='USD Files | *.usd *.usda *.usdc *.usdz'"
-      " --file-filter='All Files | *'"
-      " 2>/dev/null");
-  if (!path.empty()) {
-    return path;
-  }
-  return tryDialog(
-      "kdialog --getopenfilename ."
-      " 'USD Files (*.usd *.usda *.usdc *.usdz)'"
-      " --title 'Open USD File'"
-      " 2>/dev/null");
-#else
-  return {};
-#endif
-}
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
@@ -152,8 +63,21 @@ constexpr float kNavigationLabelWidth = 82.0f;
 constexpr float kControlGap = 8.0f;
 constexpr float kToolButtonSize = 42.0f;
 constexpr float kToolButtonGap = 6.0f;
+constexpr float kControlsX = 12.0f;
+constexpr float kControlsTopMargin = 12.0f;
+constexpr float kControlsRowHeight = 24.0f;
 constexpr std::string_view kNavigationLabel = "Camera Mode";
 constexpr wolfi::render::Color kControlLabelColor{0.74f, 0.78f, 0.86f, 1.0f};
+
+// Viewport background as it should appear on screen (sRGB-encoded display values).
+constexpr float kViewportBackgroundSrgb[3] = {0.08f, 0.09f, 0.12f};
+constexpr float kViewportBackgroundLinear[3] = {0.00719f, 0.00854f, 0.01341f};
+
+// The clear color is written into the linear color AOV before sRGB color correction.
+pxr::GfVec4f ViewportClearColor()
+{
+  return pxr::GfVec4f(kViewportBackgroundSrgb[0], kViewportBackgroundSrgb[1], kViewportBackgroundSrgb[2], 1.0f);
+}
 
 pxr::GfVec3d Normalized(const pxr::GfVec3d& value, const pxr::GfVec3d& fallback)
 {
@@ -247,12 +171,6 @@ Viewport::Viewport()
 {
   _header.label = "Viewport";
 
-  _openButton.x = 12.0f;
-  _openButton.y = _header.size + 12.0f;
-  _openButton.width = 80.0f;
-  _openButton.height = 24.0f;
-  _openButton.label.text = "Open";
-
   const std::array<std::pair<ViewportTool, const char*>, 4> tools = {{{ViewportTool::Select, "Sel"},
                                                                       {ViewportTool::Move, "Move"},
                                                                       {ViewportTool::Rotate, "Rot"},
@@ -274,16 +192,6 @@ Viewport::Viewport()
   _navigationButton.options = {"Editor", "Ego"};
   _navigationButton.onSelect = [this](int index) {
     _SelectNavigationMode(index == 1 ? ViewportNavigationMode::Ego : ViewportNavigationMode::Editor);
-  };
-
-  _openButton.onClick = [this] {
-    const std::string path = OpenUsdFileDialog();
-    if (!path.empty() && onStageLoaded) {
-      pxr::UsdStageRefPtr newStage = scene::OpenStageForYUpViewport(path);
-      if (newStage) {
-        onStageLoaded(std::move(newStage));
-      }
-    }
   };
 }
 
@@ -362,7 +270,10 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   _UpdateCameraLight();
 
   hydra::WolfiHydraRenderParams params;
-  params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
+  params.clearColor = ViewportClearColor();
+  // Hydra renders into a linear color AOV; convert it to sRGB for display. The swapchain is a UNORM
+  // format (no hardware sRGB encoding) and the composite blit samples the AOV unchanged.
+  params.colorCorrectionMode = pxr::HdxColorCorrectionTokens->sRGB;
   params.showGuides = true;
   params.highlight = !scene::GetStageSelectedPrimPaths(_stage).empty();
   if (_playbackState) {
@@ -417,9 +328,8 @@ void Viewport::Draw()
   DrawHeader();
 
   _LayoutControls();
-  _openButton.Draw(*this);
-  const float navigationLabelX = _openButton.x + _openButton.width + kControlGap;
-  const float navigationLabelY = _openButton.y + (_openButton.height - kControlTextSize) * 0.5f;
+  const float navigationLabelX = kControlsX;
+  const float navigationLabelY = _header.size + kControlsTopMargin + (kControlsRowHeight - kControlTextSize) * 0.5f;
   DrawText(kNavigationLabel, navigationLabelX, navigationLabelY, kControlTextSize, kControlLabelColor);
   _navigationButton.Draw(*this);
   _rendererButton.Draw(*this);
@@ -446,7 +356,6 @@ void Viewport::OnCursorPos(double x, double y)
   const float localX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
   const float localY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
   _LayoutControls();
-  _openButton.OnCursorPos(localX, localY);
   for (Button& button : _toolButtons) {
     button.OnCursorPos(localX, localY);
   }
@@ -508,16 +417,11 @@ void Viewport::OnMouseButton(int button, int action, int mods)
     }
   }
 
-  const bool navigationWasOpen = _navigationButton.IsOpen();
-  const bool rendererWasOpen = _rendererButton.IsOpen();
   for (Button& toolButton : _toolButtons) {
     toolButton.OnMouseButton(button, action);
   }
   _navigationButton.OnMouseButton(button, action);
   _rendererButton.OnMouseButton(button, action);
-  if (!rendererWasOpen && !navigationWasOpen) {
-    _openButton.OnMouseButton(button, action);
-  }
 
   if (controlsCaptureClick || !_PointerInContent(localX, localY)) {
     return;
@@ -736,8 +640,8 @@ bool Viewport::_PointerOverControls(float localX, float localY) const
   const bool overToolButton = std::any_of(_toolButtons.begin(), _toolButtons.end(), [&](const Button& button) {
     return ContainsButton(button, localX, localY);
   });
-  return ContainsButton(_openButton, localX, localY) || overToolButton ||
-         ContainsDropdown(_navigationButton, localX, localY) || ContainsDropdown(_rendererButton, localX, localY);
+  return overToolButton || ContainsDropdown(_navigationButton, localX, localY) ||
+         ContainsDropdown(_rendererButton, localX, localY);
 }
 
 pxr::GfMatrix4d Viewport::_ComputeProjectionMatrix(uint32_t width, uint32_t height) const
@@ -1270,7 +1174,7 @@ bool Viewport::_PickSelectedPrim(double x, double y, bool toggle)
   pickViewMatrix.SetLookAt(pickEye, pickEye + pickRay, _cameraUp);
 
   hydra::WolfiHydraRenderParams params;
-  params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
+  params.clearColor = ViewportClearColor();
   _hydraEngine->SetViewportGuideVisible(false);
   _hydraEngine->SetTransformGizmoVisible(false);
   pxr::GfVec3d hitPoint;
@@ -1302,7 +1206,7 @@ void Viewport::_BoxSelectPrims(double x0, double y0, double x1, double y1, bool 
   }
 
   hydra::WolfiHydraRenderParams params;
-  params.clearColor = pxr::GfVec4f(0.08f, 0.09f, 0.12f, 1.0f);
+  params.clearColor = ViewportClearColor();
   hydra::WolfiHydraEngine::PickParams pickParams{HdxPickTokens->resolveDeep};
   hydra::WolfiHydraEngine::IntersectionResultVector results;
 
@@ -1616,7 +1520,8 @@ void Viewport::_UpdateCameraLight()
     return;
   }
 
-  const pxr::GfMatrix4d offset = pxr::GfMatrix4d().SetTranslate(pxr::GfVec3d(0.0, _sceneSize * kCameraLightOffsetRatio, 0.0));
+  const pxr::GfMatrix4d offset = pxr::GfMatrix4d().SetTranslate(
+      pxr::GfVec3d(0.0, _sceneSize * kCameraLightOffsetRatio, 0.0));
   hydra::WolfiHydraCameraLight light;
   light.transform = offset * _viewMatrix.GetInverse();
   light.radius = static_cast<float>(_sceneSize * kCameraLightRadiusRatio);
@@ -1747,14 +1652,15 @@ void Viewport::_PopulateRendererButton()
 void Viewport::_LayoutControls()
 {
   const float width = GetContentWidth();
-  _navigationButton.x = _openButton.x + _openButton.width + kControlGap + kNavigationLabelWidth + kControlGap;
-  _navigationButton.y = _openButton.y + (_openButton.height - _navigationButton.height) * 0.5f;
+  const float controlsY = _header.size + kControlsTopMargin;
+  _navigationButton.x = kControlsX + kNavigationLabelWidth + kControlGap;
+  _navigationButton.y = controlsY + (kControlsRowHeight - _navigationButton.height) * 0.5f;
   _rendererButton.x = std::max(12.0f, width - _rendererButton.width - 12.0f);
   _rendererButton.y = 3.0f;
 
-  float toolY = _openButton.y + _openButton.height + 16.0f;
+  float toolY = controlsY + kControlsRowHeight + 16.0f;
   for (Button& button : _toolButtons) {
-    button.x = 12.0f;
+    button.x = kControlsX;
     button.y = toolY;
     button.width = kToolButtonSize;
     button.height = kToolButtonSize;

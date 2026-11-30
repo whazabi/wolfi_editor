@@ -34,6 +34,11 @@ constexpr render::Color kDimText{0.45f, 0.50f, 0.58f, 1.0f};
 // Stage change
 // ---------------------------------------------------------------------------
 
+void PropertiesPanel::OnStageContentsChanged()
+{
+  _dirty = true;
+}
+
 void PropertiesPanel::SetStage(pxr::UsdStageRefPtr stage)
 {
   if (_stage == stage) {

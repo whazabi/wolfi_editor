@@ -5,8 +5,13 @@
 #include <pxr/usd/usdGeom/xform.h>
 #include <pxr/usd/usdGeom/xformOp.h>
 #include <pxr/usd/sdf/layer.h>
+#include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/rotation.h>
+#include <pxr/base/tf/stringUtils.h>
+#include <pxr/usd/usdGeom/xformable.h>
 
 #include <filesystem>
+#include <string>
 
 namespace wolfi::scene {
 namespace {
@@ -20,6 +25,15 @@ std::string MakeReferenceIdentifier(const std::string& path)
   }
   return absolutePath.generic_string();
 }
+
+// Adds references to the content of `sourceStage` below `parentPath`: the default prim if there is one,
+// otherwise every root prim. The default prim is placed at `defaultPrimChildName`, or under its own name
+// when that token is empty.
+void ReferenceStageContent(const pxr::UsdStageRefPtr& sourceStage,
+                           const pxr::UsdStageRefPtr& targetStage,
+                           const pxr::SdfPath& parentPath,
+                           const pxr::TfToken& defaultPrimChildName,
+                           const std::string& identifier);
 
 void ReferencePrimAtPath(const pxr::UsdStageRefPtr& targetStage,
                          const pxr::SdfPath& targetPath,
@@ -65,7 +79,86 @@ void CopyTimelineMetadata(const pxr::UsdStageRefPtr& sourceStage, const pxr::Usd
   }
 }
 
+void ReferenceStageContent(const pxr::UsdStageRefPtr& sourceStage,
+                           const pxr::UsdStageRefPtr& targetStage,
+                           const pxr::SdfPath& parentPath,
+                           const pxr::TfToken& defaultPrimChildName,
+                           const std::string& identifier)
+{
+  const pxr::UsdPrim defaultPrim = sourceStage->GetDefaultPrim();
+  if (defaultPrim.IsValid()) {
+    const pxr::TfToken childName = defaultPrimChildName.IsEmpty() ? defaultPrim.GetName() : defaultPrimChildName;
+    ReferencePrimAtPath(targetStage, parentPath.AppendChild(childName), identifier, defaultPrim.GetPath());
+    return;
+  }
+
+  for (const pxr::UsdPrim& prim : sourceStage->GetPseudoRoot().GetChildren()) {
+    if (!prim.IsValid()) {
+      continue;
+    }
+    ReferencePrimAtPath(targetStage, parentPath.AppendChild(prim.GetName()), identifier, prim.GetPath());
+  }
+}
+
+pxr::SdfPath MakeUniqueChildPath(const pxr::UsdStageRefPtr& stage, const pxr::SdfPath& parentPath, const std::string& baseName)
+{
+  std::string name = pxr::TfMakeValidIdentifier(baseName.empty() ? std::string("Imported") : baseName);
+  pxr::SdfPath candidate = parentPath.AppendChild(pxr::TfToken(name));
+  for (int suffix = 1; stage->GetPrimAtPath(candidate).IsValid(); ++suffix) {
+    candidate = parentPath.AppendChild(pxr::TfToken(name + "_" + std::to_string(suffix)));
+  }
+  return candidate;
+}
+
 }  // namespace
+
+pxr::SdfPath ImportIntoStage(const pxr::UsdStageRefPtr& stage, const std::string& path)
+{
+  if (!stage) {
+    return {};
+  }
+
+  pxr::UsdStageRefPtr sourceStage = pxr::UsdStage::Open(path);
+  if (!sourceStage) {
+    return {};
+  }
+
+  const pxr::SdfPath worldPath("/World");
+  pxr::UsdPrim worldPrim = stage->GetPrimAtPath(worldPath);
+  if (!worldPrim.IsValid()) {
+    worldPrim = pxr::UsdGeomXform::Define(stage, worldPath).GetPrim();
+    if (!stage->GetDefaultPrim().IsValid()) {
+      stage->SetDefaultPrim(worldPrim);
+    }
+  }
+
+  const std::string fileStem = std::filesystem::path(path).stem().string();
+  const pxr::SdfPath importPath = MakeUniqueChildPath(stage, worldPath, fileStem);
+  pxr::UsdGeomXform importXform = pxr::UsdGeomXform::Define(stage, importPath);
+  if (!importXform) {
+    return {};
+  }
+
+  // Bring the source content into the editor's Y-up space. /World may already carry a rotation
+  // (OpenStageForYUpViewport rotates it for Z-up scenes), so compensate for it:
+  // importLocal * worldLocal == upAxisCorrection  =>  importLocal = upAxisCorrection * worldLocal^-1
+  pxr::GfMatrix4d upAxisCorrection(1.0);
+  if (pxr::UsdGeomGetStageUpAxis(sourceStage) == pxr::UsdGeomTokens->z) {
+    upAxisCorrection.SetRotate(pxr::GfRotation(pxr::GfVec3d::XAxis(), -90.0));
+  }
+  pxr::GfMatrix4d worldLocal(1.0);
+  if (const pxr::UsdGeomXformable worldXformable(worldPrim); worldXformable) {
+    bool resetsXformStack = false;
+    worldXformable.GetLocalTransformation(&worldLocal, &resetsXformStack, pxr::UsdTimeCode::Default());
+  }
+  const pxr::GfMatrix4d importLocal = upAxisCorrection * worldLocal.GetInverse();
+  if (!pxr::GfIsClose(importLocal, pxr::GfMatrix4d(1.0), 1e-9)) {
+    importXform.MakeMatrixXform().Set(importLocal);
+  }
+
+  ReferenceStageContent(sourceStage, stage, importPath, pxr::TfToken(), MakeReferenceIdentifier(path));
+  return importPath;
+}
 
 pxr::UsdStageRefPtr OpenStageForYUpViewport(const std::string& path)
 {
@@ -90,20 +183,7 @@ pxr::UsdStageRefPtr OpenStageForYUpViewport(const std::string& path)
     world.AddRotateXOp(pxr::UsdGeomXformOp::PrecisionDouble).Set(-90.0);
   }
 
-  const std::string identifier = MakeReferenceIdentifier(path);
-  const pxr::UsdPrim defaultPrim = sourceStage->GetDefaultPrim();
-  if (defaultPrim.IsValid()) {
-    ReferencePrimAtPath(editorStage, worldPath.AppendChild(pxr::TfToken("Content")), identifier, defaultPrim.GetPath());
-    return editorStage;
-  }
-
-  for (const pxr::UsdPrim& prim : sourceStage->GetPseudoRoot().GetChildren()) {
-    if (!prim.IsValid()) {
-      continue;
-    }
-    ReferencePrimAtPath(editorStage, worldPath.AppendChild(prim.GetName()), identifier, prim.GetPath());
-  }
-
+  ReferenceStageContent(sourceStage, editorStage, worldPath, pxr::TfToken("Content"), MakeReferenceIdentifier(path));
   return editorStage;
 }
 

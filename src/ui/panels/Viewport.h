@@ -33,7 +33,6 @@ class Viewport : public Panel {
   Viewport();
   ~Viewport() override;
 
-  std::function<void(pxr::UsdStageRefPtr)> onStageLoaded;
   std::function<void(bool)> onCursorCaptureChanged;
 
   [[nodiscard]] PanelType GetPanelType() const override
@@ -120,7 +119,6 @@ class Viewport : public Panel {
   void _AuthorLocalTransform(const pxr::SdfPath& path, const pxr::GfMatrix4d& localTransform);
   void _SelectNavigationMode(ViewportNavigationMode mode);
 
-  Button _openButton;
   std::array<Button, 4> _toolButtons;
   DropdownButton _navigationButton;
   DropdownButton _rendererButton;

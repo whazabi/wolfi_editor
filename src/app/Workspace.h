@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/VulkanDevice.h"
+#include "ui/MenuBar.h"
 #include "ui/Panel.h"
 #include "ui/View.h"
 
@@ -31,12 +32,16 @@ class Workspace {
   void OnMouseButton(int button, int action, int mods);
   void OnScroll(double yoffset);
   void OnKey(int key, int action, int mods);
+  // Non-owning. Must be set before Init(); the menu bar is laid out above the panel area.
+  void SetMenuBar(ui::MenuBar* menuBar);
 
   [[nodiscard]] const std::vector<ui::Panel*>& GetActivePanels() const;
   [[nodiscard]] ui::View& GetRootView();
   [[nodiscard]] const ui::View& GetRootView() const;
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
   void SetStage(pxr::UsdStageRefPtr stage);
+  // Tells the active panels that the current stage was modified in place.
+  void NotifyStageContentsChanged();
 
   std::array<ui::View*, 2> SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio = 0.5f);
   bool CollapseView(double cursorX, double cursorY);
@@ -45,6 +50,8 @@ class Workspace {
 
  private:
   void _UpdateLayout(uint32_t width, uint32_t height);
+  [[nodiscard]] float _ContentScale() const;
+  void _RenderOverlayPanel(ui::Panel& panel);
   void _ConfigurePanel(ui::Panel& panel);
   void _ReleaseCursorCapture();
   bool _InstallRequestedPanelReplacement(ui::View& view);
@@ -67,6 +74,7 @@ class Workspace {
   render::VulkanDevice _vulkanDevice;
   ui::View _viewStructure;
   ui::Panel _splitContextMenuPanel;
+  ui::MenuBar* _menuBar = nullptr;
   ui::Panel* _pointerPanel = nullptr;
   ui::Panel* _focusedPanel = nullptr;
   ui::Panel* _capturedPanel = nullptr;

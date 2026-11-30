@@ -68,6 +68,8 @@ class Panel {
   [[nodiscard]] VkRect2D GetScissor() const;
 
   virtual void SetStage(pxr::UsdStageRefPtr stage);
+  // Called when prims were added to or removed from the current stage in place (e.g. an import).
+  virtual void OnStageContentsChanged();
   virtual void SetPlaybackState(std::shared_ptr<scene::PlaybackState> playbackState);
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
   [[nodiscard]] const std::string& GetName() const

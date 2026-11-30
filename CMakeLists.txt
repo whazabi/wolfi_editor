@@ -143,6 +143,10 @@ add_executable(wolfi-editor
     src/ui/View.h
     src/ui/Panel.cpp
     src/ui/Panel.h
+    src/ui/MenuBar.cpp
+    src/ui/MenuBar.h
+    src/ui/FileDialog.cpp
+    src/ui/FileDialog.h
     src/ui/panels/LogPanel.cpp
     src/ui/panels/LogPanel.h
     src/ui/panels/Viewport.h

@@ -211,6 +211,8 @@ pxr::UsdStageRefPtr Panel::GetStage() const
   return _stage;
 }
 
+void Panel::OnStageContentsChanged() {}
+
 void Panel::OnRenderResourcesReady(render::VulkanDevice&) {}
 
 void Panel::RenderContent(render::VulkanDevice&) {}

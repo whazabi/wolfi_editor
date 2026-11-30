@@ -1,15 +1,16 @@
 #include "Workspace.h"
 #include "scene/PlaybackState.h"
-#include "ui/panels/LogPanel.h"
+#include "ui/panels/PlaybackPanel.h"
 #include "ui/panels/PropertiesPanel.h"
 #include "ui/panels/Viewport.h"
 
-#include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdGeom/xform.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <string_view>
@@ -57,15 +58,19 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
-  std::array<ui::View*, 2> splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Horizontal, 0.8f);
+  // Construct initial workspace
+  // TODO: move in own function/structure in the future
+  const double centerX = static_cast<double>(_bounds.offset.x) + static_cast<double>(_bounds.extent.width) * 0.5;
+  const double centerY = static_cast<double>(_bounds.offset.y) + static_cast<double>(_bounds.extent.height) * 0.5;
+  std::array<ui::View*, 2> splitViews = SplitView(centerX, centerY, ui::SplitDirection::Horizontal, 0.8f);
   if (splitViews[0] != nullptr) {
     splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
   }
   if (splitViews[1] != nullptr) {
-    splitViews[1]->SetPanel(std::make_unique<ui::LogPanel>());
+    splitViews[1]->SetPanel(std::make_unique<ui::PlaybackPanel>());
   }
 
-  splitViews = SplitView(width * 0.5, height * 0.5, ui::SplitDirection::Vertical, 0.7f);
+  splitViews = SplitView(centerX, centerY, ui::SplitDirection::Vertical, 0.7f);
   if (splitViews[0] != nullptr) {
     splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
   }
@@ -110,6 +115,9 @@ void Workspace::Render()
       panel->EnsureRenderResources(_vulkanDevice);
     }
   }
+  if (_menuBar != nullptr) {
+    _menuBar->EnsureRenderResources(_vulkanDevice);
+  }
   if (_splitContextMenuOpen) {
     _splitContextMenuPanel.EnsureRenderResources(_vulkanDevice);
   }
@@ -147,13 +155,16 @@ void Workspace::Render()
     _vulkanDevice.EndSecondaryCommandBuffer(panel->GetCommandBuffer());
     _vulkanDevice.ExecuteSecondaryCommandBuffer(panel->GetCommandBuffer());
   }
+  // Overlays are drawn after the panels so their popups appear on top.
+  if (_menuBar != nullptr && _menuBar->GetCommandBuffer() != VK_NULL_HANDLE) {
+    _menuBar->ResetCommands();
+    _menuBar->Draw();
+    _RenderOverlayPanel(*_menuBar);
+  }
   if (_splitContextMenuOpen && _splitContextMenuPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
     _splitContextMenuPanel.ResetCommands();
     _DrawSplitContextMenu();
-    _vulkanDevice.BeginSecondaryCommandBuffer(_splitContextMenuPanel.GetCommandBuffer());
-    _splitContextMenuPanel.RecordRenderCommands(_vulkanDevice);
-    _vulkanDevice.EndSecondaryCommandBuffer(_splitContextMenuPanel.GetCommandBuffer());
-    _vulkanDevice.ExecuteSecondaryCommandBuffer(_splitContextMenuPanel.GetCommandBuffer());
+    _RenderOverlayPanel(_splitContextMenuPanel);
   }
   _vulkanDevice.EndRendering();
   _vulkanDevice.EndFrame();
@@ -164,6 +175,10 @@ void Workspace::ReleaseRenderResources()
   _ReleaseCursorCapture();
   _CloseSplitContextMenu();
   _splitContextMenuPanel.ReleaseRenderResources(_vulkanDevice);
+  if (_menuBar != nullptr) {
+    _menuBar->Close();
+    _menuBar->ReleaseRenderResources(_vulkanDevice);
+  }
   _ReleaseActivePanelRenderResources();
   _vulkanDevice.Shutdown();
 
@@ -189,6 +204,15 @@ void Workspace::OnCursorPos(double x, double y)
 
   if (_splitContextMenuOpen) {
     _UpdateSplitContextMenuHover(x, y);
+    return;
+  }
+
+  // Skipped while a split drag or a panel drag (button held inside a panel) is in progress.
+  if (_menuBar != nullptr && _draggingSplit == nullptr && _pointerPanel == nullptr && _menuBar->HandleCursorPos(x, y)) {
+    if (_hoveredSplit != nullptr) {
+      _hoveredSplit = nullptr;
+      glfwSetCursor(_window, nullptr);
+    }
     return;
   }
 
@@ -244,6 +268,13 @@ void Workspace::OnMouseButton(int button, int action, int mods)
     return;
   }
 
+  if (_menuBar != nullptr && _capturedPanel == nullptr && _draggingSplit == nullptr && _pointerPanel == nullptr &&
+      _menuBar->HandleMouseButton(button, action, _cursorX, _cursorY))
+  {
+    _pointerPanel = nullptr;
+    return;
+  }
+
   if (button == GLFW_MOUSE_BUTTON_LEFT) {
     if (action == GLFW_PRESS && _hoveredSplit != nullptr) {
       _draggingSplit = _hoveredSplit;
@@ -285,16 +316,58 @@ void Workspace::OnScroll(double yoffset)
 
 void Workspace::OnKey(int key, int action, int mods)
 {
+  if (_menuBar != nullptr && _menuBar->IsOpen()) {
+    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+      _menuBar->Close();
+    }
+    return;
+  }
+
   if (_focusedPanel != nullptr) {
     _focusedPanel->OnKey(key, action, mods);
   }
 }
 
+void Workspace::SetMenuBar(ui::MenuBar* menuBar)
+{
+  _menuBar = menuBar;
+}
+
 void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
 {
-  _bounds = VkRect2D{{0, 0}, {width, height}};
+  const VkRect2D windowBounds{{0, 0}, {width, height}};
+
+  uint32_t top = 0;
+  if (_menuBar != nullptr) {
+    top = std::min(height, static_cast<uint32_t>(std::ceil(_menuBar->GetHeight() * _ContentScale())));
+    // The menu bar spans the whole window so its dropdowns can overlap the panels.
+    _menuBar->SetBounds(windowBounds);
+  }
+
+  // Panels are laid out in the area below the menu bar.
+  _bounds = VkRect2D{{0, static_cast<int32_t>(top)}, {width, height - top}};
   _viewStructure.UpdateLayout(_bounds);
-  _splitContextMenuPanel.SetBounds(_bounds);
+  // The split context menu draws at window-space cursor positions, so it keeps the full window.
+  _splitContextMenuPanel.SetBounds(windowBounds);
+}
+
+float Workspace::_ContentScale() const
+{
+  if (_window == nullptr) {
+    return 1.0f;
+  }
+  float scaleX = 1.0f;
+  float scaleY = 1.0f;
+  glfwGetWindowContentScale(_window, &scaleX, &scaleY);
+  return std::max({scaleX, scaleY, 1.0f});
+}
+
+void Workspace::_RenderOverlayPanel(ui::Panel& panel)
+{
+  _vulkanDevice.BeginSecondaryCommandBuffer(panel.GetCommandBuffer());
+  panel.RecordRenderCommands(_vulkanDevice);
+  _vulkanDevice.EndSecondaryCommandBuffer(panel.GetCommandBuffer());
+  _vulkanDevice.ExecuteSecondaryCommandBuffer(panel.GetCommandBuffer());
 }
 
 void Workspace::_ConfigurePanel(ui::Panel& panel)
@@ -305,7 +378,6 @@ void Workspace::_ConfigurePanel(ui::Panel& panel)
   panel.SetPlaybackState(_playbackState);
 
   if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
-    viewport->onStageLoaded = [this](pxr::UsdStageRefPtr newStage) { SetStage(std::move(newStage)); };
     viewport->onCursorCaptureChanged = [this, viewport](bool captured) {
       if (_window == nullptr) {
         return;
@@ -423,8 +495,11 @@ void Workspace::_DrawSplitContextMenu()
                                     kSplitContextMenuTextColor);
   }
 
-  _splitContextMenuPanel.Draw(
-      _splitContextMenuX, _splitContextMenuY, kSplitContextMenuWidth, kSplitContextMenuBorder, kSplitContextMenuBorderColor);
+  _splitContextMenuPanel.Draw(_splitContextMenuX,
+                              _splitContextMenuY,
+                              kSplitContextMenuWidth,
+                              kSplitContextMenuBorder,
+                              kSplitContextMenuBorderColor);
   _splitContextMenuPanel.Draw(_splitContextMenuX,
                               _splitContextMenuY + menuHeight - kSplitContextMenuBorder,
                               kSplitContextMenuWidth,
@@ -569,6 +644,15 @@ void Workspace::SetStage(pxr::UsdStageRefPtr stage)
     _playbackState->SetStage(_stage);
   }
   _RebuildActivePanels();
+}
+
+void Workspace::NotifyStageContentsChanged()
+{
+  for (ui::Panel* panel : _activePanels) {
+    if (panel != nullptr) {
+      panel->OnStageContentsChanged();
+    }
+  }
 }
 
 const std::vector<ui::Panel*>& Workspace::GetActivePanels() const

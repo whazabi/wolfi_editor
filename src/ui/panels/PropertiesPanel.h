@@ -21,6 +21,7 @@ class PropertiesPanel : public Panel {
 
   [[nodiscard]] PanelType GetPanelType() const override { return PanelType::Properties; }
   void SetStage(pxr::UsdStageRefPtr stage) override;
+  void OnStageContentsChanged() override;
   void Draw() override;
   void OnCursorPos(double x, double y) override;
   void OnMouseButton(int button, int action, int mods) override;

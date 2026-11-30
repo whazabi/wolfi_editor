@@ -21,6 +21,7 @@ class GraphPanel : public Panel {
   void OnScroll(double yoffset) override;
   void OnKey(int key, int action, int mods) override;
   void SetStage(pxr::UsdStageRefPtr stage) override;
+  void OnStageContentsChanged() override;
 
  protected:
   virtual void BuildGraphModel(render::graph::GraphModel& model) = 0;

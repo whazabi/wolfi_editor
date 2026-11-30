@@ -151,6 +151,18 @@ HdContainerDataSourceHandle _BuildGuideRootDataSource()
       HdVisibilitySchema::Builder().SetVisibility(_Retained(true)).Build());
 }
 
+// Overlay colors are specified as on-screen (sRGB) values. The viewport renders into a linear color AOV
+// that is converted to sRGB by the color correction task, so convert them to linear here.
+float _SrgbToLinear(float value)
+{
+  return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
+}
+
+GfVec3f _DisplayColor(float r, float g, float b)
+{
+  return GfVec3f(_SrgbToLinear(r), _SrgbToLinear(g), _SrgbToLinear(b));
+}
+
 void _BuildGuidePrims(double size, double spacing, HdRetainedSceneIndex::AddedPrimEntries* entries)
 {
   entries->clear();
@@ -177,7 +189,7 @@ void _BuildGuidePrims(double size, double spacing, HdRetainedSceneIndex::AddedPr
   }
 
   VtArray<GfVec3f> gridColor;
-  gridColor.push_back(GfVec3f(0.32f, 0.35f, 0.40f));
+  gridColor.push_back(_DisplayColor(0.32f, 0.35f, 0.40f));
 
   VtArray<GfVec3f> axisPoints;
   VtArray<int> axisVertexCounts;
@@ -194,9 +206,9 @@ void _BuildGuidePrims(double size, double spacing, HdRetainedSceneIndex::AddedPr
     axisColors.push_back(color);
   };
 
-  addAxis(GfVec3f(-extent, 0.0f, 0.0f), GfVec3f(extent, 0.0f, 0.0f), GfVec3f(0.88f, 0.20f, 0.20f));
-  addAxis(GfVec3f(0.0f, 0.0f, 0.0f), GfVec3f(0.0f, extent, 0.0f), GfVec3f(0.20f, 0.82f, 0.35f));
-  addAxis(GfVec3f(0.0f, 0.0f, -extent), GfVec3f(0.0f, 0.0f, extent), GfVec3f(0.22f, 0.48f, 0.92f));
+  addAxis(GfVec3f(-extent, 0.0f, 0.0f), GfVec3f(extent, 0.0f, 0.0f), _DisplayColor(0.88f, 0.20f, 0.20f));
+  addAxis(GfVec3f(0.0f, 0.0f, 0.0f), GfVec3f(0.0f, extent, 0.0f), _DisplayColor(0.20f, 0.82f, 0.35f));
+  addAxis(GfVec3f(0.0f, 0.0f, -extent), GfVec3f(0.0f, 0.0f, extent), _DisplayColor(0.22f, 0.48f, 0.92f));
 
   entries->push_back({kViewportGuideRootPath, TfToken(), _BuildGuideRootDataSource()});
   entries->push_back(
@@ -262,9 +274,9 @@ void _BuildTransformGizmoPrims(const GfVec3d& pivot,
 
   const GfVec3f center(static_cast<float>(pivot[0]), static_cast<float>(pivot[1]), static_cast<float>(pivot[2]));
   const float extent = static_cast<float>(size);
-  const GfVec3f xColor(0.95f, 0.20f, 0.18f);
-  const GfVec3f yColor(0.20f, 0.90f, 0.32f);
-  const GfVec3f zColor(0.22f, 0.48f, 0.98f);
+  const GfVec3f xColor = _DisplayColor(0.95f, 0.20f, 0.18f);
+  const GfVec3f yColor = _DisplayColor(0.20f, 0.90f, 0.32f);
+  const GfVec3f zColor = _DisplayColor(0.22f, 0.48f, 0.98f);
 
   entries->push_back({kTransformGizmoRootPath, TfToken(), _BuildGuideRootDataSource()});
 

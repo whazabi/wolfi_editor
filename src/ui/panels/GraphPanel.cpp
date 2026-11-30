@@ -31,6 +31,11 @@ void GraphPanel::SetStage(pxr::UsdStageRefPtr stage)
   MarkGraphDirty();
 }
 
+void GraphPanel::OnStageContentsChanged()
+{
+  MarkGraphDirty();
+}
+
 void GraphPanel::Draw()
 {
   Panel::Draw();
