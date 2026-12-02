@@ -1,6 +1,13 @@
 #include "EditorApplication.h"
 #include "app/PluginPathResolver.h"
+#include "app/RuntimePaths.h"
 #include "logging/Logger.h"
+#include "render/ImageLoader.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <vector>
 
 #include <cstdlib>
 #include <stdexcept>
@@ -46,6 +53,35 @@ std::pair<double, double> GetFramebufferCursorPosition(GLFWwindow* window)
   double ypos = 0.0;
   glfwGetCursorPos(window, &xpos, &ypos);
   return GetFramebufferCursorPosition(window, xpos, ypos);
+}
+
+// Sets the window/taskbar icon from assets/icons/app_icon.svg (X11, Windows).
+// Wayland has no per-window icon API; compositors use the desktop file's icon.
+void SetWindowIcon(GLFWwindow* window)
+{
+  if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) {
+    return;
+  }
+
+  const std::filesystem::path iconPath = AssetDirectory() / "icons" / "app_icon.svg";
+  std::vector<render::ImageData> images;
+  for (const uint32_t size : {16u, 32u, 48u, 64u, 128u, 256u}) {
+    if (std::optional<render::ImageData> image = render::RasterizeSvg(iconPath, size, size)) {
+      images.push_back(std::move(*image));
+    }
+  }
+  if (images.empty()) {
+    logging::Logger::Warning("Window icon not set: could not load " + iconPath.string());
+    return;
+  }
+
+  // GLFWimage points into `images`, which is not modified from here on.
+  std::vector<GLFWimage> glfwImages;
+  glfwImages.reserve(images.size());
+  for (render::ImageData& image : images) {
+    glfwImages.push_back({static_cast<int>(image.width), static_cast<int>(image.height), image.rgba.data()});
+  }
+  glfwSetWindowIcon(window, static_cast<int>(glfwImages.size()), glfwImages.data());
 }
 
 }  // namespace
@@ -120,6 +156,7 @@ void EditorApplication::_InitializeWindow()
     glfwTerminate();
     throw std::runtime_error("Failed to create GLFW window");
   }
+  SetWindowIcon(_window);
 
 #if defined(GLFW_EXPOSE_NATIVE_WIN32)
   HWND hwnd = glfwGetWin32Window(_window);

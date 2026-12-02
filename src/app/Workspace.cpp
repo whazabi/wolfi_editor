@@ -1,4 +1,5 @@
 #include "Workspace.h"
+#include "app/RuntimePaths.h"
 #include "logging/Logger.h"
 #include "scene/PlaybackState.h"
 #include "scene/StageEditing.h"
@@ -32,20 +33,6 @@ bool IsLayoutKey(int key, char letter, int usKey)
   }
   return key == usKey;
 }
-
-const std::filesystem::path kShaderDirectory =
-#ifdef WOLFI_SHADER_DIR
-    WOLFI_SHADER_DIR;
-#else
-    "shaders";
-#endif
-
-const std::filesystem::path kFontPath =
-#ifdef WOLFI_ASSET_DIR
-    std::filesystem::path(WOLFI_ASSET_DIR) / "fonts" / "SourceSans3-Regular.ttf";
-#else
-    std::filesystem::path("assets") / "fonts" / "SourceSans3-Regular.ttf";
-#endif
 
 }  // namespace
 
@@ -89,7 +76,8 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _vResizeCursor = glfwCreateStandardCursor(GLFW_RESIZE_NS_CURSOR);
   _lastFrameTime = glfwGetTime();
 
-  _vulkanDevice.Initialize(_window, kShaderDirectory, kFontPath, width, height);
+  _vulkanDevice.Initialize(
+      _window, ShaderDirectory(), AssetDirectory() / "fonts" / "SourceSans3-Regular.ttf", width, height);
 }
 
 void Workspace::Resize(uint32_t width, uint32_t height)

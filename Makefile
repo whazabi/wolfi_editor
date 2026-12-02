@@ -38,7 +38,27 @@ ifneq ($(strip $(VCPKG_ROOT)),)
 TOOLCHAIN_FILE := $(VCPKG_ROOT)/scripts/buildsystems/vcpkg.cmake
 endif
 
-.PHONY: all help info check-deps configure build clean rebuild debug release install run
+# --- Deploy (portable release package) --------------------------------------
+HDWOLFI ?= 0
+HDWOLFI_TAG ?=
+DEPLOY_FORMAT ?= AppImage
+DEPLOY_BUILD_DIR ?= build-deploy
+DEPLOY_DIST_DIR ?= dist
+DEPLOY_CACHE ?= $(HOME)/.cache/wolfi-deploy
+DEPLOY_IMAGE ?= wolfi-editor-deploy
+DEPLOY_TRIPLET ?= x64-linux-deploy
+# OpenUSD translation units need ~2-3 GB each with GCC, so one job per core
+# runs out of memory on typical workstations. Unless JOBS / -j is given, deploy
+# builds use min(cores, MemTotal / DEPLOY_GB_PER_JOB).
+DEPLOY_GB_PER_JOB ?= 5
+MEM_GB := $(shell awk '/^MemTotal:/ {print int($$2 / 1048576)}' /proc/meminfo 2>/dev/null || echo 16)
+DEPLOY_JOBS ?= $(or $(strip $(JOBS)),$(shell n=$$(( $(MEM_GB) / $(DEPLOY_GB_PER_JOB) )); [ $$n -lt 1 ] && n=1; [ $$n -gt $(CORES) ] && n=$(CORES); echo $$n))
+DEPLOY_WITH_HDWOLFI =$(if $(filter 1 ON on YES yes TRUE true,$(HDWOLFI)),ON,OFF)
+VCPKG_BASELINE := $(shell sed -n 's/.*"builtin-baseline": *"\([0-9a-f]*\)".*/\1/p' vcpkg.json)
+DOCKER_TTY := $(shell [ -t 0 ] && echo -t)
+
+.PHONY: all help info check-deps configure build clean rebuild debug release install run \
+	deploy deploy-image deploy-native deploy-clean
 
 all: build
 
@@ -56,6 +76,9 @@ help:
 	@echo "  install        - Install the project"
 	@echo "  run            - Build and run wolfi-editor"
 	@echo "  info           - Show detected environment"
+	@echo "  deploy         - Build the portable release package in Docker (-> $(DEPLOY_DIST_DIR)/)"
+	@echo "  deploy-native  - Same as deploy, but on this host (output needs this host's glibc)"
+	@echo "  deploy-clean   - Remove deploy build output (keeps the vcpkg cache in DEPLOY_CACHE)"
 	@echo ""
 	@echo "Variables:"
 	@echo "  CONFIG=Debug|Release"
@@ -64,6 +87,13 @@ help:
 	@echo "  PRESET=<name>"
 	@echo "  JOBS=<number> (also accepts make -j<number>, limits the build and vcpkg)"
 	@echo "  VCPKG_ROOT=/path/to/vcpkg"
+	@echo ""
+	@echo "Deploy variables:"
+	@echo "  HDWOLFI=0|1              - bundle the HdWolfi render plugin (latest wolfkano release)"
+	@echo "  HDWOLFI_TAG=<tag>        - bundle a specific wolfkano tag instead of the latest"
+	@echo "  DEPLOY_FORMAT=AppImage|TXZ"
+	@echo "  DEPLOY_CACHE=<dir>       - persistent vcpkg cache for container builds"
+	@echo "  DEPLOY_GB_PER_JOB=<n>    - RAM budget per compile job when JOBS is not set (default 5)"
 
 info:
 	@echo "CONFIG=$(CONFIG)"
@@ -133,3 +163,50 @@ else
 		"$(CONFIGURE_BUILD_DIR)/wolfi-editor$(EXE_EXT)"; \
 	fi
 endif
+
+# Portable release package. The Docker image pins glibc 2.28 + gcc-toolset so the
+# result runs on practically every current Linux distribution (deploy/linux/Dockerfile).
+ifeq ($(OS),Windows_NT)
+deploy: deploy-native
+else
+deploy: deploy-image
+	@mkdir -p "$(DEPLOY_CACHE)/vcpkg-archives" "$(DEPLOY_CACHE)/vcpkg-downloads" "$(DEPLOY_CACHE)/home"
+	docker run --rm -i $(DOCKER_TTY) \
+		-u "$$(id -u):$$(id -g)" \
+		-v "$(CURDIR)":/src \
+		-v "$(DEPLOY_CACHE)":/cache \
+		-w /src \
+		$(DEPLOY_IMAGE):$(VCPKG_BASELINE) \
+		make deploy-native \
+			HDWOLFI="$(HDWOLFI)" HDWOLFI_TAG="$(HDWOLFI_TAG)" DEPLOY_FORMAT="$(DEPLOY_FORMAT)" \
+			DEPLOY_BUILD_DIR="$(DEPLOY_BUILD_DIR)" DEPLOY_DIST_DIR="$(DEPLOY_DIST_DIR)" \
+			JOBS="$(DEPLOY_JOBS)"
+endif
+
+deploy-image:
+	@command -v docker >/dev/null 2>&1 || (echo "Error: docker not found (use 'make deploy-native' to build on the host)" && exit 1)
+	docker build --build-arg VCPKG_COMMIT=$(VCPKG_BASELINE) -t $(DEPLOY_IMAGE):$(VCPKG_BASELINE) deploy/linux
+
+deploy-native: check-deps
+	@test -n "$(TOOLCHAIN_FILE)" || (echo "Error: VCPKG_ROOT is not set" && exit 1)
+	@echo "Configuring deploy build (HdWolfi: $(DEPLOY_WITH_HDWOLFI), jobs: $(DEPLOY_JOBS))..."
+	VCPKG_MAX_CONCURRENCY=$(DEPLOY_JOBS) CMAKE_BUILD_PARALLEL_LEVEL=$(DEPLOY_JOBS) cmake -S . -B "$(DEPLOY_BUILD_DIR)" \
+		-G Ninja \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_TOOLCHAIN_FILE="$(TOOLCHAIN_FILE)" \
+		-DVCPKG_OVERLAY_TRIPLETS="$(CURDIR)/deploy/triplets" \
+		-DVCPKG_OVERLAY_PORTS="$(CURDIR)/deploy/vcpkg-ports" \
+		-DVCPKG_TARGET_TRIPLET=$(DEPLOY_TRIPLET) \
+		-DVCPKG_MANIFEST_FEATURES=deploy \
+		-DWOLFI_PORTABLE=ON \
+		-DWOLFI_WITH_HDWOLFI=$(DEPLOY_WITH_HDWOLFI) \
+		-DWOLFI_HDWOLFI_TAG="$(HDWOLFI_TAG)"
+	VCPKG_MAX_CONCURRENCY=$(DEPLOY_JOBS) CMAKE_BUILD_PARALLEL_LEVEL=$(DEPLOY_JOBS) cmake --build "$(DEPLOY_BUILD_DIR)" --parallel $(DEPLOY_JOBS)
+	cmake -E rm -rf "$(DEPLOY_BUILD_DIR)/package"
+	cpack --config "$(DEPLOY_BUILD_DIR)/CPackConfig.cmake" -G $(DEPLOY_FORMAT) -B "$(DEPLOY_BUILD_DIR)/package"
+	@mkdir -p "$(DEPLOY_DIST_DIR)"
+	@find "$(DEPLOY_BUILD_DIR)/package" -maxdepth 1 -type f -name 'wolfi-editor-*' \
+		-exec cp -f {} "$(DEPLOY_DIST_DIR)/" \; -exec ls -lh {} \;
+
+deploy-clean:
+	cmake -E rm -rf "$(DEPLOY_BUILD_DIR)" "$(DEPLOY_DIST_DIR)"

@@ -24,6 +24,44 @@ This repo includes a `make.ps1` and GNU `Makefile` inspired by the build structu
 
 The job limit applies to both the editor build and vcpkg dependency builds during configuration. If both `JOBS` and `-j` are supplied to GNU Make, `JOBS` sets the CMake and vcpkg limit.
 
+### Deploy (portable release package)
+
+```bash
+make deploy                 # dist/wolfi-editor-<ver>-linux-x86_64.AppImage
+make deploy HDWOLFI=1       # + HdWolfi from the latest wolfkano release (…-hdwolfi.AppImage)
+make deploy HDWOLFI=1 HDWOLFI_TAG=v0.1   # pin a wolfkano tag
+make deploy DEPLOY_FORMAT=TXZ            # .tar.xz instead (for hosts without FUSE)
+```
+
+`make deploy` builds inside Docker (`deploy/linux/Dockerfile`, manylinux_2_28 =
+AlmaLinux 8 + gcc-toolset-14). The packages need glibc ≥ 2.27 and libstdc++ from
+GCC ≥ 6 (Ubuntu 18.04+, Debian 10+, RHEL/Rocky/Alma 8+, Fedora, Arch, SteamOS, …).
+End users only need a current Vulkan GPU driver (which provides `libvulkan.so.1`)
+and a desktop X11/GL stack. glibc, libstdc++, X11/GL and the Vulkan loader come from
+the host; everything else is bundled and stripped (~32 MB, ~47 MB with HdWolfi).
+
+Run it with `chmod +x wolfi-editor-*.AppImage && ./wolfi-editor-*.AppImage`. Without
+FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./wolfi-editor.sh`.
+
+- The first run builds all vcpkg dependencies (OpenUSD included) in the container,
+  which takes a while; later runs reuse the cache in `~/.cache/wolfi-deploy` (`DEPLOY_CACHE`).
+- Parallel jobs default to min(cores, RAM / 5 GB) because OpenUSD needs 2-3 GB per
+  compile job. Override with `JOBS=<n>` or `DEPLOY_GB_PER_JOB=<n>`.
+- Your user needs access to the Docker daemon (`docker` group).
+- The launcher `wolfi-editor.sh` sets `HGI_ENABLE_VULKAN=1`. The AppImage's generated
+  `AppRun` runs it through the desktop file's `Exec=`.
+- `deploy/vcpkg-ports/shader-slang` swaps Slang's default prebuilt Linux binaries
+  (glibc 2.34) for Slang's official glibc-2.28 build. Update its version and SHA512
+  when the vcpkg baseline moves to a newer Slang.
+- `make deploy-native` runs the same CMake/CPack steps on the host (no container;
+  output only runs on systems with the host's glibc or newer). This is also the
+  entry point for Windows later (`x64-windows-deploy` triplet + CPack ZIP/installer).
+- HdWolfi is built from source at the release tag. Its vcpkg baseline is pinned to the
+  editor's, and the build fails if its OpenUSD doesn't match the editor's.
+
+Packaging logic lives in `cmake/Deploy.cmake` (install rules + CPack),
+`cmake/CPackProjectConfig.cmake` (per-format settings) and `cmake/HdWolfi.cmake`.
+
 ### Windows note
 
 If you configure directly with CMake presets on Windows, prefer the Visual Studio preset unless you are already inside a Developer PowerShell:

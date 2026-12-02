@@ -1,5 +1,7 @@
 #include "app/PluginPathResolver.h"
 
+#include "app/RuntimePaths.h"
+
 #include "logging/Logger.h"
 
 #include <pxr/base/plug/registry.h>
@@ -11,17 +13,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#if defined(_WIN32)
-#  if !defined(WIN32_LEAN_AND_MEAN)
-#    define WIN32_LEAN_AND_MEAN
-#  endif
-#  include <Windows.h>
-#elif defined(__APPLE__)
-#  include <mach-o/dyld.h>
-#else
-#  include <unistd.h>
-#endif
 
 namespace wolfi::app {
 namespace {
@@ -42,39 +33,6 @@ std::filesystem::path ResolveExistingPath(const std::filesystem::path& path)
     resolved = std::filesystem::absolute(path, error);
   }
   return error ? path : resolved;
-}
-
-std::filesystem::path GetExecutableDirectory()
-{
-#if defined(_WIN32)
-  std::vector<char> buffer(MAX_PATH);
-  for (;;) {
-    const DWORD written = GetModuleFileNameA(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (written == 0) {
-      return std::filesystem::current_path();
-    }
-    if (written < buffer.size() - 1) {
-      return std::filesystem::path(buffer.data()).parent_path();
-    }
-    buffer.resize(buffer.size() * 2);
-  }
-#elif defined(__APPLE__)
-  uint32_t size = 0;
-  _NSGetExecutablePath(nullptr, &size);
-  std::vector<char> buffer(size);
-  if (_NSGetExecutablePath(buffer.data(), &size) == 0) {
-    return std::filesystem::path(buffer.data()).parent_path();
-  }
-  return std::filesystem::current_path();
-#else
-  std::vector<char> buffer(4096);
-  const ssize_t written = readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
-  if (written > 0) {
-    buffer[static_cast<size_t>(written)] = '\0';
-    return std::filesystem::path(buffer.data()).parent_path();
-  }
-  return std::filesystem::current_path();
-#endif
 }
 
 bool DirectoryContainsPlugInfo(const std::filesystem::path& directory, std::vector<std::filesystem::path>& plugInfoFiles)
@@ -158,7 +116,7 @@ void PluginPathResolver::Initialize()
   }
   initialized = true;
 
-  const std::filesystem::path exeDirectory = ResolveExistingPath(GetExecutableDirectory());
+  const std::filesystem::path exeDirectory = ExecutableDirectory();
   const std::vector<std::filesystem::path> managedDirectories = {
       exeDirectory / "usd",
       exeDirectory / "plugins",

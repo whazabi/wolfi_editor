@@ -17,5 +17,28 @@
       ]
     }
   ],
-  "builtin-baseline": "e6d62cc9ce8f8d9687df14521118f2ec3c10ee6a"
+  "builtin-baseline": "e6d62cc9ce8f8d9687df14521118f2ec3c10ee6a",
+  "features": {
+    "deploy": {
+      "description": "Portable deploy build: vcpkg Vulkan loader with Xlib/XCB WSI for linking (host loader is used at runtime) and glslang shader tools",
+      "dependencies": [
+        {
+          "name": "vulkan-loader",
+          "platform": "linux",
+          "features": [
+            "xcb",
+            "xlib"
+          ]
+        },
+        {
+          "name": "glslang",
+          "host": true,
+          "default-features": false,
+          "features": [
+            "tools"
+          ]
+        }
+      ]
+    }
+  }
 }

@@ -6,12 +6,20 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# WOLFI_PORTABLE builds a relocatable install tree for `make deploy`:
+# no absolute source/build paths are baked in and RUNPATH is $ORIGIN.
+option(WOLFI_PORTABLE "Build a relocatable, deployable install tree" OFF)
+option(WOLFI_WITH_HDWOLFI "Bundle the HdWolfi Hydra render plugin (requires WOLFI_PORTABLE)" OFF)
+
 find_package(Vulkan REQUIRED)
 
-# The vcpkg Vulkan loader is built without Xlib WSI support, so
+# The default vcpkg Vulkan loader is built without Xlib WSI support, so
 # libusd_hgiVulkan's reference to vkGetPhysicalDeviceXlibPresentationSupportKHR
-# goes unresolved. Use the system loader, which includes Xlib WSI.
-if(UNIX AND NOT APPLE AND TARGET Vulkan::Vulkan)
+# goes unresolved. Dev builds link the system loader, which includes Xlib WSI.
+# Portable builds enable the vcpkg manifest feature "deploy" instead, which
+# builds the vcpkg loader with Xlib/XCB WSI; only its soname is recorded, so
+# the host's libvulkan.so.1 is used at runtime.
+if(UNIX AND NOT APPLE AND NOT WOLFI_PORTABLE AND TARGET Vulkan::Vulkan)
     find_library(_WOLFI_SYSTEM_VULKAN vulkan
         PATHS /usr/lib/x86_64-linux-gnu /usr/lib /usr/local/lib
         NO_DEFAULT_PATH)
@@ -65,8 +73,14 @@ if(NOT WOLFI_MSDFGEN_LIBS)
     message(FATAL_ERROR "Could not find usable imported msdfgen targets after find_package(msdfgen CONFIG REQUIRED).")
 endif()
 
+# Deploy builds get glslang from vcpkg (manifest feature "deploy", host tool).
+set(_WOLFI_VCPKG_GLSLANG_TOOLS "")
+if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_HOST_TRIPLET)
+    set(_WOLFI_VCPKG_GLSLANG_TOOLS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/glslang")
+endif()
 find_program(GLSLC_EXECUTABLE NAMES glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/Bin32")
-find_program(GLSLANG_VALIDATOR_EXECUTABLE NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/Bin32")
+find_program(GLSLANG_VALIDATOR_EXECUTABLE NAMES glslangValidator glslang
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/Bin32" ${_WOLFI_VCPKG_GLSLANG_TOOLS})
 
 if(NOT GLSLC_EXECUTABLE AND NOT GLSLANG_VALIDATOR_EXECUTABLE)
     message(FATAL_ERROR "Neither glslc nor glslangValidator was found. Install the Vulkan SDK shader tools.")
@@ -119,6 +133,8 @@ add_executable(wolfi-editor
     src/app/EditorApplication.h
     src/app/PluginPathResolver.cpp
     src/app/PluginPathResolver.h
+    src/app/RuntimePaths.cpp
+    src/app/RuntimePaths.h
     src/app/Workspace.h
     src/render/DrawCommands.h
     src/render/ImageLoader.cpp
@@ -202,9 +218,16 @@ add_dependencies(wolfi-editor wolfi-editor-shaders)
 target_compile_definitions(wolfi-editor PRIVATE
     NOMINMAX
     WOLFIHYDRA_EXPORTS
-    WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
 )
+
+# Dev builds fall back to the source/build trees for assets and shaders.
+# Portable builds resolve them next to the executable only (src/app/RuntimePaths.cpp).
+if(NOT WOLFI_PORTABLE)
+    target_compile_definitions(wolfi-editor PRIVATE
+        WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+    )
+endif()
 
 if(WIN32)
     target_compile_definitions(wolfi-editor PRIVATE
@@ -304,3 +327,9 @@ target_include_directories(wolfi-editor PRIVATE
 set_target_properties(wolfi-editor PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
+
+if(WOLFI_PORTABLE)
+    include(cmake/Deploy.cmake)
+elseif(WOLFI_WITH_HDWOLFI)
+    message(FATAL_ERROR "WOLFI_WITH_HDWOLFI requires WOLFI_PORTABLE=ON (use `make deploy HDWOLFI=1`).")
+endif()
