@@ -174,7 +174,7 @@ void PluginPathResolver::Initialize()
       discoveredPlugInfos.insert(discoveredPlugInfos.end(), directoryPlugInfos.begin(), directoryPlugInfos.end());
     }
     else {
-      logging::Logger::Log("USD plugin scan skipped empty path: " + ResolveExistingPath(directory).string());
+      logging::Logger::Warning("USD plugin scan skipped empty path: " + ResolveExistingPath(directory).string());
     }
   }
 

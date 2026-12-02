@@ -13,11 +13,11 @@ int main()
     return app.Run();
   }
   catch (const std::exception& exception) {
-    wolfi::logging::Logger::Log(std::string("WolfiKano failed: ") + exception.what());
+    wolfi::logging::Logger::Error(std::string("WolfiKano failed: ") + exception.what());
     std::cerr << "WolfiKano failed: " << exception.what() << '\n';
   }
   catch (...) {
-    wolfi::logging::Logger::Log("WolfiKano failed with an unknown error");
+    wolfi::logging::Logger::Error("WolfiKano failed with an unknown error");
     std::cerr << "WolfiKano failed with an unknown error\n";
   }
 

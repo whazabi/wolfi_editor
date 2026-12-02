@@ -29,7 +29,7 @@ std::string LowerExtension(const std::filesystem::path& path)
 
 void LogFailure(std::string_view what, const std::filesystem::path& path)
 {
-  logging::Logger::Log(std::string("[image] ") + std::string(what) + ": " + path.string());
+  logging::Logger::Error(std::string("[image] ") + std::string(what) + ": " + path.string());
 }
 
 }  // namespace

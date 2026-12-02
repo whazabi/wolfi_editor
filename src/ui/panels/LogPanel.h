@@ -1,7 +1,10 @@
 #pragma once
 
+#include "logging/Logger.h"
 #include "ui/Panel.h"
 
+#include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -17,18 +20,29 @@ class LogPanel : public Panel {
 
   [[nodiscard]] PanelType GetPanelType() const override { return PanelType::Log; }
   void Draw() override;
+  void OnScroll(double yoffset) override;
 
  protected:
   void CollectSearchCandidates(std::vector<functions::SearchCandidate>& out) override;
+  void RevealSearchMatch(const std::string& id) override;
 
  private:
   struct LogLine {
+    std::uint64_t sequence = 0;
+    logging::LogLevel level = logging::LogLevel::Info;
     std::string text;
-    float size = 16.0f;
-    render::Color color{0.86f, 0.88f, 0.92f, 1.0f};
   };
 
-  std::vector<LogLine> _lines;
+  // Pulls new entries from the Logger. Returns true when lines were added.
+  bool _PollLogger();
+  [[nodiscard]] float _VisibleHeight() const;
+  [[nodiscard]] float _MaxScroll() const;
+
+  std::deque<LogLine> _lines;
+  std::uint64_t _nextSequence = 0;
+  float _scrollY = 0.0f;
+  // Keeps the view pinned to the newest line until the user scrolls up.
+  bool _followTail = true;
 };
 
 }  // namespace wolfi::ui

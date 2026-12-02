@@ -443,7 +443,7 @@ ImageHandle VulkanDevice::AcquireImage(const std::filesystem::path& path, uint32
     image.descriptorSet = AllocateSampledImageDescriptorSet();
   }
   catch (const std::exception& error) {
-    logging::Logger::Log(std::string("[image] Failed to upload ") + path.string() + ": " + error.what());
+    logging::Logger::Error(std::string("[image] Failed to upload ") + path.string() + ": " + error.what());
     if (image.imageView != VK_NULL_HANDLE) {
       vkDestroyImageView(_device, image.imageView, nullptr);
     }

@@ -426,7 +426,7 @@ std::string Workspace::_PickUsdFile(std::string_view action) const
 {
   std::string path = ui::OpenUsdFileDialog();
   if (!path.empty() && !ui::IsSupportedUsdFile(path)) {
-    logging::Logger::Log(std::string(action) + ": unsupported file type (only .usd, .usda and .usdc are supported): " +
+    logging::Logger::Warning(std::string(action) + ": unsupported file type (only .usd, .usda and .usdc are supported): " +
                          path);
     return {};
   }
@@ -451,7 +451,7 @@ void Workspace::_OpenStageFromDialog()
 
   pxr::UsdStageRefPtr stage = scene::OpenStageForYUpViewport(path);
   if (!stage) {
-    logging::Logger::Log("Open: failed to open USD stage: " + path);
+    logging::Logger::Error("Open: failed to open USD stage: " + path);
     return;
   }
 
@@ -472,7 +472,7 @@ void Workspace::_ImportStageFromDialog()
     return !importedPath.IsEmpty();
   });
   if (!imported) {
-    logging::Logger::Log("Import: failed to import USD file: " + path);
+    logging::Logger::Error("Import: failed to import USD file: " + path);
     return;
   }
   logging::Logger::Log("Import: added " + path + " at " + importedPath.GetString());

@@ -284,13 +284,18 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   ++frameCount;
 
   _EnsureEngine();
+  // This runs every frame, so only report when the missing-engine / missing-stage state changes.
+  static bool loggedMissingEngine = false;
+  static bool loggedMissingStage = false;
+  if (_hydraEngine == nullptr && !loggedMissingEngine) {
+    wolfi::logging::Logger::Error("RenderContent: hydra engine is null");
+  }
+  loggedMissingEngine = _hydraEngine == nullptr;
+  if (_stage == nullptr && !loggedMissingStage) {
+    wolfi::logging::Logger::Log("RenderContent: no stage loaded");
+  }
+  loggedMissingStage = _stage == nullptr;
   if (_hydraEngine == nullptr || _stage == nullptr || device.GetHgi() == nullptr) {
-    if (_hydraEngine == nullptr) {
-      wolfi::logging::Logger::Log("RenderContent: hydra engine is null");
-    }
-    if (_stage == nullptr) {
-      wolfi::logging::Logger::Log("RenderContent: stage is null");
-    }
     return;
   }
 
@@ -351,7 +356,7 @@ void Viewport::RenderContent(render::VulkanDevice& device)
       _gridCompositeReady = true;
     }
     else if (!_loggedMissingDepthAov) {
-      wolfi::logging::Logger::Log("Viewport: renderer provides no depth AOV; ground grid disabled");
+      wolfi::logging::Logger::Warning("Viewport: renderer provides no depth AOV; ground grid disabled");
       _loggedMissingDepthAov = true;
     }
   }
@@ -1410,7 +1415,7 @@ void Viewport::_BeginTransformDrag(TransformAxis axis, double x, double y)
     const pxr::UsdPrim prim = _stage->GetPrimAtPath(path);
     const pxr::UsdGeomXformable xformable(prim);
     if (!xformable.GetPrim().IsValid()) {
-      wolfi::logging::Logger::Log("Skipping non-transformable selection: " + path.GetString());
+      wolfi::logging::Logger::Warning("Skipping non-transformable selection: " + path.GetString());
       continue;
     }
     _transformDragEntries.push_back(
@@ -1605,7 +1610,7 @@ void Viewport::_AuthorLocalTransform(const pxr::SdfPath& path, const pxr::GfMatr
   const pxr::UsdPrim prim = _stage->GetPrimAtPath(path);
   const pxr::UsdGeomXformable xformable(prim);
   if (!xformable.GetPrim().IsValid()) {
-    wolfi::logging::Logger::Log("Skipping non-transformable selection: " + path.GetString());
+    wolfi::logging::Logger::Warning("Skipping non-transformable selection: " + path.GetString());
     return;
   }
 
@@ -1703,7 +1708,7 @@ bool Viewport::_ActivateRenderer(const pxr::TfToken& id)
       reason += "\n" + error.GetCommentary();
     }
     errors.Clear();
-    wolfi::logging::Logger::Log("Cannot activate Hydra renderer " + id.GetString() + ": " + reason);
+    wolfi::logging::Logger::Error("Cannot activate Hydra renderer " + id.GetString() + ": " + reason);
     return false;
   }
 
