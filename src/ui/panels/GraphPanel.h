@@ -17,7 +17,7 @@ class GraphPanel : public Panel {
 
   void Draw() override;
   void OnCursorPos(double x, double y) override;
-  void OnMouseButton(int button, int action, int mods) override;
+  bool OnMouseButton(int button, int action, int mods) override;
   void OnScroll(double yoffset) override;
   void OnKey(int key, int action, int mods) override;
   void SetStage(pxr::UsdStageRefPtr stage) override;
@@ -32,7 +32,11 @@ class GraphPanel : public Panel {
   void MarkGraphDirty();
   void FrameSelectionOrGraph();
 
+  void CollectSearchCandidates(std::vector<functions::SearchCandidate>& out) override;
+  void RevealSearchMatch(const std::string& id) override;
+
  private:
+  bool _FrameNode(const std::string& nodeId);
   [[nodiscard]] render::graph::GraphPoint _LocalPointFromScreen(double x, double y) const;
   void _UpdateGraphContentRect();
   void _RebuildGraphIfNeeded();

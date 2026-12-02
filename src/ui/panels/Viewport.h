@@ -49,10 +49,17 @@ class Viewport : public Panel {
   void RecordRenderCommands(render::VulkanDevice& device) override;
   void Draw() override;
   void OnCursorPos(double x, double y) override;
-  void OnMouseButton(int button, int action, int mods) override;
+  bool OnMouseButton(int button, int action, int mods) override;
   void OnScroll(double yoffset) override;
   void OnKey(int key, int action, int mods) override;
   void OnTick(double deltaSeconds) override;
+
+ protected:
+  // The viewport keeps its own right-click behavior and offers no search.
+  [[nodiscard]] bool SupportsSearch() const override
+  {
+    return false;
+  }
 
  private:
   enum class DragMode { None, Orbit, Pan };
@@ -76,11 +83,8 @@ class Viewport : public Panel {
   [[nodiscard]] pxr::GfVec3d _ComputePickRay(double x, double y) const;
   [[nodiscard]] pxr::GfVec3d _ComputePickEye(double x, double y) const;
   [[nodiscard]] bool _ProjectWorldToScreen(const pxr::GfVec3d& point, pxr::GfVec3d* screen) const;
-  [[nodiscard]] bool _IntersectPlane(double x,
-                                     double y,
-                                     const pxr::GfVec3d& planePoint,
-                                     const pxr::GfVec3d& planeNormal,
-                                     pxr::GfVec3d* hit) const;
+  [[nodiscard]] bool _IntersectPlane(
+      double x, double y, const pxr::GfVec3d& planePoint, const pxr::GfVec3d& planeNormal, pxr::GfVec3d* hit) const;
   [[nodiscard]] TransformAxis _PickTransformAxis(double x, double y) const;
   [[nodiscard]] pxr::GfRange3d _ComputeSelectionRange(const pxr::SdfPathVector& paths) const;
   void _ClearHydraOutput(render::VulkanDevice* device = nullptr);

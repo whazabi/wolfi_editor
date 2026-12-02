@@ -17,7 +17,14 @@ class PlaybackPanel : public Panel {
   [[nodiscard]] PanelType GetPanelType() const override { return PanelType::Playback; }
   void Draw() override;
   void OnCursorPos(double x, double y) override;
-  void OnMouseButton(int button, int action, int mods) override;
+  bool OnMouseButton(int button, int action, int mods) override;
+
+ protected:
+  // The transport controls contain nothing to search for.
+  [[nodiscard]] bool SupportsSearch() const override
+  {
+    return false;
+  }
 
  private:
   struct TransportButton {

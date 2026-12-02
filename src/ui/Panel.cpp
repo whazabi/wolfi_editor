@@ -8,6 +8,8 @@
 #include "ui/panels/StageGraphPanel.h"
 #include "ui/panels/Viewport.h"
 
+#include <GLFW/glfw3.h>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -141,6 +143,7 @@ std::unique_ptr<Panel> Panel::TakeRequestedPanelReplacement()
 
   panel->SetStage(_stage);
   panel->SetPlaybackState(_playbackState);
+  panel->SetClipboard(_clipboard);
   return panel;
 }
 
@@ -231,6 +234,7 @@ VkRect2D Panel::GetScissor() const
 void Panel::SetStage(pxr::UsdStageRefPtr stage)
 {
   _stage = stage;
+  InvalidateSearchResults();
 }
 
 void Panel::SetPlaybackState(std::shared_ptr<scene::PlaybackState> playbackState)
@@ -238,12 +242,20 @@ void Panel::SetPlaybackState(std::shared_ptr<scene::PlaybackState> playbackState
   _playbackState = std::move(playbackState);
 }
 
+void Panel::SetClipboard(std::shared_ptr<functions::Clipboard> clipboard)
+{
+  _clipboard = std::move(clipboard);
+}
+
 pxr::UsdStageRefPtr Panel::GetStage() const
 {
   return _stage;
 }
 
-void Panel::OnStageContentsChanged() {}
+void Panel::OnStageContentsChanged()
+{
+  InvalidateSearchResults();
+}
 
 void Panel::OnRenderResourcesReady(render::VulkanDevice&) {}
 
@@ -265,6 +277,10 @@ void Panel::Draw()
   Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
   Draw(0.0f, 0.0f, border, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
 
+  if (_search.NeedsRefresh()) {
+    RefreshSearchResults();
+  }
+
   DrawHeader();
 }
 
@@ -277,6 +293,12 @@ void Panel::DrawHeader()
   Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
   Draw(0.0f, 0.0f, border, _header.size, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
 
+  if (_search.IsOpen()) {
+    _searchBar.Layout(_header.size, width);
+    _searchBar.Draw(*this, _search);
+  }
+
+  // Drawn last so the dropdown popup lies over the search bar.
   DrawHeaderDropdown();
 }
 
@@ -310,14 +332,193 @@ void Panel::OnCursorPos(double x, double y)
   UpdateHeaderDropdownHover(x, y);
 }
 
-void Panel::OnMouseButton(int button, int action, int mods)
+bool Panel::OnMouseButton(int button, int action, int mods)
 {
-  (void)HandleHeaderMouseButton(button, action, mods);
+  return HandleHeaderMouseButton(button, action, mods);
 }
 
 void Panel::OnScroll(double) {}
 
 void Panel::OnKey(int, int, int) {}
+
+void Panel::OnChar(unsigned int) {}
+
+// ---------------------------------------------------------------------------
+// Input dispatch
+// ---------------------------------------------------------------------------
+
+void Panel::DispatchCursorPos(double x, double y)
+{
+  _lastLocalX = ToLocalX(x);
+  _lastLocalY = ToLocalY(y);
+  if (_search.IsOpen()) {
+    _searchBar.Layout(_header.size, GetContentWidth());
+    _searchBar.OnCursorPos(_lastLocalX, _lastLocalY);
+  }
+  OnCursorPos(x, y);
+}
+
+bool Panel::DispatchMouseButton(int button, int action, int mods)
+{
+  // The header dropdown popup overlaps the search bar, so it gets the first chance at the click.
+  if (_search.IsOpen() && !_headerDropdown.IsOpen()) {
+    const float localX = _lastLocalX;
+    const float localY = _lastLocalY;
+    _searchBar.Layout(_header.size, GetContentWidth());
+    if (_searchBar.Contains(localX, localY)) {
+      if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && _searchBar.HitClose(localX, localY)) {
+        CloseSearch();
+      }
+      return true;
+    }
+  }
+  return OnMouseButton(button, action, mods);
+}
+
+void Panel::DispatchKey(int key, int action, int mods)
+{
+  if (_search.IsOpen()) {
+    _ApplySearchKeyResult(_search.HandleKey(key, action, mods));
+    return;
+  }
+  OnKey(key, action, mods);
+}
+
+void Panel::DispatchChar(unsigned int codepoint)
+{
+  if (_search.IsOpen()) {
+    if (_search.AppendCodepoint(codepoint)) {
+      RefreshSearchResults();
+    }
+    return;
+  }
+  OnChar(codepoint);
+}
+
+bool Panel::BuildContextMenu(float /*localX*/, float localY, std::vector<ContextMenuItem>& items)
+{
+  if (localY < GetContentTop()) {
+    return false;
+  }
+
+  if (SupportsSearch()) {
+    items.push_back(ContextMenuItem{"Search", [this]() { OpenSearch(); }});
+  }
+  return !items.empty();
+}
+
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+void Panel::OpenSearch()
+{
+  if (!SupportsSearch()) {
+    return;
+  }
+  _search.Open();
+}
+
+void Panel::CloseSearch()
+{
+  _search.Close();
+}
+
+bool Panel::IsSearchOpen() const
+{
+  return _search.IsOpen();
+}
+
+bool Panel::SupportsSearch() const
+{
+  return true;
+}
+
+void Panel::CollectSearchCandidates(std::vector<functions::SearchCandidate>&) {}
+
+bool Panel::MatchesSearch(const functions::SearchCandidate& candidate, std::string_view query) const
+{
+  return functions::MatchesQuery(candidate.label, query);
+}
+
+void Panel::RevealSearchMatch(const std::string&) {}
+
+void Panel::InvalidateSearchResults()
+{
+  _search.Invalidate();
+}
+
+void Panel::RefreshSearchResults()
+{
+  if (!_search.IsOpen()) {
+    return;
+  }
+
+  std::vector<std::string> matches;
+  if (!_search.Query().empty()) {
+    std::vector<functions::SearchCandidate> candidates;
+    CollectSearchCandidates(candidates);
+    for (functions::SearchCandidate& candidate : candidates) {
+      if (MatchesSearch(candidate, _search.Query())) {
+        matches.push_back(std::move(candidate.id));
+      }
+    }
+  }
+
+  if (_search.SetMatches(std::move(matches))) {
+    if (const std::string* active = _search.ActiveId(); active != nullptr) {
+      RevealSearchMatch(*active);
+    }
+  }
+}
+
+bool Panel::IsSearchMatch(const std::string& id) const
+{
+  return _search.IsMatch(id);
+}
+
+bool Panel::IsActiveSearchMatch(const std::string& id) const
+{
+  return _search.IsActive(id);
+}
+
+const functions::PanelSearch& Panel::GetSearch() const
+{
+  return _search;
+}
+
+float Panel::GetContentTop() const
+{
+  return _header.size + (_search.IsOpen() ? functions::SearchBar::kHeight : 0.0f);
+}
+
+float Panel::ToLocalX(double x) const
+{
+  return (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / std::max(GetContentScale(), 1.0f);
+}
+
+float Panel::ToLocalY(double y) const
+{
+  return (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / std::max(GetContentScale(), 1.0f);
+}
+
+void Panel::_ApplySearchKeyResult(functions::SearchKeyResult result)
+{
+  switch (result) {
+    case functions::SearchKeyResult::QueryChanged:
+      RefreshSearchResults();
+      break;
+    case functions::SearchKeyResult::ActiveChanged:
+      if (const std::string* active = _search.ActiveId(); active != nullptr) {
+        RevealSearchMatch(*active);
+      }
+      break;
+    case functions::SearchKeyResult::Ignored:
+    case functions::SearchKeyResult::Consumed:
+    case functions::SearchKeyResult::Closed:
+      break;
+  }
+}
 
 void Panel::OnTick(double) {}
 

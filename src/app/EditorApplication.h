@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Workspace.h"
-#include "ui/MenuBar.h"
 
 #include <GLFW/glfw3.h>
 
@@ -15,7 +14,6 @@ class EditorApplication {
 
  private:
   void _InitializeWindow();
-  void _ConfigureMenuBar();
 
   static void _ScrollCallback(GLFWwindow* window, double xoffset, double yoffset);
   static void _CharCallback(GLFWwindow* window, unsigned int codepoint);
@@ -25,8 +23,6 @@ class EditorApplication {
 
   GLFWwindow* _window = nullptr;
   void* _windowHandle = nullptr;
-  // Declared before _workspace: the workspace holds a non-owning pointer to it.
-  ui::MenuBar _menuBar;
   Workspace _workspace;
 
   int _framebufferWidth = 0;

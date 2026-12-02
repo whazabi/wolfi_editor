@@ -1,11 +1,8 @@
 #include "EditorApplication.h"
 #include "app/PluginPathResolver.h"
 #include "logging/Logger.h"
-#include "scene/StageLoader.h"
-#include "ui/FileDialog.h"
 
 #include <cstdlib>
-#include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -161,67 +158,7 @@ void EditorApplication::_InitializeWindow()
   glfwGetFramebufferSize(_window, &_framebufferWidth, &_framebufferHeight);
 
   PluginPathResolver::Initialize();
-  _ConfigureMenuBar();
-  _workspace.SetMenuBar(&_menuBar);
   _workspace.Init(_window, _framebufferWidth, _framebufferHeight);
-}
-
-void EditorApplication::_ConfigureMenuBar()
-{
-  // Adds a menu whose entries are placeholders that only log their selection.
-  auto addPlaceholderMenu = [this](const std::string& menuLabel, std::initializer_list<std::string> itemLabels) {
-    ui::Menu& menu = _menuBar.AddMenu(menuLabel);
-    for (const std::string& itemLabel : itemLabels) {
-      menu.items.push_back(ui::MenuItem{itemLabel, [message = "Menu: " + menuLabel + " > " + itemLabel] {
-                                          wolfi::logging::Logger::Log(message);
-                                        }});
-    }
-    return &menu;
-  };
-
-  ui::Menu* fileMenu = addPlaceholderMenu("File", {"New", "Open...", "Import...", "Save", "Save As...", "Exit"});
-  fileMenu->items[1].onClick = [this] {
-    const std::string path = ui::OpenUsdFileDialog();
-    if (path.empty()) {
-      return;
-    }
-    if (!ui::IsSupportedUsdFile(path)) {
-      wolfi::logging::Logger::Log("Open: unsupported file type (only .usd, .usda and .usdc are supported): " + path);
-      return;
-    }
-
-    pxr::UsdStageRefPtr stage = scene::OpenStageForYUpViewport(path);
-    if (!stage) {
-      wolfi::logging::Logger::Log("Open: failed to open USD stage: " + path);
-      return;
-    }
-
-    wolfi::logging::Logger::Log("Open: loaded " + path);
-    _workspace.SetStage(std::move(stage));
-  };
-  fileMenu->items[2].onClick = [this] {
-    const std::string path = ui::OpenUsdFileDialog();
-    if (path.empty()) {
-      return;
-    }
-    if (!ui::IsSupportedUsdFile(path)) {
-      wolfi::logging::Logger::Log("Import: unsupported file type (only .usd, .usda and .usdc are supported): " + path);
-      return;
-    }
-
-    const pxr::SdfPath importedPath = scene::ImportIntoStage(_workspace.GetStage(), path);
-    if (importedPath.IsEmpty()) {
-      wolfi::logging::Logger::Log("Import: failed to import USD file: " + path);
-      return;
-    }
-
-    wolfi::logging::Logger::Log("Import: added " + path + " at " + importedPath.GetString());
-    _workspace.NotifyStageContentsChanged();
-  };
-
-  addPlaceholderMenu("Edit", {"Undo", "Redo", "Cut", "Copy", "Paste"});
-  addPlaceholderMenu("Panels", {"Viewport", "Log", "Properties", "Stage Graph", "Material Graph", "Playback"});
-  addPlaceholderMenu("Help", {"Documentation", "About"});
 }
 
 void EditorApplication::_ScrollCallback(GLFWwindow* window, double /*xoffset*/, double yoffset)
@@ -241,7 +178,7 @@ void EditorApplication::_CharCallback(GLFWwindow* window, unsigned int codepoint
   if (app == nullptr) {
     return;
   }
-  (void)codepoint;
+  app->_workspace.OnChar(codepoint);
 }
 
 void EditorApplication::_KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int mods)

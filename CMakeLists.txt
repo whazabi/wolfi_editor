@@ -140,18 +140,28 @@ add_executable(wolfi-editor
     src/render/hydra/rendererSettings.h
     src/render/hydra/api.h
     src/render/hydra/version.h
+    src/scene/StageEditing.cpp
+    src/scene/StageEditing.h
     src/scene/StageSelection.cpp
     src/scene/StageSelection.h
     src/scene/PlaybackState.cpp
     src/scene/PlaybackState.h
     src/scene/StageLoader.cpp
     src/scene/StageLoader.h
+    src/scene/StageReferencing.cpp
+    src/scene/StageReferencing.h
     src/ui/View.cpp
     src/ui/View.h
     src/ui/Panel.cpp
     src/ui/Panel.h
     src/ui/MenuBar.cpp
     src/ui/MenuBar.h
+    src/ui/ContextMenu.cpp
+    src/ui/ContextMenu.h
+    src/ui/KeyboardShortcuts.cpp
+    src/ui/KeyboardShortcuts.h
+    src/ui/ShortcutsDialog.cpp
+    src/ui/ShortcutsDialog.h
     src/ui/FileDialog.cpp
     src/ui/FileDialog.h
     src/ui/Icons.h
@@ -175,6 +185,14 @@ add_executable(wolfi-editor
     src/ui/button/DropdownButton.cpp
     src/ui/button/Checkbox.h
     src/ui/button/Checkbox.cpp
+    src/ui/functions/Search.h
+    src/ui/functions/Search.cpp
+    src/ui/functions/Clipboard.h
+    src/ui/functions/Clipboard.cpp
+    src/ui/functions/PanelSearch.h
+    src/ui/functions/PanelSearch.cpp
+    src/ui/functions/SearchBar.h
+    src/ui/functions/SearchBar.cpp
     src/logging/Logger.cpp
     src/logging/Logger.h
 )

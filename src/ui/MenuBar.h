@@ -2,20 +2,37 @@
 
 #include "ui/Panel.h"
 
+#include <array>
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <vector>
 
 namespace wolfi::ui {
 
-struct MenuItem {
-  std::string label;
-  std::function<void()> onClick;
-};
-
-struct Menu {
-  std::string label;
-  std::vector<MenuItem> items;
+// Identifies a menu entry independently of its label, so functionality can be bound from outside.
+enum class MenuCommand {
+  New,
+  Open,
+  Import,
+  Save,
+  SaveAs,
+  Exit,
+  Undo,
+  Redo,
+  Cut,
+  Copy,
+  Paste,
+  ShowViewport,
+  ShowLog,
+  ShowProperties,
+  ShowStageGraph,
+  ShowMaterialGraph,
+  ShowPlayback,
+  KeyboardShortcuts,
+  Documentation,
+  About,
+  Count
 };
 
 // Application menu bar drawn as an opaque strip at the top of the window.
@@ -25,9 +42,11 @@ class MenuBar : public Panel {
  public:
   static constexpr float kHeight = 26.0f;  // logical pixels
 
+  // Builds the static menu structure. Entries without a bound command only log their selection.
   MenuBar();
 
-  Menu& AddMenu(std::string label);
+  // Assigns the functionality executed when an entry with the given command is clicked.
+  void Bind(MenuCommand command, std::function<void()> callback);
 
   [[nodiscard]] float GetHeight() const;
   [[nodiscard]] bool IsOpen() const;
@@ -43,6 +62,17 @@ class MenuBar : public Panel {
   void Draw() override;
 
  private:
+  struct MenuItem {
+    std::string label;
+    MenuCommand command;
+  };
+
+  struct Menu {
+    std::string label;
+    std::vector<MenuItem> items;
+  };
+
+  void _Execute(const Menu& menu, const MenuItem& item) const;
   [[nodiscard]] float _Scale() const;
   void _SetCursor(double cursorX, double cursorY);
   void _UpdateHover();
@@ -51,6 +81,7 @@ class MenuBar : public Panel {
   [[nodiscard]] int _ItemAt(float localX, float localY) const;
   [[nodiscard]] bool _PopupContains(float localX, float localY) const;
 
+  std::array<std::function<void()>, static_cast<size_t>(MenuCommand::Count)> _bindings;
   std::vector<Menu> _menus;
   std::vector<float> _headerX;
   std::vector<float> _headerWidth;

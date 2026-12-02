@@ -1,5 +1,6 @@
 #include "ui/MenuBar.h"
 
+#include "logging/Logger.h"
 #include "render/DrawCommands.h"
 
 #include <GLFW/glfw3.h>
@@ -34,15 +35,50 @@ constexpr render::Color kTextColor{0.95f, 0.97f, 0.98f, 1.0f};
 }  // namespace
 
 MenuBar::MenuBar()
+  : _menus{
+        {"File",
+         {{"New", MenuCommand::New},
+          {"Open...", MenuCommand::Open},
+          {"Import...", MenuCommand::Import},
+          {"Save", MenuCommand::Save},
+          {"Save As...", MenuCommand::SaveAs},
+          {"Exit", MenuCommand::Exit}}},
+        {"Edit",
+         {{"Undo    Ctrl+Z", MenuCommand::Undo},
+          {"Redo    Ctrl+Shift+Z", MenuCommand::Redo},
+          {"Cut", MenuCommand::Cut},
+          {"Copy", MenuCommand::Copy},
+          {"Paste", MenuCommand::Paste}}},
+        {"Panels",
+         {{"Viewport", MenuCommand::ShowViewport},
+          {"Log", MenuCommand::ShowLog},
+          {"Properties", MenuCommand::ShowProperties},
+          {"Stage Graph", MenuCommand::ShowStageGraph},
+          {"Material Graph", MenuCommand::ShowMaterialGraph},
+          {"Playback", MenuCommand::ShowPlayback}}},
+        {"Help",
+         {{"Keyboard Shortcuts", MenuCommand::KeyboardShortcuts},
+          {"Documentation", MenuCommand::Documentation},
+          {"About", MenuCommand::About}}},
+    }
 {
   _header.label = "Menu Bar";
+  _LayoutHeaders();
 }
 
-Menu& MenuBar::AddMenu(std::string label)
+void MenuBar::Bind(MenuCommand command, std::function<void()> callback)
 {
-  _menus.push_back(Menu{std::move(label), {}});
-  _LayoutHeaders();
-  return _menus.back();
+  _bindings[static_cast<size_t>(command)] = std::move(callback);
+}
+
+void MenuBar::_Execute(const Menu& menu, const MenuItem& item) const
+{
+  const std::function<void()>& callback = _bindings[static_cast<size_t>(item.command)];
+  if (callback) {
+    callback();
+    return;
+  }
+  wolfi::logging::Logger::Log("Menu: " + menu.label + " > " + item.label);
 }
 
 float MenuBar::GetHeight() const
@@ -85,11 +121,10 @@ bool MenuBar::HandleMouseButton(int button, int action, double cursorX, double c
   if (IsOpen()) {
     const int item = _ItemAt(_localX, _localY);
     if (button == GLFW_MOUSE_BUTTON_LEFT && item >= 0) {
-      const std::function<void()> callback = _menus[static_cast<size_t>(_openMenu)].items[static_cast<size_t>(item)].onClick;
+      const Menu& menu = _menus[static_cast<size_t>(_openMenu)];
+      const MenuItem& clicked = menu.items[static_cast<size_t>(item)];
       Close();
-      if (callback) {
-        callback();
-      }
+      _Execute(menu, clicked);
       return true;
     }
     if (button == GLFW_MOUSE_BUTTON_LEFT && header >= 0 && header != _openMenu) {

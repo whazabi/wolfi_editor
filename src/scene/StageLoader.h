@@ -1,18 +1,16 @@
 #pragma once
 
-#include <pxr/usd/sdf/path.h>
 #include <pxr/usd/usd/stage.h>
 
 #include <string>
 
 namespace wolfi::scene {
 
-[[nodiscard]] pxr::UsdStageRefPtr OpenStageForYUpViewport(const std::string& path);
+// Creates the editor's start-up stage: a Y-up in-memory stage with /World and a unit sphere.
+[[nodiscard]] pxr::UsdStageRefPtr CreateDefaultStage();
 
-// References the USD file at `path` into `stage` under a new Xform /World/<FileName>
-// (made unique with a numeric suffix). /World is created if it does not exist. The new prim
-// carries a correction transform so the content is Y-up regardless of /World's own transform.
-// Returns the path of the created prim, or an empty path on failure.
-[[nodiscard]] pxr::SdfPath ImportIntoStage(const pxr::UsdStageRefPtr& stage, const std::string& path);
+// Creates a new in-memory editor stage that references the USD file at `path` under /World/Content.
+// /World is rotated so Z-up content shows up Y-up in the viewport. Returns null on failure.
+[[nodiscard]] pxr::UsdStageRefPtr OpenStageForYUpViewport(const std::string& path);
 
 }  // namespace wolfi::scene

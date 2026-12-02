@@ -151,4 +151,22 @@ void ClearStageSelectedPrimPath(pxr::UsdStageRefPtr stage)
   }
 }
 
+void PruneStageSelection(pxr::UsdStageRefPtr stage)
+{
+  if (stage == nullptr) {
+    return;
+  }
+
+  const pxr::SdfPathVector selected = GetStageSelectedPrimPaths(stage);
+  pxr::SdfPathVector stillValid;
+  for (const pxr::SdfPath& path : selected) {
+    if (const pxr::UsdPrim prim = stage->GetPrimAtPath(path); prim.IsValid() && prim.IsActive()) {
+      stillValid.push_back(path);
+    }
+  }
+  if (stillValid.size() != selected.size()) {
+    SetStageSelectedPrimPaths(std::move(stage), stillValid);
+  }
+}
+
 }  // namespace wolfi::scene

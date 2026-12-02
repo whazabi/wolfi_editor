@@ -1,0 +1,45 @@
+#pragma once
+
+namespace wolfi::ui {
+
+class Panel;
+
+// Modal dialog listing the keyboard shortcuts (see KeyboardShortcuts.h) as an Action | Shortcut table.
+// Coordinates are content units of the full-window overlay panel it is drawn into.
+class ShortcutsDialog {
+ public:
+  // Opens centered in a boundsWidth x boundsHeight area.
+  void Open(float boundsWidth, float boundsHeight);
+  void Close();
+  [[nodiscard]] bool IsOpen() const;
+  // Re-centers and re-clamps the dialog after the overlay area changed size.
+  void SetBounds(float boundsWidth, float boundsHeight);
+
+  void Draw(Panel& panel) const;
+  void OnCursorPos(float cursorX, float cursorY);
+  // A left press on the close button or outside the dialog closes it.
+  // Returns true while the dialog consumes the event (always, if it was open).
+  bool OnMouseButton(int button, int action);
+  void OnScroll(double yoffset);
+
+ private:
+  [[nodiscard]] float _BodyTop() const;
+  [[nodiscard]] float _BodyHeight() const;
+  [[nodiscard]] float _MaxScroll() const;
+  [[nodiscard]] bool _Contains(float cursorX, float cursorY) const;
+  [[nodiscard]] bool _OverCloseButton(float cursorX, float cursorY) const;
+
+  float _boundsWidth = 0.0f;
+  float _boundsHeight = 0.0f;
+  float _x = 0.0f;
+  float _y = 0.0f;
+  float _width = 0.0f;
+  float _height = 0.0f;
+  float _scroll = 0.0f;
+  float _cursorX = -1.0f;
+  float _cursorY = -1.0f;
+  bool _closeHovered = false;
+  bool _open = false;
+};
+
+}  // namespace wolfi::ui

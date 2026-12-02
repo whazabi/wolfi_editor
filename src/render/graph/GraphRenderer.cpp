@@ -14,6 +14,8 @@ constexpr Color kGridMinor{0.13f, 0.15f, 0.20f, 1.0f};
 constexpr Color kNodeBorder{0.31f, 0.38f, 0.50f, 1.0f};
 constexpr Color kNodeHoverBorder{0.63f, 0.73f, 0.88f, 1.0f};
 constexpr Color kNodeSelectedBorder{0.78f, 0.86f, 1.0f, 1.0f};
+constexpr Color kNodeSearchMatchBorder{0.45f, 0.70f, 0.40f, 1.0f};
+constexpr Color kNodeSearchActiveBorder{0.62f, 0.92f, 0.50f, 1.0f};
 constexpr Color kNodeHeader{0.15f, 0.18f, 0.24f, 1.0f};
 constexpr Color kNodeText{0.94f, 0.96f, 0.98f, 1.0f};
 constexpr Color kNodeSubtext{0.60f, 0.67f, 0.78f, 1.0f};
@@ -158,8 +160,18 @@ void GraphRenderer::_DrawNode(GraphDrawList& drawList,
 
   const bool selected = node.id == state.selectedNodeId;
   const bool hovered = node.id == state.hoveredNodeId;
-  const Color borderColor = selected ? kNodeSelectedBorder : (hovered ? kNodeHoverBorder : kNodeBorder);
-  const float border = std::max(1.0f, kBorderWidth * zoom);
+  const bool activeSearchMatch = !state.activeSearchMatchId.empty() && node.id == state.activeSearchMatchId;
+  const bool searchMatch = activeSearchMatch ||
+                           (state.searchMatchIds != nullptr && state.searchMatchIds->count(node.id) > 0);
+  Color borderColor = selected ? kNodeSelectedBorder : (hovered ? kNodeHoverBorder : kNodeBorder);
+  if (activeSearchMatch) {
+    borderColor = kNodeSearchActiveBorder;
+  }
+  else if (searchMatch && !selected) {
+    borderColor = kNodeSearchMatchBorder;
+  }
+  // Search matches get a thicker border so they stand out at any zoom level.
+  const float border = std::max(searchMatch ? 2.0f : 1.0f, (searchMatch ? 2.0f : 1.0f) * kBorderWidth * zoom);
   const float headerHeight = std::min(height, kHeaderHeight * zoom);
 
   drawList.Rect(local.x, local.y, width, height, node.color);

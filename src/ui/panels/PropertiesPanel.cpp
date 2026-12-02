@@ -3,7 +3,10 @@
 #include "scene/StageSelection.h"
 
 #include <pxr/usd/usd/prim.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/scope.h>
+#include <pxr/usd/usdShade/material.h>
 
 #include <GLFW/glfw3.h>
 
@@ -27,6 +30,31 @@ constexpr render::Color kToggleColor{0.65f, 0.72f, 0.85f, 1.0f};
 constexpr render::Color kHoverColor{0.18f, 0.22f, 0.30f, 1.0f};
 constexpr render::Color kSelectedColor{0.26f, 0.34f, 0.48f, 1.0f};
 constexpr render::Color kDimText{0.45f, 0.50f, 0.58f, 1.0f};
+constexpr render::Color kSearchMatchColor{0.22f, 0.32f, 0.22f, 1.0f};
+constexpr render::Color kSearchActiveColor{0.30f, 0.46f, 0.28f, 1.0f};
+
+// Material data is inspected exclusively in the MaterialGraphPanel, so the
+// properties tree hides Material prims (with their shader subtrees) as well as
+// Scopes whose entire contents are hidden material data (e.g. "/Looks").
+bool IsHiddenMaterialPrim(const pxr::UsdPrim& prim)
+{
+  if (prim.IsA<pxr::UsdShadeMaterial>()) {
+    return true;
+  }
+  if (!prim.IsA<pxr::UsdGeomScope>()) {
+    return false;
+  }
+
+  bool hasChildren = false;
+  for (const pxr::UsdPrim& child : prim.GetChildren()) {
+    hasChildren = true;
+    if (!IsHiddenMaterialPrim(child)) {
+      return false;
+    }
+  }
+  // Empty scopes stay visible; only scopes that contain nothing but materials are hidden.
+  return hasChildren;
+}
 
 }  // namespace
 
@@ -37,6 +65,7 @@ constexpr render::Color kDimText{0.45f, 0.50f, 0.58f, 1.0f};
 void PropertiesPanel::OnStageContentsChanged()
 {
   _dirty = true;
+  InvalidateSearchResults();
 }
 
 void PropertiesPanel::SetStage(pxr::UsdStageRefPtr stage)
@@ -58,8 +87,13 @@ void PropertiesPanel::SetStage(pxr::UsdStageRefPtr stage)
 
 void PropertiesPanel::_AppendPrimRows(const pxr::UsdPrim& prim, int depth)
 {
-  const auto children = prim.GetChildren();
-  const bool hasChildren = (children.begin() != children.end());
+  std::vector<pxr::UsdPrim> children;
+  for (const pxr::UsdPrim& child : prim.GetChildren()) {
+    if (!IsHiddenMaterialPrim(child)) {
+      children.push_back(child);
+    }
+  }
+  const bool hasChildren = !children.empty();
 
   _visibleRows.push_back({
       prim.GetPath(),
@@ -87,6 +121,9 @@ void PropertiesPanel::_RebuildVisibleRows()
   _visibleRows.clear();
   if (_stage) {
     for (const pxr::UsdPrim& child : _stage->GetPseudoRoot().GetChildren()) {
+      if (IsHiddenMaterialPrim(child)) {
+        continue;
+      }
       _AppendPrimRows(child, 0);
     }
   }
@@ -99,7 +136,7 @@ void PropertiesPanel::_RebuildVisibleRows()
 
 int PropertiesPanel::_RowAt(float localY) const
 {
-  const float contentStart = _header.size + 4.0f;
+  const float contentStart = _ContentStart();
   const float relY = localY - contentStart + _scrollY;
   if (relY < 0.0f)
     return -1;
@@ -111,7 +148,7 @@ int PropertiesPanel::_RowAt(float localY) const
 
 float PropertiesPanel::_MaxScroll() const
 {
-  const float contentStart = _header.size + 4.0f;
+  const float contentStart = _ContentStart();
   const float totalHeight = static_cast<float>(_visibleRows.size()) * kRowHeight;
   const float visibleHeight = GetContentHeight() - contentStart;
   return std::max(0.0f, totalHeight - visibleHeight);
@@ -119,6 +156,7 @@ float PropertiesPanel::_MaxScroll() const
 
 void PropertiesPanel::_SyncSelectedPrimFromStage()
 {
+  _selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
   const pxr::SdfPath selectedPath = scene::GetStageSelectedPrimPath(_stage);
   if (selectedPath == _lastSelectedPath) {
     return;
@@ -148,7 +186,7 @@ void PropertiesPanel::_ScrollToPath(const pxr::SdfPath& path)
       continue;
     }
 
-    const float contentStart = _header.size + 4.0f;
+    const float contentStart = _ContentStart();
     const float rowTop = static_cast<float>(index) * kRowHeight;
     const float rowBottom = rowTop + kRowHeight;
     const float visibleTop = _scrollY;
@@ -162,6 +200,45 @@ void PropertiesPanel::_ScrollToPath(const pxr::SdfPath& path)
     _scrollY = std::max(0.0f, std::min(_scrollY, _MaxScroll()));
     return;
   }
+}
+
+float PropertiesPanel::_ContentStart() const
+{
+  return GetContentTop() + 4.0f;
+}
+
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+void PropertiesPanel::CollectSearchCandidates(std::vector<functions::SearchCandidate>& out)
+{
+  if (!_stage) {
+    return;
+  }
+
+  // Search every prim, not only the visible rows, so collapsed prims can be found too.
+  // Material subtrees are skipped since they are never shown in this panel.
+  pxr::UsdPrimRange range = _stage->Traverse();
+  for (auto it = range.begin(); it != range.end(); ++it) {
+    if (IsHiddenMaterialPrim(*it)) {
+      it.PruneChildren();
+      continue;
+    }
+    out.push_back(functions::SearchCandidate{it->GetPath().GetString(), it->GetName().GetString()});
+  }
+}
+
+void PropertiesPanel::RevealSearchMatch(const std::string& id)
+{
+  const pxr::SdfPath path(id);
+  if (path.IsEmpty()) {
+    return;
+  }
+
+  _ExpandAncestors(path);
+  _RebuildVisibleRows();
+  _ScrollToPath(path);
 }
 
 // ---------------------------------------------------------------------------
@@ -178,7 +255,7 @@ void PropertiesPanel::Draw()
 
   const float contentWidth = GetContentWidth();
   const float contentHeight = GetContentHeight();
-  const float contentStart = _header.size + 4.0f;
+  const float contentStart = _ContentStart();
 
   if (!_stage || _visibleRows.empty()) {
     const char* msg = !_stage ? "No stage loaded" : "Empty stage";
@@ -203,8 +280,15 @@ void PropertiesPanel::Draw()
       const float nameX = toggleX + kToggleW + 4.0f;
       const float textY = rowY + (kRowHeight - kTextSize) * 0.5f;
 
-      // Row hover highlight.
-      if (row.path == _lastSelectedPath) {
+      // Row highlights: search matches, selection, hover.
+      const std::string& pathString = row.path.GetString();
+      if (IsActiveSearchMatch(pathString)) {
+        Draw(0.0f, rowY, contentWidth, kRowHeight, kSearchActiveColor);
+      }
+      else if (IsSearchMatch(pathString)) {
+        Draw(0.0f, rowY, contentWidth, kRowHeight, kSearchMatchColor);
+      }
+      if (std::find(_selectedPaths.begin(), _selectedPaths.end(), row.path) != _selectedPaths.end()) {
         Draw(0.0f, rowY, contentWidth, kRowHeight, kSelectedColor);
       }
       if (i == hoveredRow) {
@@ -249,33 +333,40 @@ void PropertiesPanel::OnCursorPos(double x, double y)
   _hoverY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
 }
 
-void PropertiesPanel::OnMouseButton(int button, int action, int mods)
+bool PropertiesPanel::OnMouseButton(int button, int action, int mods)
 {
   if (HandleHeaderMouseButton(button, action, mods)) {
-    return;
+    return true;
   }
 
   if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS)
-    return;
+    return false;
 
   const int idx = _RowAt(_hoverY);
   if (idx < 0 || idx >= static_cast<int>(_visibleRows.size()))
-    return;
+    return false;
 
   const PrimRow& row = _visibleRows[static_cast<size_t>(idx)];
-  if (!row.hasChildren)
-    return;
 
-  // Only toggle when the click lands on the toggle column.
+  // Clicks on the toggle column expand / collapse; clicks anywhere else on the row select the prim.
   const float toggleX = kLeftPad + static_cast<float>(row.depth) * kIndent;
-  if (_hoverX < toggleX || _hoverX > toggleX + kToggleW + 4.0f)
-    return;
+  const bool onToggle = row.hasChildren && _hoverX >= toggleX && _hoverX <= toggleX + kToggleW + 4.0f;
+  if (onToggle) {
+    const std::string& pathStr = row.path.GetString();
+    const auto it = _expandedPaths.find(pathStr);
+    const bool currentlyExpanded = (it != _expandedPaths.end()) ? it->second : (row.depth == 0);
+    _expandedPaths[pathStr] = !currentlyExpanded;
+    _dirty = true;
+    return true;
+  }
 
-  const std::string& pathStr = row.path.GetString();
-  const auto it = _expandedPaths.find(pathStr);
-  const bool currentlyExpanded = (it != _expandedPaths.end()) ? it->second : (row.depth == 0);
-  _expandedPaths[pathStr] = !currentlyExpanded;
-  _dirty = true;
+  if ((mods & GLFW_MOD_CONTROL) != 0) {
+    scene::ToggleStageSelectedPrimPath(_stage, row.path);
+  }
+  else {
+    scene::SetStageSelectedPrimPath(_stage, row.path);
+  }
+  return true;
 }
 
 void PropertiesPanel::OnScroll(double yoffset)

@@ -252,6 +252,9 @@ void Viewport::SetStage(pxr::UsdStageRefPtr stage)
   _stage = std::move(stage);
   _cameraInitialized = false;
   _lastHydraSelectedPaths.clear();
+  if (_transformDragActive && _clipboard != nullptr) {
+    _clipboard->CancelChange();
+  }
   _transformDragActive = false;
   _selectionDragActive = false;
   _ClearHydraOutput(_device);
@@ -484,10 +487,10 @@ void Viewport::OnCursorPos(double x, double y)
   _hoveredTransformAxis = _PickTransformAxis(x, y);
 }
 
-void Viewport::OnMouseButton(int button, int action, int mods)
+bool Viewport::OnMouseButton(int button, int action, int mods)
 {
   if (HandleHeaderMouseButton(button, action, mods)) {
-    return;
+    return true;
   }
 
   const float scale = std::max(GetContentScale(), 1.0f);
@@ -500,12 +503,12 @@ void Viewport::OnMouseButton(int button, int action, int mods)
   if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
     if (_selectionDragActive) {
       _FinishSelectionDrag(_lastCursorX, _lastCursorY);
-      return;
+      return true;
     }
     if (_transformDragActive) {
       _ApplyPendingTransformDrag();
       _EndTransformDrag();
-      return;
+      return true;
     }
   }
 
@@ -522,15 +525,19 @@ void Viewport::OnMouseButton(int button, int action, int mods)
     _shadowButton.OnMouseButton(button, action);
   }
 
-  if (controlsCaptureClick || !_PointerInContent(localX, localY)) {
-    return;
+  if (controlsCaptureClick) {
+    return true;
+  }
+  if (!_PointerInContent(localX, localY)) {
+    return false;
   }
 
   if (_navigationMode == ViewportNavigationMode::Ego) {
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
       _SetCursorCaptured(true);
+      return true;
     }
-    return;
+    return false;
   }
 
   if (button == GLFW_MOUSE_BUTTON_MIDDLE) {
@@ -540,28 +547,30 @@ void Viewport::OnMouseButton(int button, int action, int mods)
     else if (action == GLFW_RELEASE) {
       _dragMode = DragMode::None;
     }
-    return;
+    return true;
   }
 
   if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
     const bool ctrl = (mods & GLFW_MOD_CONTROL) != 0;
     if (_activeTool == ViewportTool::Select) {
       _BeginSelectionDrag(_lastCursorX, _lastCursorY, ctrl);
-      return;
+      return true;
     }
 
     const TransformAxis axis = _PickTransformAxis(_lastCursorX, _lastCursorY);
     if (axis != TransformAxis::None) {
       _BeginTransformDrag(axis, _lastCursorX, _lastCursorY);
-      return;
+      return true;
     }
 
     const bool hitObject = _PickSelectedPrim(_lastCursorX, _lastCursorY, ctrl);
     if (hitObject) {
       _BeginTransformDrag(TransformAxis::Free, _lastCursorX, _lastCursorY);
     }
-    return;
+    // A left press in the viewport always acts: it picks or clears the selection.
+    return true;
   }
+  return false;
 }
 
 void Viewport::OnScroll(double yoffset)
@@ -596,6 +605,7 @@ void Viewport::OnKey(int key, int action, int mods)
     case GLFW_KEY_HOME:
       _ResetCameraToStage();
       break;
+    case GLFW_KEY_PERIOD:
     case GLFW_KEY_KP_DECIMAL: {
       const pxr::GfRange3d range = _ComputeSelectionRange(scene::GetStageSelectedPrimPaths(_stage));
       _FrameRange(range.IsEmpty() ? _ComputeStageRange() : range);
@@ -1417,6 +1427,13 @@ void Viewport::_BeginTransformDrag(TransformAxis axis, double x, double y)
   _pendingTransformDelta = pxr::GfMatrix4d(1.0);
   _hasPendingTransformDelta = false;
   _transformDragActive = true;
+
+  if (_clipboard != nullptr) {
+    const char* label = _activeTool == ViewportTool::Rotate ? "Rotate" :
+                        _activeTool == ViewportTool::Scale  ? "Scale" :
+                                                              "Move";
+    _clipboard->BeginChange(label);
+  }
 }
 
 void Viewport::_UpdateTransformDrag(double x, double y)
@@ -1530,6 +1547,10 @@ void Viewport::_UpdateTransformDrag(double x, double y)
 
 void Viewport::_EndTransformDrag()
 {
+  // Records the whole drag as one change; drags that did not modify the stage are skipped.
+  if (_transformDragActive && _clipboard != nullptr) {
+    _clipboard->CommitChange();
+  }
   _hasPendingTransformDelta = false;
   _pendingTransformDelta = pxr::GfMatrix4d(1.0);
   _transformDragActive = false;
@@ -1761,6 +1782,9 @@ void Viewport::_SelectTool(ViewportTool tool)
 
   _activeTool = tool;
   _selectionDragActive = false;
+  if (_transformDragActive && _clipboard != nullptr) {
+    _clipboard->CommitChange();
+  }
   _transformDragActive = false;
   _activeTransformAxis = TransformAxis::None;
   _UpdateTransformGizmo();

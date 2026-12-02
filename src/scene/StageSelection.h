@@ -14,5 +14,7 @@ void SetStageSelectedPrimPaths(pxr::UsdStageRefPtr stage, const pxr::SdfPathVect
 void AddStageSelectedPrimPath(pxr::UsdStageRefPtr stage, const pxr::SdfPath& path);
 void ToggleStageSelectedPrimPath(pxr::UsdStageRefPtr stage, const pxr::SdfPath& path);
 void ClearStageSelectedPrimPath(pxr::UsdStageRefPtr stage);
+// Drops selected paths whose prim no longer exists or is inactive (e.g. after undo or delete).
+void PruneStageSelection(pxr::UsdStageRefPtr stage);
 
 }  // namespace wolfi::scene

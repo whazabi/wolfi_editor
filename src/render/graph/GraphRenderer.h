@@ -5,6 +5,7 @@
 #include "render/graph/GraphModel.h"
 
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace wolfi::render::graph {
@@ -21,6 +22,9 @@ struct GraphDrawList {
 struct GraphRenderState {
   std::string selectedNodeId;
   std::string hoveredNodeId;
+  // Optional search highlighting; not owned.
+  const std::unordered_set<std::string>* searchMatchIds = nullptr;
+  std::string activeSearchMatchId;
 };
 
 class GraphRenderer {

@@ -121,36 +121,39 @@ void PlaybackPanel::OnCursorPos(double x, double y)
   }
 }
 
-void PlaybackPanel::OnMouseButton(int button, int action, int mods)
+bool PlaybackPanel::OnMouseButton(int button, int action, int mods)
 {
   if (HandleHeaderMouseButton(button, action, mods)) {
-    return;
+    return true;
   }
 
   if (button != GLFW_MOUSE_BUTTON_LEFT) {
-    return;
+    return false;
   }
 
   _Layout();
   if (action == GLFW_RELEASE) {
+    const bool wasDragging = _draggingSlider;
     _draggingSlider = false;
-    return;
+    return wasDragging;
   }
 
   if (action != GLFW_PRESS) {
-    return;
+    return false;
   }
 
   if (_SliderContains(_lastLocalX, _lastLocalY)) {
     _draggingSlider = true;
     _SetFrameFromSlider(_lastLocalX);
-    return;
+    return true;
   }
 
   const int buttonIndex = _ButtonAt(_lastLocalX, _lastLocalY);
   if (buttonIndex >= 0) {
     _Execute(_buttons[static_cast<size_t>(buttonIndex)].action);
+    return true;
   }
+  return false;
 }
 
 void PlaybackPanel::_Layout()

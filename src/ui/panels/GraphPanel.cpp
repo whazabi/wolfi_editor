@@ -36,6 +36,26 @@ void GraphPanel::OnStageContentsChanged()
   MarkGraphDirty();
 }
 
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+void GraphPanel::CollectSearchCandidates(std::vector<functions::SearchCandidate>& out)
+{
+  _RebuildGraphIfNeeded();
+  out.reserve(out.size() + _graphModel.nodes.size());
+  for (const render::graph::GraphNode& node : _graphModel.nodes) {
+    out.push_back(functions::SearchCandidate{node.id, node.label});
+  }
+}
+
+void GraphPanel::RevealSearchMatch(const std::string& id)
+{
+  _UpdateGraphContentRect();
+  _RebuildGraphIfNeeded();
+  (void)_FrameNode(id);
+}
+
 void GraphPanel::Draw()
 {
   Panel::Draw();
@@ -45,8 +65,16 @@ void GraphPanel::Draw()
   _selectedNodeId = GetExternalSelectionId();
   _UpdateHover();
 
+  render::graph::GraphRenderState renderState{_selectedNodeId, _hoveredNodeId};
+  if (IsSearchOpen()) {
+    renderState.searchMatchIds = &GetSearch().MatchIds();
+    if (const std::string* active = GetSearch().ActiveId(); active != nullptr) {
+      renderState.activeSearchMatchId = *active;
+    }
+  }
+
   render::graph::GraphDrawList drawList{_rectCommands, _textCommands, std::max(GetContentScale(), 1.0f)};
-  _renderer.Draw(drawList, _graphModel, _interaction, render::graph::GraphRenderState{_selectedNodeId, _hoveredNodeId});
+  _renderer.Draw(drawList, _graphModel, _interaction, renderState);
 
   if (_graphModel.Empty()) {
     DrawText(GetEmptyGraphMessage(),
@@ -74,35 +102,37 @@ void GraphPanel::OnCursorPos(double x, double y)
   _UpdateHover();
 }
 
-void GraphPanel::OnMouseButton(int button, int action, int mods)
+bool GraphPanel::OnMouseButton(int button, int action, int mods)
 {
   if (HandleHeaderMouseButton(button, action, mods)) {
-    return;
+    return true;
   }
 
   _UpdateGraphContentRect();
   _RebuildGraphIfNeeded();
 
-  if ((button == GLFW_MOUSE_BUTTON_MIDDLE || button == GLFW_MOUSE_BUTTON_RIGHT) && action == GLFW_PRESS &&
-      _LocalPointInContent(_lastLocalPoint)) {
+  // Right-click is reserved for the context menu, so only the middle button pans.
+  if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && _LocalPointInContent(_lastLocalPoint)) {
     _panning = true;
     _lastPanPoint = _lastLocalPoint;
-    return;
+    return true;
   }
 
-  if ((button == GLFW_MOUSE_BUTTON_MIDDLE || button == GLFW_MOUSE_BUTTON_RIGHT) && action == GLFW_RELEASE) {
+  if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_RELEASE) {
+    const bool wasPanning = _panning;
     _panning = false;
-    return;
+    return wasPanning;
   }
 
   if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS || !_LocalPointInContent(_lastLocalPoint)) {
-    return;
+    return false;
   }
 
   const std::optional<std::string> hitNode = _interaction.HitTestNode(_graphModel, _lastLocalPoint);
   _selectedNodeId = hitNode.value_or(std::string());
   OnGraphSelectionChanged(_selectedNodeId);
   _UpdateHover();
+  return true;
 }
 
 void GraphPanel::OnScroll(double yoffset)
@@ -143,6 +173,7 @@ void GraphPanel::MarkGraphDirty()
 {
   _graphDirty = true;
   _hoveredNodeId.clear();
+  InvalidateSearchResults();
 }
 
 void GraphPanel::FrameSelectionOrGraph()
@@ -150,19 +181,29 @@ void GraphPanel::FrameSelectionOrGraph()
   _UpdateGraphContentRect();
   _RebuildGraphIfNeeded();
 
-  const render::graph::GraphNode* selectedNode = _graphModel.FindNode(GetExternalSelectionId());
-  if (selectedNode != nullptr) {
-    _interaction.FrameRect(render::graph::GraphRect{
-                               selectedNode->position.x,
-                               selectedNode->position.y,
-                               selectedNode->size.width,
-                               selectedNode->size.height,
-                           },
-                           kFramePadding);
+  if (_FrameNode(GetExternalSelectionId())) {
     return;
   }
 
   _interaction.FrameModel(_graphModel, kFramePadding);
+}
+
+bool GraphPanel::_FrameNode(const std::string& nodeId)
+{
+  const render::graph::GraphNode* node = _graphModel.FindNode(nodeId);
+  if (node == nullptr) {
+    return false;
+  }
+
+  _interaction.FrameRect(
+      render::graph::GraphRect{
+          node->position.x,
+          node->position.y,
+          node->size.width,
+          node->size.height,
+      },
+      kFramePadding);
+  return true;
 }
 
 render::graph::GraphPoint GraphPanel::_LocalPointFromScreen(double x, double y) const
@@ -174,7 +215,7 @@ render::graph::GraphPoint GraphPanel::_LocalPointFromScreen(double x, double y) 
 
 void GraphPanel::_UpdateGraphContentRect()
 {
-  const float y = _header.size + kContentTopPadding;
+  const float y = GetContentTop() + kContentTopPadding;
   _interaction.SetContentRect(render::graph::GraphRect{
       0.0f,
       y,

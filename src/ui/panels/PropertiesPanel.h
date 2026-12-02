@@ -24,8 +24,12 @@ class PropertiesPanel : public Panel {
   void OnStageContentsChanged() override;
   void Draw() override;
   void OnCursorPos(double x, double y) override;
-  void OnMouseButton(int button, int action, int mods) override;
+  bool OnMouseButton(int button, int action, int mods) override;
   void OnScroll(double yoffset) override;
+
+ protected:
+  void CollectSearchCandidates(std::vector<functions::SearchCandidate>& out) override;
+  void RevealSearchMatch(const std::string& id) override;
 
  private:
   struct PrimRow {
@@ -43,10 +47,12 @@ class PropertiesPanel : public Panel {
   void _SyncSelectedPrimFromStage();
   void _ExpandAncestors(const pxr::SdfPath& path);
   void _ScrollToPath(const pxr::SdfPath& path);
+  [[nodiscard]] float _ContentStart() const;
 
   std::unordered_map<std::string, bool> _expandedPaths;
   std::vector<PrimRow> _visibleRows;
   pxr::SdfPath _lastSelectedPath;
+  pxr::SdfPathVector _selectedPaths;
   float _scrollY = 0.0f;
   float _hoverX = -1.0f;
   float _hoverY = -1.0f;

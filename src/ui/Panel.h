@@ -1,7 +1,12 @@
 #pragma once
 
 #include "render/DrawCommands.h"
+#include "ui/ContextMenu.h"
 #include "ui/button/DropdownButton.h"
+#include "ui/functions/Clipboard.h"
+#include "ui/functions/PanelSearch.h"
+#include "ui/functions/Search.h"
+#include "ui/functions/SearchBar.h"
 
 #include <pxr/usd/usd/stage.h>
 
@@ -81,6 +86,8 @@ class Panel {
   // Called when prims were added to or removed from the current stage in place (e.g. an import).
   virtual void OnStageContentsChanged();
   virtual void SetPlaybackState(std::shared_ptr<scene::PlaybackState> playbackState);
+  // Shared undo/redo history of scene changes. Panels that modify the stage record their edits in it.
+  virtual void SetClipboard(std::shared_ptr<functions::Clipboard> clipboard);
   [[nodiscard]] pxr::UsdStageRefPtr GetStage() const;
   [[nodiscard]] const std::string& GetName() const
   {
@@ -92,12 +99,49 @@ class Panel {
   virtual void RecordRenderCommands(render::VulkanDevice& device);
   virtual void Draw();
   virtual void OnCursorPos(double x, double y);
-  virtual void OnMouseButton(int button, int action, int mods);
+  // Returns true when the panel handled the event. An unhandled right-button press opens the context menu.
+  virtual bool OnMouseButton(int button, int action, int mods);
   virtual void OnScroll(double yoffset);
   virtual void OnKey(int key, int action, int mods);
+  virtual void OnChar(unsigned int codepoint);
   virtual void OnTick(double deltaSeconds);
 
+  // Input entry points used by the Workspace. They let the panel chrome (search bar) handle the event
+  // first and forward everything else to the virtual On* handlers above.
+  void DispatchCursorPos(double x, double y);
+  // Returns true when the event was handled by the panel chrome or by OnMouseButton.
+  bool DispatchMouseButton(int button, int action, int mods);
+  void DispatchKey(int key, int action, int mods);
+  void DispatchChar(unsigned int codepoint);
+
+  // Fills the right-click menu for a click at panel-local (localX, localY). Only called when the panel did
+  // not handle the right-button press itself. Returns false when no menu should open there. The default
+  // offers "Search" below the header if SupportsSearch().
+  virtual bool BuildContextMenu(float localX, float localY, std::vector<ContextMenuItem>& items);
+
+  void OpenSearch();
+  void CloseSearch();
+  [[nodiscard]] bool IsSearchOpen() const;
+
  protected:
+  // --- Search customization hooks -------------------------------------------------------------
+  [[nodiscard]] virtual bool SupportsSearch() const;
+  // Adds every searchable item of the panel. Non-const so panels can lazily build their data here.
+  virtual void CollectSearchCandidates(std::vector<functions::SearchCandidate>& out);
+  [[nodiscard]] virtual bool MatchesSearch(const functions::SearchCandidate& candidate, std::string_view query) const;
+  // Makes the active match visible (expand, scroll, frame). Called when the active match changes.
+  virtual void RevealSearchMatch(const std::string& id);
+
+  void InvalidateSearchResults();
+  void RefreshSearchResults();
+  [[nodiscard]] bool IsSearchMatch(const std::string& id) const;
+  [[nodiscard]] bool IsActiveSearchMatch(const std::string& id) const;
+  [[nodiscard]] const functions::PanelSearch& GetSearch() const;
+  // Top of the content area: below the header and, while open, the search bar.
+  [[nodiscard]] float GetContentTop() const;
+  [[nodiscard]] float ToLocalX(double x) const;
+  [[nodiscard]] float ToLocalY(double y) const;
+
   void DrawHeader();
   void DrawHeaderDropdown();
   void UpdateHeaderDropdownHover(double x, double y);
@@ -105,6 +149,7 @@ class Panel {
 
   pxr::UsdStageRefPtr _stage;
   std::shared_ptr<scene::PlaybackState> _playbackState;
+  std::shared_ptr<functions::Clipboard> _clipboard;
   PanelHeader _header;
   VkRect2D _bounds{};
   render::VulkanDevice* _device = nullptr;
@@ -125,7 +170,11 @@ class Panel {
   [[nodiscard]] static const std::vector<PanelTypeOption>& _AvailablePanelTypes();
   [[nodiscard]] static std::unique_ptr<Panel> _CreatePanel(PanelType type);
 
+  void _ApplySearchKeyResult(functions::SearchKeyResult result);
+
   DropdownButton _headerDropdown;
+  functions::PanelSearch _search;
+  functions::SearchBar _searchBar;
   std::optional<PanelType> _requestedPanelType;
   float _lastLocalX = -1.0f;
   float _lastLocalY = -1.0f;

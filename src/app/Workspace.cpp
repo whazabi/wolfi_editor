@@ -1,24 +1,37 @@
 #include "Workspace.h"
+#include "logging/Logger.h"
 #include "scene/PlaybackState.h"
+#include "scene/StageEditing.h"
+#include "scene/StageLoader.h"
+#include "scene/StageSelection.h"
+#include "ui/FileDialog.h"
 #include "ui/panels/PlaybackPanel.h"
 #include "ui/panels/PropertiesPanel.h"
 #include "ui/panels/Viewport.h"
-
-#include <pxr/usd/usdGeom/metrics.h>
-#include <pxr/usd/usdGeom/sphere.h>
-#include <pxr/usd/usdGeom/xform.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 
 namespace wolfi::app {
 
 namespace {
+
+// Matches the key that produces `letter` in the active keyboard layout (e.g. Z on QWERTZ layouts),
+// falling back to the US key position for keys without a printable name.
+bool IsLayoutKey(int key, char letter, int usKey)
+{
+  if (const char* name = glfwGetKeyName(key, 0); name != nullptr && name[0] != '\0') {
+    return name[1] == '\0' && (name[0] == letter || name[0] == letter - 'a' + 'A');
+  }
+  return key == usKey;
+}
 
 const std::filesystem::path kShaderDirectory =
 #ifdef WOLFI_SHADER_DIR
@@ -34,25 +47,16 @@ const std::filesystem::path kFontPath =
     std::filesystem::path("assets") / "fonts" / "SourceSans3-Regular.ttf";
 #endif
 
-constexpr float kSplitContextMenuWidth = 132.0f;
-constexpr float kSplitContextMenuItemHeight = 26.0f;
-constexpr float kSplitContextMenuBorder = 2.0f;
-constexpr float kSplitContextMenuTextPadding = 10.0f;
-constexpr float kSplitContextMenuTextSize = 14.0f;
-constexpr std::array<std::string_view, 2> kSplitContextMenuItems = {"Split", "Unify"};
-constexpr render::Color kSplitContextMenuBackground{0.13f, 0.15f, 0.20f, 1.0f};
-constexpr render::Color kSplitContextMenuBorderColor{0.28f, 0.33f, 0.42f, 1.0f};
-constexpr render::Color kSplitContextMenuHover{0.24f, 0.28f, 0.36f, 1.0f};
-constexpr render::Color kSplitContextMenuTextColor{0.95f, 0.97f, 0.98f, 1.0f};
-
 }  // namespace
 
 void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 {
   _window = window;
   _playbackState = std::make_shared<scene::PlaybackState>();
-  _stage = _CreateDefaultScene();
+  _stage = scene::CreateDefaultStage();
   _playbackState->SetStage(_stage);
+  _clipboard->SetStage(_stage);
+  _BindMenuCommands();
   _viewStructure = ui::View();
   // Update size of workspace and the layout of the view. Needs to be done everytime the window is resized.
   _UpdateLayout(width, height);
@@ -81,8 +85,8 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
-  _hResizeCursor = glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
-  _vResizeCursor = glfwCreateStandardCursor(GLFW_VRESIZE_CURSOR);
+  _hResizeCursor = glfwCreateStandardCursor(GLFW_RESIZE_EW_CURSOR);
+  _vResizeCursor = glfwCreateStandardCursor(GLFW_RESIZE_NS_CURSOR);
   _lastFrameTime = glfwGetTime();
 
   _vulkanDevice.Initialize(_window, kShaderDirectory, kFontPath, width, height);
@@ -115,11 +119,12 @@ void Workspace::Render()
       panel->EnsureRenderResources(_vulkanDevice);
     }
   }
-  if (_menuBar != nullptr) {
-    _menuBar->EnsureRenderResources(_vulkanDevice);
+  _menuBar.EnsureRenderResources(_vulkanDevice);
+  if (_contextMenu.IsOpen()) {
+    _contextMenuPanel.EnsureRenderResources(_vulkanDevice);
   }
-  if (_splitContextMenuOpen) {
-    _splitContextMenuPanel.EnsureRenderResources(_vulkanDevice);
+  if (_shortcutsDialog.IsOpen()) {
+    _dialogPanel.EnsureRenderResources(_vulkanDevice);
   }
 
   // Render off-screen content (e.g. Hydra) before acquiring the swapchain image,
@@ -156,15 +161,20 @@ void Workspace::Render()
     _vulkanDevice.ExecuteSecondaryCommandBuffer(panel->GetCommandBuffer());
   }
   // Overlays are drawn after the panels so their popups appear on top.
-  if (_menuBar != nullptr && _menuBar->GetCommandBuffer() != VK_NULL_HANDLE) {
-    _menuBar->ResetCommands();
-    _menuBar->Draw();
-    _RenderOverlayPanel(*_menuBar);
+  if (_menuBar.GetCommandBuffer() != VK_NULL_HANDLE) {
+    _menuBar.ResetCommands();
+    _menuBar.Draw();
+    _RenderOverlayPanel(_menuBar);
   }
-  if (_splitContextMenuOpen && _splitContextMenuPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
-    _splitContextMenuPanel.ResetCommands();
-    _DrawSplitContextMenu();
-    _RenderOverlayPanel(_splitContextMenuPanel);
+  if (_contextMenu.IsOpen() && _contextMenuPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
+    _contextMenuPanel.ResetCommands();
+    _contextMenu.Draw(_contextMenuPanel);
+    _RenderOverlayPanel(_contextMenuPanel);
+  }
+  if (_shortcutsDialog.IsOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
+    _dialogPanel.ResetCommands();
+    _shortcutsDialog.Draw(_dialogPanel);
+    _RenderOverlayPanel(_dialogPanel);
   }
   _vulkanDevice.EndRendering();
   _vulkanDevice.EndFrame();
@@ -173,12 +183,12 @@ void Workspace::Render()
 void Workspace::ReleaseRenderResources()
 {
   _ReleaseCursorCapture();
-  _CloseSplitContextMenu();
-  _splitContextMenuPanel.ReleaseRenderResources(_vulkanDevice);
-  if (_menuBar != nullptr) {
-    _menuBar->Close();
-    _menuBar->ReleaseRenderResources(_vulkanDevice);
-  }
+  _CloseContextMenu();
+  _contextMenuPanel.ReleaseRenderResources(_vulkanDevice);
+  _shortcutsDialog.Close();
+  _dialogPanel.ReleaseRenderResources(_vulkanDevice);
+  _menuBar.Close();
+  _menuBar.ReleaseRenderResources(_vulkanDevice);
   _ReleaseActivePanelRenderResources();
   _vulkanDevice.Shutdown();
 
@@ -197,18 +207,25 @@ void Workspace::OnCursorPos(double x, double y)
   _cursorX = x;
   _cursorY = y;
 
-  if (_capturedPanel != nullptr) {
-    _capturedPanel->OnCursorPos(x, y);
+  // The modal shortcuts dialog blocks all input to the rest of the window while it is open.
+  if (_shortcutsDialog.IsOpen()) {
+    const float scale = std::max(_dialogPanel.GetContentScale(), 1.0f);
+    _shortcutsDialog.OnCursorPos(static_cast<float>(x) / scale, static_cast<float>(y) / scale);
     return;
   }
 
-  if (_splitContextMenuOpen) {
-    _UpdateSplitContextMenuHover(x, y);
+  if (_capturedPanel != nullptr) {
+    _capturedPanel->DispatchCursorPos(x, y);
+    return;
+  }
+
+  if (_contextMenu.IsOpen()) {
+    _UpdateContextMenuHover(x, y);
     return;
   }
 
   // Skipped while a split drag or a panel drag (button held inside a panel) is in progress.
-  if (_menuBar != nullptr && _draggingSplit == nullptr && _pointerPanel == nullptr && _menuBar->HandleCursorPos(x, y)) {
+  if (_draggingSplit == nullptr && _pointerPanel == nullptr && _menuBar.HandleCursorPos(x, y)) {
     if (_hoveredSplit != nullptr) {
       _hoveredSplit = nullptr;
       glfwSetCursor(_window, nullptr);
@@ -253,23 +270,27 @@ void Workspace::OnCursorPos(double x, double y)
   }
 
   if (_pointerPanel != nullptr) {
-    _pointerPanel->OnCursorPos(x, y);
+    _pointerPanel->DispatchCursorPos(x, y);
     return;
   }
 
   if (ui::View* view = _FindView(x, y); view != nullptr && view->GetPanel() != nullptr) {
-    view->GetPanel()->OnCursorPos(x, y);
+    view->GetPanel()->DispatchCursorPos(x, y);
   }
 }
 
 void Workspace::OnMouseButton(int button, int action, int mods)
 {
-  if (_HandleSplitContextMenuMouseButton(button, action)) {
+  if (_shortcutsDialog.OnMouseButton(button, action)) {
     return;
   }
 
-  if (_menuBar != nullptr && _capturedPanel == nullptr && _draggingSplit == nullptr && _pointerPanel == nullptr &&
-      _menuBar->HandleMouseButton(button, action, _cursorX, _cursorY))
+  if (_HandleContextMenuMouseButton(button, action)) {
+    return;
+  }
+
+  if (_capturedPanel == nullptr && _draggingSplit == nullptr && _pointerPanel == nullptr &&
+      _menuBar.HandleMouseButton(button, action, _cursorX, _cursorY))
   {
     _pointerPanel = nullptr;
     return;
@@ -295,7 +316,13 @@ void Workspace::OnMouseButton(int button, int action, int mods)
   }
 
   if (_pointerPanel != nullptr) {
-    _pointerPanel->OnMouseButton(button, action, mods);
+    const bool handled = _pointerPanel->DispatchMouseButton(button, action, mods);
+    // A right-button press the panel did not use opens its context menu instead.
+    if (!handled && button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _capturedPanel == nullptr &&
+        _OpenPanelContextMenu(*_pointerPanel))
+    {
+      return;
+    }
   }
 
   if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr && _InstallRequestedPanelReplacement(*view)) {
@@ -309,6 +336,11 @@ void Workspace::OnMouseButton(int button, int action, int mods)
 
 void Workspace::OnScroll(double yoffset)
 {
+  if (_shortcutsDialog.IsOpen()) {
+    _shortcutsDialog.OnScroll(yoffset);
+    return;
+  }
+
   if (ui::View* view = _FindView(_cursorX, _cursorY); view != nullptr && view->GetPanel() != nullptr) {
     view->GetPanel()->OnScroll(yoffset);
   }
@@ -316,39 +348,168 @@ void Workspace::OnScroll(double yoffset)
 
 void Workspace::OnKey(int key, int action, int mods)
 {
-  if (_menuBar != nullptr && _menuBar->IsOpen()) {
+  if (_shortcutsDialog.IsOpen()) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-      _menuBar->Close();
+      _shortcutsDialog.Close();
     }
     return;
   }
 
+  if (_menuBar.IsOpen()) {
+    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+      _menuBar.Close();
+    }
+    return;
+  }
+
+  if (_contextMenu.IsOpen()) {
+    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+      _CloseContextMenu();
+    }
+    return;
+  }
+
+  const bool textInputActive = _focusedPanel != nullptr && _focusedPanel->IsSearchOpen();
+
+  // Ctrl+Z undoes the last scene change, Ctrl+Shift+Z redoes it.
+  if (action == GLFW_PRESS && !textInputActive && (mods & GLFW_MOD_CONTROL) != 0 && IsLayoutKey(key, 'z', GLFW_KEY_Z)) {
+    if ((mods & GLFW_MOD_SHIFT) != 0) {
+      Redo();
+    }
+    else {
+      Undo();
+    }
+    return;
+  }
+
+  // Delete removes the selected prims, unless a panel's search field is consuming text input.
+  if (key == GLFW_KEY_DELETE && action == GLFW_PRESS && !textInputActive && _DeleteSelectedPrims()) {
+    return;
+  }
+
   if (_focusedPanel != nullptr) {
-    _focusedPanel->OnKey(key, action, mods);
+    _focusedPanel->DispatchKey(key, action, mods);
   }
 }
 
-void Workspace::SetMenuBar(ui::MenuBar* menuBar)
+void Workspace::OnChar(unsigned int codepoint)
 {
-  _menuBar = menuBar;
+  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _shortcutsDialog.IsOpen()) {
+    return;
+  }
+
+  if (_focusedPanel != nullptr) {
+    _focusedPanel->DispatchChar(codepoint);
+  }
+}
+
+void Workspace::_BindMenuCommands()
+{
+  _menuBar.Bind(ui::MenuCommand::Open, [this] { _OpenStageFromDialog(); });
+  _menuBar.Bind(ui::MenuCommand::Import, [this] { _ImportStageFromDialog(); });
+  _menuBar.Bind(ui::MenuCommand::Undo, [this] { Undo(); });
+  _menuBar.Bind(ui::MenuCommand::Redo, [this] { Redo(); });
+  _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenShortcutsDialog(); });
+}
+
+void Workspace::_OpenShortcutsDialog()
+{
+  _CloseContextMenu();
+  _pointerPanel = nullptr;
+  _draggingSplit = nullptr;
+  _shortcutsDialog.Open(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  const float scale = std::max(_dialogPanel.GetContentScale(), 1.0f);
+  _shortcutsDialog.OnCursorPos(static_cast<float>(_cursorX) / scale, static_cast<float>(_cursorY) / scale);
+}
+
+std::string Workspace::_PickUsdFile(std::string_view action) const
+{
+  std::string path = ui::OpenUsdFileDialog();
+  if (!path.empty() && !ui::IsSupportedUsdFile(path)) {
+    logging::Logger::Log(std::string(action) + ": unsupported file type (only .usd, .usda and .usdc are supported): " +
+                         path);
+    return {};
+  }
+  return path;
+}
+
+bool Workspace::_RecordStageEdit(std::string label, const std::function<bool()>& change)
+{
+  if (!_clipboard->Record(std::move(label), change)) {
+    return false;
+  }
+  NotifyStageContentsChanged();
+  return true;
+}
+
+void Workspace::_OpenStageFromDialog()
+{
+  const std::string path = _PickUsdFile("Open");
+  if (path.empty()) {
+    return;
+  }
+
+  pxr::UsdStageRefPtr stage = scene::OpenStageForYUpViewport(path);
+  if (!stage) {
+    logging::Logger::Log("Open: failed to open USD stage: " + path);
+    return;
+  }
+
+  logging::Logger::Log("Open: loaded " + path);
+  SetStage(std::move(stage));
+}
+
+void Workspace::_ImportStageFromDialog()
+{
+  const std::string path = _PickUsdFile("Import");
+  if (path.empty()) {
+    return;
+  }
+
+  pxr::SdfPath importedPath;
+  const bool imported = _RecordStageEdit("Import", [&] {
+    importedPath = scene::ImportIntoStage(_stage, path);
+    return !importedPath.IsEmpty();
+  });
+  if (!imported) {
+    logging::Logger::Log("Import: failed to import USD file: " + path);
+    return;
+  }
+  logging::Logger::Log("Import: added " + path + " at " + importedPath.GetString());
+}
+
+bool Workspace::_DeleteSelectedPrims()
+{
+  if (_stage == nullptr) {
+    return false;
+  }
+  const pxr::SdfPathVector selected = scene::GetStageSelectedPrimPaths(_stage);
+  if (selected.empty()) {
+    return false;
+  }
+
+  scene::ClearStageSelectedPrimPath(_stage);
+  _RecordStageEdit("Delete", [&] { return scene::DeleteStagePrims(_stage, selected) > 0; });
+  return true;
 }
 
 void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
 {
   const VkRect2D windowBounds{{0, 0}, {width, height}};
 
-  uint32_t top = 0;
-  if (_menuBar != nullptr) {
-    top = std::min(height, static_cast<uint32_t>(std::ceil(_menuBar->GetHeight() * _ContentScale())));
-    // The menu bar spans the whole window so its dropdowns can overlap the panels.
-    _menuBar->SetBounds(windowBounds);
-  }
+  const uint32_t top = std::min(height, static_cast<uint32_t>(std::ceil(_menuBar.GetHeight() * _ContentScale())));
+  // The menu bar spans the whole window so its dropdowns can overlap the panels.
+  _menuBar.SetBounds(windowBounds);
 
   // Panels are laid out in the area below the menu bar.
   _bounds = VkRect2D{{0, static_cast<int32_t>(top)}, {width, height - top}};
   _viewStructure.UpdateLayout(_bounds);
-  // The split context menu draws at window-space cursor positions, so it keeps the full window.
-  _splitContextMenuPanel.SetBounds(windowBounds);
+  // The context menu draws at window-space cursor positions, so it keeps the full window.
+  _contextMenuPanel.SetBounds(windowBounds);
+  _dialogPanel.SetBounds(windowBounds);
+  if (_shortcutsDialog.IsOpen()) {
+    _shortcutsDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  }
 }
 
 float Workspace::_ContentScale() const
@@ -376,6 +537,7 @@ void Workspace::_ConfigurePanel(ui::Panel& panel)
     panel.SetStage(_stage);
   }
   panel.SetPlaybackState(_playbackState);
+  panel.SetClipboard(_clipboard);
 
   if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
     viewport->onCursorCaptureChanged = [this, viewport](bool captured) {
@@ -420,6 +582,8 @@ bool Workspace::_InstallRequestedPanelReplacement(ui::View& view)
     return false;
   }
 
+  // Menu items may capture the panel that is about to be destroyed.
+  _CloseContextMenu();
   currentPanel->ReleaseRenderResources(_vulkanDevice);
   if (_capturedPanel == currentPanel) {
     _ReleaseCursorCapture();
@@ -450,6 +614,8 @@ void Workspace::_RefreshActivePanels()
 
 void Workspace::_RebuildActivePanels()
 {
+  // Menu items may capture panels or views that no longer exist.
+  _CloseContextMenu();
   _RefreshActivePanels();
 
   for (ui::Panel* panel : _activePanels) {
@@ -475,166 +641,92 @@ void Workspace::_ReleaseActivePanelRenderResources()
   }
 }
 
-void Workspace::_DrawSplitContextMenu()
+float Workspace::_ContextMenuScale() const
 {
-  const float menuHeight = kSplitContextMenuItemHeight * static_cast<float>(kSplitContextMenuItems.size());
-  _splitContextMenuPanel.Draw(
-      _splitContextMenuX, _splitContextMenuY, kSplitContextMenuWidth, menuHeight, kSplitContextMenuBackground);
-
-  for (size_t index = 0; index < kSplitContextMenuItems.size(); ++index) {
-    const float itemY = _splitContextMenuY + kSplitContextMenuItemHeight * static_cast<float>(index);
-    if (_splitContextMenuHoveredOption == static_cast<int>(index)) {
-      _splitContextMenuPanel.Draw(
-          _splitContextMenuX, itemY, kSplitContextMenuWidth, kSplitContextMenuItemHeight, kSplitContextMenuHover);
-    }
-
-    _splitContextMenuPanel.DrawText(kSplitContextMenuItems[index],
-                                    _splitContextMenuX + kSplitContextMenuTextPadding,
-                                    itemY + (kSplitContextMenuItemHeight - kSplitContextMenuTextSize) * 0.5f,
-                                    kSplitContextMenuTextSize,
-                                    kSplitContextMenuTextColor);
-  }
-
-  _splitContextMenuPanel.Draw(_splitContextMenuX,
-                              _splitContextMenuY,
-                              kSplitContextMenuWidth,
-                              kSplitContextMenuBorder,
-                              kSplitContextMenuBorderColor);
-  _splitContextMenuPanel.Draw(_splitContextMenuX,
-                              _splitContextMenuY + menuHeight - kSplitContextMenuBorder,
-                              kSplitContextMenuWidth,
-                              kSplitContextMenuBorder,
-                              kSplitContextMenuBorderColor);
-  _splitContextMenuPanel.Draw(
-      _splitContextMenuX, _splitContextMenuY, kSplitContextMenuBorder, menuHeight, kSplitContextMenuBorderColor);
-  _splitContextMenuPanel.Draw(_splitContextMenuX + kSplitContextMenuWidth - kSplitContextMenuBorder,
-                              _splitContextMenuY,
-                              kSplitContextMenuBorder,
-                              menuHeight,
-                              kSplitContextMenuBorderColor);
+  return std::max(_contextMenuPanel.GetContentScale(), 1.0f);
 }
 
-void Workspace::_OpenSplitContextMenu(ui::View& split, double cursorX, double cursorY)
+void Workspace::_OpenContextMenu(std::vector<ui::ContextMenuItem> items)
 {
-  _splitContextMenuTarget = &split;
-  _splitContextMenuOpen = true;
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
 
-  const float menuHeight = kSplitContextMenuItemHeight * static_cast<float>(kSplitContextMenuItems.size());
-  const float contentWidth = std::max(_splitContextMenuPanel.GetContentWidth(), kSplitContextMenuWidth);
-  const float contentHeight = std::max(_splitContextMenuPanel.GetContentHeight(), menuHeight);
-  _splitContextMenuX = std::clamp(static_cast<float>(cursorX), 0.0f, contentWidth - kSplitContextMenuWidth);
-  _splitContextMenuY = std::clamp(static_cast<float>(cursorY), 0.0f, contentHeight - menuHeight);
-  _UpdateSplitContextMenuHover(cursorX, cursorY);
+  // Cursor positions are framebuffer pixels; the overlay panel draws in content units.
+  const float scale = _ContextMenuScale();
+  _contextMenu.Open(std::move(items),
+                    static_cast<float>(_cursorX) / scale,
+                    static_cast<float>(_cursorY) / scale,
+                    _contextMenuPanel.GetContentWidth(),
+                    _contextMenuPanel.GetContentHeight());
 }
 
-void Workspace::_CloseSplitContextMenu()
+void Workspace::_CloseContextMenu()
 {
-  _splitContextMenuOpen = false;
-  _splitContextMenuTarget = nullptr;
-  _splitContextMenuHoveredOption = -1;
+  _contextMenu.Close();
 }
 
-void Workspace::_UpdateSplitContextMenuHover(double cursorX, double cursorY)
+void Workspace::_UpdateContextMenuHover(double cursorX, double cursorY)
 {
-  _splitContextMenuHoveredOption = _SplitContextMenuOptionAt(cursorX, cursorY);
+  const float scale = _ContextMenuScale();
+  _contextMenu.OnCursorPos(static_cast<float>(cursorX) / scale, static_cast<float>(cursorY) / scale);
 }
 
-bool Workspace::_HandleSplitContextMenuMouseButton(int button, int action)
+bool Workspace::_HandleContextMenuMouseButton(int button, int action)
 {
-  if (action != GLFW_PRESS) {
-    return _splitContextMenuOpen;
-  }
+  if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS) {
+    const bool wasOpen = _contextMenu.IsOpen();
+    _CloseContextMenu();
 
-  if (button == GLFW_MOUSE_BUTTON_RIGHT) {
     if (ui::View* splitHit = _viewStructure.FindSplitAt(_cursorX, _cursorY); splitHit != nullptr) {
-      _OpenSplitContextMenu(*splitHit, _cursorX, _cursorY);
+      _OpenContextMenu({
+          ui::ContextMenuItem{"Split",
+                              [this, splitHit]() {
+                                _ApplySplitChange(
+                                    [splitHit]() { return splitHit->InsertViewAtSplitBorderPreferLargerSide(); });
+                              }},
+          ui::ContextMenuItem{
+              "Unify",
+              [this, splitHit]() { _ApplySplitChange([splitHit]() { return splitHit->CollapseToFirstChild(); }); }},
+      });
       return true;
     }
 
-    if (_splitContextMenuOpen) {
-      _CloseSplitContextMenu();
-      return true;
-    }
+    // A right-click that only closes an open menu does nothing else. Otherwise the panel gets the event
+    // first and the panel context menu is the fallback (see OnMouseButton).
+    return wasOpen;
+  }
+
+  return _contextMenu.OnMouseButton(button, action);
+}
+
+bool Workspace::_OpenPanelContextMenu(ui::Panel& panel)
+{
+  std::vector<ui::ContextMenuItem> items;
+  const float scale = std::max(panel.GetContentScale(), 1.0f);
+  const float localX = (static_cast<float>(_cursorX) - static_cast<float>(panel.GetX())) / scale;
+  const float localY = (static_cast<float>(_cursorY) - static_cast<float>(panel.GetY())) / scale;
+  if (!panel.BuildContextMenu(localX, localY, items) || items.empty()) {
     return false;
   }
 
-  if (!_splitContextMenuOpen) {
-    return false;
-  }
-
-  if (button == GLFW_MOUSE_BUTTON_LEFT) {
-    const int option = _SplitContextMenuOptionAt(_cursorX, _cursorY);
-    if (option >= 0) {
-      (void)_ExecuteSplitContextMenuOption(option);
-    }
-    else {
-      _CloseSplitContextMenu();
-    }
-    return true;
-  }
-
-  if (!_SplitContextMenuContains(_cursorX, _cursorY)) {
-    _CloseSplitContextMenu();
-  }
+  _focusedPanel = &panel;
+  _OpenContextMenu(std::move(items));
   return true;
 }
 
-bool Workspace::_ExecuteSplitContextMenuOption(int option)
+void Workspace::_ApplySplitChange(const std::function<bool()>& change)
 {
-  if (_splitContextMenuTarget == nullptr) {
-    _CloseSplitContextMenu();
-    return false;
-  }
-
-  ui::View* target = _splitContextMenuTarget;
   _ReleaseActivePanelRenderResources();
-
-  bool changed = false;
-  if (option == 0) {
-    changed = target->InsertViewAtSplitBorderPreferLargerSide();
-  }
-  else if (option == 1) {
-    changed = target->CollapseToFirstChild();
-  }
+  const bool changed = change();
 
   _pointerPanel = nullptr;
   _hoveredSplit = nullptr;
   _draggingSplit = nullptr;
-  _CloseSplitContextMenu();
 
-  if (!changed) {
-    return false;
+  if (changed) {
+    _viewStructure.UpdateLayout(_bounds);
   }
-
-  _viewStructure.UpdateLayout(_bounds);
   _RebuildActivePanels();
-  return true;
-}
-
-int Workspace::_SplitContextMenuOptionAt(double cursorX, double cursorY) const
-{
-  if (!_SplitContextMenuContains(cursorX, cursorY)) {
-    return -1;
-  }
-
-  return std::clamp(static_cast<int>((static_cast<float>(cursorY) - _splitContextMenuY) / kSplitContextMenuItemHeight),
-                    0,
-                    static_cast<int>(kSplitContextMenuItems.size()) - 1);
-}
-
-bool Workspace::_SplitContextMenuContains(double cursorX, double cursorY) const
-{
-  if (!_splitContextMenuOpen) {
-    return false;
-  }
-
-  const float menuHeight = kSplitContextMenuItemHeight * static_cast<float>(kSplitContextMenuItems.size());
-  const float x = static_cast<float>(cursorX);
-  const float y = static_cast<float>(cursorY);
-  return x >= _splitContextMenuX && x <= _splitContextMenuX + kSplitContextMenuWidth && y >= _splitContextMenuY &&
-         y <= _splitContextMenuY + menuHeight;
 }
 
 void Workspace::SetStage(pxr::UsdStageRefPtr stage)
@@ -643,7 +735,43 @@ void Workspace::SetStage(pxr::UsdStageRefPtr stage)
   if (_playbackState != nullptr) {
     _playbackState->SetStage(_stage);
   }
+  _clipboard->SetStage(_stage);
   _RebuildActivePanels();
+}
+
+ui::functions::Clipboard& Workspace::GetClipboard()
+{
+  return *_clipboard;
+}
+
+bool Workspace::Undo()
+{
+  if (!_clipboard->Undo()) {
+    return false;
+  }
+  _OnClipboardRestored();
+  return true;
+}
+
+bool Workspace::Redo()
+{
+  if (!_clipboard->Redo()) {
+    return false;
+  }
+  _OnClipboardRestored();
+  return true;
+}
+
+void Workspace::_OnClipboardRestored()
+{
+  if (_stage == nullptr) {
+    return;
+  }
+
+  // Drop selected prims that no longer exist after the restore (e.g. undoing an import).
+  scene::PruneStageSelection(_stage);
+
+  NotifyStageContentsChanged();
 }
 
 void Workspace::NotifyStageContentsChanged()
@@ -738,16 +866,6 @@ bool Workspace::SwapViews(double firstCursorX, double firstCursorY, double secon
 ui::View* Workspace::_FindView(double cursorX, double cursorY)
 {
   return _viewStructure.FindViewAt(cursorX, cursorY);
-}
-
-pxr::UsdStageRefPtr Workspace::_CreateDefaultScene()
-{
-  pxr::UsdStageRefPtr stage = pxr::UsdStage::CreateInMemory();
-  pxr::UsdGeomSetStageUpAxis(stage, pxr::UsdGeomTokens->y);
-  pxr::UsdGeomXform::Define(stage, pxr::SdfPath("/World"));
-  pxr::UsdGeomSphere sphere = pxr::UsdGeomSphere::Define(stage, pxr::SdfPath("/World/Sphere"));
-  sphere.GetRadiusAttr().Set(1.0);
-  return stage;
 }
 
 }  // namespace wolfi::app
