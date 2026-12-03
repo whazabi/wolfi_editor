@@ -211,7 +211,7 @@ class VulkanDevice {
     float padding[2];
   };
 
-  // Must match ViewportPush in viewport_composite.frag; its prefix matches composite.vert.
+  // Must match ViewportPush in viewport_composite.slang; its prefix matches ComposePush in composite.slang.
   struct ViewportCompositePushConstants {
     float rect[4];
     float targetSize[2];

@@ -981,22 +981,24 @@ void VulkanDevice::_CreatePipelines()
   createLayout(_imagePipelineLayout, _sampledImageDescriptorSetLayout, sizeof(ImagePushConstants));
   createLayout(_viewportPipelineLayout, _viewportDescriptorSetLayout, sizeof(ViewportCompositePushConstants));
 
+  // Each Slang source compiles to one SPIR-V module exposing "vertexMain" and/or "fragmentMain".
+  // The vertex and fragment stages may come from the same module or from different ones.
   auto createPipeline = [this](const std::filesystem::path& vertPath,
                                const std::filesystem::path& fragPath,
                                VkPipelineLayout layout,
                                VkPipeline& pipeline) {
     const VkShaderModule vertModule = _CreateShaderModule(vertPath);
-    const VkShaderModule fragModule = _CreateShaderModule(fragPath);
+    const VkShaderModule fragModule = vertPath == fragPath ? vertModule : _CreateShaderModule(fragPath);
 
     std::array<VkPipelineShaderStageCreateInfo, 2> shaderStages{};
     shaderStages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     shaderStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     shaderStages[0].module = vertModule;
-    shaderStages[0].pName = "main";
+    shaderStages[0].pName = "vertexMain";
     shaderStages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     shaderStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     shaderStages[1].module = fragModule;
-    shaderStages[1].pName = "main";
+    shaderStages[1].pName = "fragmentMain";
 
     VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -1052,27 +1054,29 @@ void VulkanDevice::_CreatePipelines()
     CheckVk(vkCreateGraphicsPipelines(_device, VK_NULL_HANDLE, 1, &createInfo, nullptr, &pipeline),
             "Failed to create graphics pipeline");
     vkDestroyShaderModule(_device, vertModule, nullptr);
-    vkDestroyShaderModule(_device, fragModule, nullptr);
+    if (fragModule != vertModule) {
+      vkDestroyShaderModule(_device, fragModule, nullptr);
+    }
   };
 
-  createPipeline(_shaderDirectory / "panel_rect.vert.spv",
-                 _shaderDirectory / "panel_rect.frag.spv",
+  createPipeline(_shaderDirectory / "panel_rect.spv",
+                 _shaderDirectory / "panel_rect.spv",
                  _rectPipelineLayout,
                  _rectPipeline);
-  createPipeline(_shaderDirectory / "panel_text.vert.spv",
-                 _shaderDirectory / "panel_text.frag.spv",
+  createPipeline(_shaderDirectory / "panel_text.spv",
+                 _shaderDirectory / "panel_text.spv",
                  _textPipelineLayout,
                  _textPipeline);
-  createPipeline(_shaderDirectory / "panel_image.vert.spv",
-                 _shaderDirectory / "panel_image.frag.spv",
+  createPipeline(_shaderDirectory / "panel_image.spv",
+                 _shaderDirectory / "panel_image.spv",
                  _imagePipelineLayout,
                  _imagePipeline);
-  createPipeline(_shaderDirectory / "composite.vert.spv",
-                 _shaderDirectory / "composite.frag.spv",
+  createPipeline(_shaderDirectory / "composite.spv",
+                 _shaderDirectory / "composite.spv",
                  _blitPipelineLayout,
                  _blitPipeline);
-  createPipeline(_shaderDirectory / "composite.vert.spv",
-                 _shaderDirectory / "viewport_composite.frag.spv",
+  createPipeline(_shaderDirectory / "composite.spv",
+                 _shaderDirectory / "viewport_composite.spv",
                  _viewportPipelineLayout,
                  _viewportPipeline);
 }

@@ -1,5 +1,3 @@
-#version 450
-
 // Composites the Hydra color AOV into the viewport and overlays an infinite, analytically
 // anti-aliased ground grid on the y = 0 plane. The grid is occluded by scene geometry using
 // Hydra's depth AOV.
@@ -7,44 +5,52 @@
 // Rays are built from the camera frame directly rather than by unprojecting through an inverse
 // view-projection matrix: with a tiny near plane that matrix is badly conditioned in float32, which
 // destroys the precision of both the hit point and its depth.
+//
+// Fragment stage only: the pipeline pairs it with the vertex stage of composite.slang, whose
+// texture coordinate output (location 0) feeds `uv` below.
 
-layout(push_constant) uniform ViewportPush {
-  vec4 rect;
-  vec2 targetSize;
-  vec2 padding;
-  vec4 eye;      // xyz: camera position (world), w: near plane distance
-  vec4 forward;  // xyz: unit view direction, w: far plane distance
-  vec4 right;    // xyz: camera right scaled by the projection (1 / P[0][0]), w: orthographic (> 0.5)
-  vec4 up;       // xyz: camera up scaled by the projection (1 / P[1][1]), w: base grid spacing
-  vec4 misc;     // x: opacity, y: enabled (> 0.5)
-} pushData;
+struct ViewportPush
+{
+  float4 rect;
+  float2 targetSize;
+  float2 padding;
+  float4 eye;      // xyz: camera position (world), w: near plane distance
+  float4 forward;  // xyz: unit view direction, w: far plane distance
+  float4 right;    // xyz: camera right scaled by the projection (1 / P[0][0]), w: orthographic (> 0.5)
+  float4 up;       // xyz: camera up scaled by the projection (1 / P[1][1]), w: base grid spacing
+  float4 misc;     // x: opacity, y: enabled (> 0.5)
+};
 
-layout(set = 0, binding = 0) uniform sampler2D colorTexture;
-layout(set = 0, binding = 1) uniform sampler2D depthTexture;
+[[vk::push_constant]] ConstantBuffer<ViewportPush> pushData;
 
-layout(location = 0) in vec2 inUv;
-layout(location = 0) out vec4 outColor;
+[[vk::binding(0, 0)]] Sampler2D colorTexture;
+[[vk::binding(1, 0)]] Sampler2D depthTexture;
+
+struct FragmentInput
+{
+  [[vk::location(0)]] float2 uv : TEXCOORD0;
+};
 
 // Colors are display (sRGB) values: Hydra's color correction has already run.
-const vec3 kMinorColor = vec3(0.32, 0.35, 0.40);
-const vec3 kMajorColor = vec3(0.46, 0.49, 0.55);
-const vec3 kAxisXColor = vec3(0.88, 0.20, 0.20);
-const vec3 kAxisZColor = vec3(0.22, 0.48, 0.92);
-const float kMinorAlpha = 0.55;
-const float kMajorAlpha = 0.85;
-const float kAxisAlpha = 1.0;
+static const float3 kMinorColor = float3(0.32, 0.35, 0.40);
+static const float3 kMajorColor = float3(0.46, 0.49, 0.55);
+static const float3 kAxisXColor = float3(0.88, 0.20, 0.20);
+static const float3 kAxisZColor = float3(0.22, 0.48, 0.92);
+static const float kMinorAlpha = 0.55;
+static const float kMajorAlpha = 0.85;
+static const float kAxisAlpha = 1.0;
 
 // Smallest on-screen size (in pixels) a grid cell may have before the next coarser level takes over.
-const float kMinPixelsPerCell = 6.0;
-const float kLineWidthPixels = 1.0;
-const float kAxisWidthPixels = 1.5;
+static const float kMinPixelsPerCell = 6.0;
+static const float kLineWidthPixels = 1.0;
+static const float kAxisWidthPixels = 1.5;
 
 // Coverage of grid lines with spacing `cell` at plane coordinate `p`, given per-pixel footprint `deriv`.
-float GridCoverage(vec2 p, vec2 deriv, float cell)
+float GridCoverage(float2 p, float2 deriv, float cell)
 {
-  vec2 coord = p / cell;
-  vec2 footprint = max(deriv / cell, vec2(1e-6)) * kLineWidthPixels;
-  vec2 distanceToLine = abs(fract(coord - 0.5) - 0.5) / footprint;
+  float2 coord = p / cell;
+  float2 footprint = max(deriv / cell, float2(1e-6)) * kLineWidthPixels;
+  float2 distanceToLine = abs(frac(coord - 0.5) - 0.5) / footprint;
   float line = min(distanceToLine.x, distanceToLine.y);
   return 1.0 - min(line, 1.0);
 }
@@ -64,38 +70,42 @@ float LinearViewDepth(float depth, float nearPlane, float farPlane, bool orthogr
   return nearPlane * farPlane / (nearPlane + (1.0 - depth) * (farPlane - nearPlane));
 }
 
-void main()
+[shader("fragment")]
+float4 fragmentMain(FragmentInput input) : SV_Target
 {
-  vec4 sceneColor = texture(colorTexture, inUv);
-  outColor = sceneColor;
+  float2 inUv = input.uv;
+  float4 sceneColor = colorTexture.Sample(inUv);
 
   bool orthographic = pushData.right.w > 0.5;
   float nearPlane = pushData.eye.w;
   float farPlane = pushData.forward.w;
 
   // The uv matches Hydra's bottom-up image layout, so it maps directly onto NDC.
-  vec2 ndc = inUv * 2.0 - 1.0;
-  vec3 offset = pushData.right.xyz * ndc.x + pushData.up.xyz * ndc.y;
-  vec3 origin = orthographic ? pushData.eye.xyz + offset : pushData.eye.xyz;
-  vec3 direction = orthographic ? pushData.forward.xyz : pushData.forward.xyz + offset;
+  float2 ndc = inUv * 2.0 - 1.0;
+  float3 offset = pushData.right.xyz * ndc.x + pushData.up.xyz * ndc.y;
+  float3 origin = orthographic ? pushData.eye.xyz + offset : pushData.eye.xyz;
+  float3 direction = orthographic ? pushData.forward.xyz : pushData.forward.xyz + offset;
 
   // `direction` has a unit component along `forward`, so t is also the linear view depth of the hit.
   bool parallel = abs(direction.y) < 1e-7;
   float t = parallel ? -1.0 : -origin.y / direction.y;
-  vec2 p = origin.xz + direction.xz * max(t, 0.0);
+  float2 p = origin.xz + direction.xz * max(t, 0.0);
 
   // Derivatives must be evaluated in uniform control flow, before any masking.
-  vec2 deriv = fwidth(p);
+  float2 deriv = fwidth(p);
 
   if (pushData.misc.y < 0.5 || parallel || t <= 0.0) {
-    return;
+    return sceneColor;
   }
 
-  ivec2 depthSize = textureSize(depthTexture, 0);
-  ivec2 texel = clamp(ivec2(inUv * vec2(depthSize)), ivec2(0), depthSize - 1);
-  float sceneDepth = texelFetch(depthTexture, texel, 0).r;
+  uint depthWidth;
+  uint depthHeight;
+  depthTexture.GetDimensions(depthWidth, depthHeight);
+  int2 depthSize = int2(int(depthWidth), int(depthHeight));
+  int2 texel = clamp(int2(inUv * float2(depthSize)), int2(0), depthSize - 1);
+  float sceneDepth = depthTexture.Load(int3(texel, 0)).r;
   if (sceneDepth < 1.0 && t >= LinearViewDepth(sceneDepth, nearPlane, farPlane, orthographic)) {
-    return;
+    return sceneColor;
   }
 
   // Pick the grid level so a cell spans at least kMinPixelsPerCell pixels, and cross-fade between
@@ -108,22 +118,22 @@ void main()
   float cell0 = baseSpacing * pow(10.0, lodLevel);
 
   float level0 = GridCoverage(p, deriv, cell0) * kMinorAlpha * (1.0 - lodFade);
-  float level1 = GridCoverage(p, deriv, cell0 * 10.0) * mix(kMajorAlpha, kMinorAlpha, lodFade);
+  float level1 = GridCoverage(p, deriv, cell0 * 10.0) * lerp(kMajorAlpha, kMinorAlpha, lodFade);
   float level2 = GridCoverage(p, deriv, cell0 * 100.0) * kMajorAlpha * lodFade;
 
-  vec3 color = kMinorColor;
+  float3 color = kMinorColor;
   float alpha = level0;
-  color = mix(color, mix(kMajorColor, kMinorColor, lodFade), level1);
+  color = lerp(color, lerp(kMajorColor, kMinorColor, lodFade), level1);
   alpha = max(alpha, level1);
-  color = mix(color, kMajorColor, level2);
+  color = lerp(color, kMajorColor, level2);
   alpha = max(alpha, level2);
 
   // Axes lying in the ground plane: X runs along z = 0, Z along x = 0.
   float axisX = AxisCoverage(p.y, deriv.y) * kAxisAlpha;
   float axisZ = AxisCoverage(p.x, deriv.x) * kAxisAlpha;
-  color = mix(color, kAxisXColor, axisX);
+  color = lerp(color, kAxisXColor, axisX);
   alpha = max(alpha, axisX);
-  color = mix(color, kAxisZColor, axisZ);
+  color = lerp(color, kAxisZColor, axisZ);
   alpha = max(alpha, axisZ);
 
   // Fade toward the horizon, where the plane is seen at grazing angles.
@@ -131,5 +141,5 @@ void main()
   alpha *= smoothstep(0.0, 0.12, grazing);
   alpha *= clamp(pushData.misc.x, 0.0, 1.0);
 
-  outColor = vec4(mix(sceneColor.rgb, color, alpha), sceneColor.a);
+  return float4(lerp(sceneColor.rgb, color, alpha), sceneColor.a);
 }

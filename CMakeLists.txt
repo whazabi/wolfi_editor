@@ -65,47 +65,37 @@ if(NOT WOLFI_MSDFGEN_LIBS)
     message(FATAL_ERROR "Could not find usable imported msdfgen targets after find_package(msdfgen CONFIG REQUIRED).")
 endif()
 
-find_program(GLSLC_EXECUTABLE NAMES glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/Bin32")
-find_program(GLSLANG_VALIDATOR_EXECUTABLE NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/Bin32")
+find_program(SLANGC_EXECUTABLE NAMES slangc HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/Bin")
 
-if(NOT GLSLC_EXECUTABLE AND NOT GLSLANG_VALIDATOR_EXECUTABLE)
-    message(FATAL_ERROR "Neither glslc nor glslangValidator was found. Install the Vulkan SDK shader tools.")
+if(NOT SLANGC_EXECUTABLE)
+    message(FATAL_ERROR "slangc was not found. Install the Vulkan SDK (which ships slangc) or add slangc to PATH.")
 endif()
 
+# Each .slang file compiles to one SPIR-V module holding all of its entry points
+# (vertexMain and/or fragmentMain).
 set(WOLFI_SHADER_SOURCES
-    src/render/shaders/panel_rect.vert
-    src/render/shaders/panel_rect.frag
-    src/render/shaders/panel_text.vert
-    src/render/shaders/panel_text.frag
-    src/render/shaders/panel_image.vert
-    src/render/shaders/panel_image.frag
-    src/render/shaders/composite.vert
-    src/render/shaders/composite.frag
-    src/render/shaders/viewport_composite.frag
+    src/render/shaders/panel_rect.slang
+    src/render/shaders/panel_text.slang
+    src/render/shaders/panel_image.slang
+    src/render/shaders/composite.slang
+    src/render/shaders/viewport_composite.slang
 )
 
 set(WOLFI_SHADER_OUTPUTS)
 foreach(SHADER_SOURCE IN LISTS WOLFI_SHADER_SOURCES)
-    get_filename_component(SHADER_NAME "${SHADER_SOURCE}" NAME)
+    get_filename_component(SHADER_NAME "${SHADER_SOURCE}" NAME_WE)
     set(SHADER_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/${SHADER_NAME}.spv")
 
-    if(GLSLC_EXECUTABLE)
-        add_custom_command(
-            OUTPUT "${SHADER_OUTPUT}"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-            COMMAND "${GLSLC_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}" -o "${SHADER_OUTPUT}"
-            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}"
-            VERBATIM
-        )
-    else()
-        add_custom_command(
-            OUTPUT "${SHADER_OUTPUT}"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-            COMMAND "${GLSLANG_VALIDATOR_EXECUTABLE}" -V "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}" -o "${SHADER_OUTPUT}"
-            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}"
-            VERBATIM
-        )
-    endif()
+    add_custom_command(
+        OUTPUT "${SHADER_OUTPUT}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+        COMMAND "${SLANGC_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}"
+                -target spirv
+                -fvk-use-entrypoint-name
+                -o "${SHADER_OUTPUT}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_SOURCE}"
+        VERBATIM
+    )
 
     list(APPEND WOLFI_SHADER_OUTPUTS "${SHADER_OUTPUT}")
 endforeach()
