@@ -26,6 +26,27 @@ The job limit applies to both the editor build and vcpkg dependency builds durin
 
 ### Deploy (portable release package)
 
+On Windows x64, run these commands from PowerShell 7 with the MSVC x64 build
+tools, CMake, Ninja, vcpkg, and NSIS 3 installed. For a portable NSIS
+installation, add the directory containing `makensis.exe` to `PATH`.
+
+```powershell
+.\make.ps1 deploy                          # dist/wolfi-editor-<ver>-windows-x86_64.exe
+.\make.ps1 deploy -HdWolfi                 # bundle the latest wolfkano release (…-hdwolfi.exe)
+.\make.ps1 deploy -HdWolfi -HdWolfiTag v0.1
+.\make.ps1 deploy -Jobs 4 -DeployDistDir artifacts
+```
+
+Copy the EXE to any Windows x64 machine with a Vulkan-capable GPU driver and
+double-click it. It unpacks the editor and its runtime into a private temporary
+directory, starts the editor, and removes the temporary files on exit. Each
+launch gets its own directory. The deploy build uses Release and defaults to
+`build-deploy/windows-x64`. Override it with `-DeployBuildDir`. The first build
+compiles the vcpkg dependencies, including OpenUSD. Jobs default to the lesser
+of the logical CPU count and one job per 5 GiB of RAM, with a minimum of one.
+
+On Linux, use GNU Make.
+
 ```bash
 make deploy                 # dist/wolfi-editor-<ver>-linux-x86_64.AppImage
 make deploy HDWOLFI=1       # + HdWolfi from the latest wolfkano release (…-hdwolfi.AppImage)
@@ -53,9 +74,8 @@ FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./wolfi-e
 - `deploy/vcpkg-ports/shader-slang` swaps Slang's default prebuilt Linux binaries
   (glibc 2.34) for Slang's official glibc-2.28 build. Update its version and SHA512
   when the vcpkg baseline moves to a newer Slang.
-- `make deploy-native` runs the same CMake/CPack steps on the host (no container;
-  output only runs on systems with the host's glibc or newer). This is also the
-  entry point for Windows later (`x64-windows-deploy` triplet + CPack ZIP/installer).
+- `make deploy-native` runs the same CMake/CPack steps on the Linux host.
+  The output runs on systems with the host's glibc or newer.
 - HdWolfi is built from source at the release tag. Its vcpkg baseline is pinned to the
   editor's, and the build fails if its OpenUSD doesn't match the editor's.
 

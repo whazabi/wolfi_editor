@@ -9,7 +9,15 @@ param(
     [string]$Preset = "",
 
     [ValidateRange(1, 2147483647)]
-    [int]$Jobs
+    [int]$Jobs,
+
+    [string]$DeployBuildDir = "build-deploy/windows-x64",
+
+    [string]$DeployDistDir = "dist",
+
+    [switch]$HdWolfi,
+
+    [string]$HdWolfiTag = ""
 )
 
 if (-not $IsWindows) {
@@ -28,6 +36,7 @@ function Show-Help {
     Write-Host "  rebuild        - Clean and rebuild"
     Write-Host "  debug          - Build Debug configuration"
     Write-Host "  release        - Build Release configuration"
+    Write-Host "  deploy         - Build a portable Windows x64 EXE"
     Write-Host "  install        - Install the project"
     Write-Host "  run            - Build and run wolfi-editor"
     Write-Host "  info           - Print detected environment"
@@ -39,11 +48,19 @@ function Show-Help {
     Write-Host "  -Preset <name>"
     Write-Host "  -Jobs <number> (limits the build and vcpkg)"
     Write-Host ""
+    Write-Host "Deploy options (requires Ninja and NSIS 3)"
+    Write-Host "  -DeployBuildDir <dir> (default: build-deploy/windows-x64)"
+    Write-Host "  -DeployDistDir <dir>  (default: dist)"
+    Write-Host "  -HdWolfi             Bundle the latest wolfkano release"
+    Write-Host "  -HdWolfiTag <tag>     Pin the release used by -HdWolfi"
+    Write-Host ""
     Write-Host "Generator: Ninja (preferred) or Visual Studio Build Tools 2026 (fallback)"
     Write-Host ""
     Write-Host "Examples:"
     Write-Host "  .\make.ps1"
     Write-Host "  .\make.ps1 release"
+    Write-Host "  .\make.ps1 deploy"
+    Write-Host "  .\make.ps1 deploy -HdWolfi -HdWolfiTag v0.1"
     Write-Host "  .\make.ps1 run -Config Release"
 }
 
@@ -300,6 +317,151 @@ function Invoke-Build {
     }
 }
 
+function Get-DeployJobs {
+    if ($Jobs) {
+        return $Jobs
+    }
+
+    try {
+        $memory = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory
+        $memoryJobs = [int][Math]::Floor($memory / 5GB)
+        return [Math]::Max(1, [Math]::Min([Environment]::ProcessorCount, $memoryJobs))
+    } catch {
+        return 1
+    }
+}
+
+function Get-MakeNsisPath {
+    $command = Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($command) {
+        return $command.Source
+    }
+
+    foreach ($programFiles in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if ($programFiles) {
+            $candidate = Join-Path $programFiles "NSIS/makensis.exe"
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                return $candidate
+            }
+        }
+    }
+
+    throw "Windows deploy requires NSIS 3. Install it or add makensis.exe to PATH."
+}
+
+function Invoke-Deploy {
+    $ErrorActionPreference = "Stop"
+    if ($HdWolfiTag -and -not $HdWolfi) {
+        throw "-HdWolfiTag requires -HdWolfi."
+    }
+
+    $makeNsis = Get-MakeNsisPath
+    if (-not (Test-Ninja)) {
+        throw "Windows deploy requires Ninja on PATH."
+    }
+    if (-not (Initialize-VSEnvironment)) {
+        throw "Windows deploy requires the MSVC x64 build tools."
+    }
+    $toolchainFile = Get-VcpkgToolchainFile
+    if (-not $toolchainFile) {
+        throw "Windows deploy requires vcpkg. Set VCPKG_ROOT to its installation directory."
+    }
+
+    $buildPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DeployBuildDir)
+    $distPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DeployDistDir)
+    $deployJobs = Get-DeployJobs
+    $previousVcpkgConcurrency = $env:VCPKG_MAX_CONCURRENCY
+    $previousCmakeConcurrency = $env:CMAKE_BUILD_PARALLEL_LEVEL
+    $stage = $null
+    $temporaryExe = $null
+    $buildLock = $null
+    try {
+        $buildPath = [IO.Directory]::CreateDirectory($buildPath).FullName
+        $lockPath = Join-Path $buildPath "deploy.lock"
+        try {
+            $buildLock = [IO.File]::Open($lockPath, "OpenOrCreate", "Write", "None")
+        } catch [IO.IOException] {
+            throw "Could not lock '$buildPath'. Another deploy may be using it. Choose another -DeployBuildDir or retry when it finishes."
+        }
+        $cachePath = Join-Path $buildPath "CMakeCache.txt"
+        if (Test-Path -LiteralPath $cachePath) {
+            $cache = Get-Content -LiteralPath $cachePath -Raw
+            if ($cache -notmatch '(?m)^VCPKG_TARGET_TRIPLET:[^=]+=x64-windows-deploy\r?$') {
+                throw "Deploy build directory '$buildPath' contains a different CMake build. Choose another -DeployBuildDir."
+            }
+        }
+
+        $env:VCPKG_MAX_CONCURRENCY = "$deployJobs"
+        $env:CMAKE_BUILD_PARALLEL_LEVEL = "$deployJobs"
+        $bundleRenderer = if ($HdWolfi) { "ON" } else { "OFF" }
+        $tripletsPath = Join-Path $PSScriptRoot "deploy/triplets"
+        $cmakeArgs = @(
+            "-S", $PSScriptRoot, "-B", $buildPath, "-G", "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchainFile",
+            "-DVCPKG_OVERLAY_TRIPLETS=$tripletsPath",
+            "-DVCPKG_TARGET_TRIPLET=x64-windows-deploy",
+            "-DVCPKG_HOST_TRIPLET=x64-windows",
+            "-DVCPKG_MANIFEST_FEATURES=deploy",
+            "-DWOLFI_PORTABLE=ON",
+            "-DWOLFI_WITH_HDWOLFI=$bundleRenderer",
+            "-DWOLFI_HDWOLFI_TAG=$HdWolfiTag"
+        )
+        Write-Host "Configuring Windows deploy (HdWolfi: $bundleRenderer, jobs: $deployJobs)..." -ForegroundColor Green
+        & cmake @cmakeArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "Deploy configuration failed."
+        }
+
+        & cmake --build $buildPath --parallel $deployJobs --target wolfi-editor
+        if ($LASTEXITCODE -ne 0) {
+            throw "Deploy build failed."
+        }
+        if ($HdWolfi) {
+            & cmake --build $buildPath --parallel $deployJobs --target hdwolfi_external
+            if ($LASTEXITCODE -ne 0) {
+                throw "HdWolfi deploy build failed."
+            }
+        }
+
+        $buildPath = (Resolve-Path -LiteralPath $buildPath).ProviderPath
+        $stage = New-Item -ItemType Directory -Path (Join-Path $buildPath "stage-$([Guid]::NewGuid())")
+        & cmake --install $buildPath --config Release --prefix $stage.FullName
+        if ($LASTEXITCODE -ne 0) {
+            throw "Deploy staging failed."
+        }
+
+        $packageName = (Get-Content -LiteralPath (Join-Path $buildPath "portable-package-name.txt") -Raw).Trim()
+        $distPath = [IO.Directory]::CreateDirectory($distPath).FullName
+        $temporaryExe = Join-Path $distPath ".wolfi-$([Guid]::NewGuid()).exe"
+        $launcher = Join-Path $PSScriptRoot "deploy/windows/portable.nsi"
+        & $makeNsis /V2 /WX "/DPAYLOAD_DIR=$($stage.FullName)" "/DOUTPUT_FILE=$temporaryExe" $launcher
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $temporaryExe -PathType Leaf)) {
+            throw "NSIS packaging failed."
+        }
+
+        $packagePath = Join-Path $distPath "$packageName.exe"
+        [IO.File]::Move($temporaryExe, $packagePath, $true)
+        Write-Host "Portable Windows package: $packagePath" -ForegroundColor Green
+    } finally {
+        $env:VCPKG_MAX_CONCURRENCY = $previousVcpkgConcurrency
+        $env:CMAKE_BUILD_PARALLEL_LEVEL = $previousCmakeConcurrency
+        if ($buildLock) {
+            $buildLock.Dispose()
+        }
+        if ($temporaryExe -and (Test-Path -LiteralPath $temporaryExe -PathType Leaf)) {
+            Remove-Item -LiteralPath $temporaryExe -Force
+        }
+        if ($stage -and (Test-Path -LiteralPath $stage.FullName -PathType Container)) {
+            $stagePath = (Resolve-Path -LiteralPath $stage.FullName).ProviderPath
+            if ((Split-Path -Parent $stagePath) -eq $buildPath) {
+                Remove-Item -LiteralPath $stagePath -Recurse -Force
+            }
+        }
+    }
+}
+
 function Invoke-Clean {
     Write-Host "Cleaning build directory '$BuildDir'..." -ForegroundColor Yellow
     if (Test-Path $BuildDir) {
@@ -367,6 +529,13 @@ try {
         "rebuild" { Invoke-Rebuild }
         "debug" { $Config = "Debug"; Invoke-Build }
         "release" { $Config = "Release"; Invoke-Build }
+        "deploy" {
+            if ($Preset -or $PSBoundParameters.ContainsKey("BuildDir") -or
+                ($PSBoundParameters.ContainsKey("Config") -and $Config -ne "Release")) {
+                throw "Deploy uses Release in its own build directory. Use -DeployBuildDir to override it."
+            }
+            Invoke-Deploy
+        }
         "install" { Invoke-Install }
         "run" { Invoke-Run }
         "info" { Show-Info }

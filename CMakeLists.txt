@@ -253,7 +253,8 @@ target_link_libraries(wolfi-editor PRIVATE
     ${PXR_LIBRARIES}
 )
 
-if(WIN32 OR (UNIX AND NOT APPLE))
+if((UNIX AND NOT APPLE) OR (WIN32 AND NOT WOLFI_PORTABLE AND
+    (EXISTS "${pxr_DIR}/../../lib/usd" OR EXISTS "${pxr_DIR}/../../debug/lib/usd")))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
@@ -262,7 +263,8 @@ if(WIN32 OR (UNIX AND NOT APPLE))
     )
 endif()
 
-if((WIN32 OR (UNIX AND NOT APPLE)) AND (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
+if(((WIN32 AND NOT WOLFI_PORTABLE) OR (UNIX AND NOT APPLE)) AND
+    (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>plugin/usd"
@@ -294,7 +296,8 @@ endif()
 
 # USD bin/ only exists on some platforms/configurations (e.g. Windows).
 # Skip the copy when the directory is absent to avoid a post-build error.
-if(EXISTS "${pxr_DIR}/../../bin" OR EXISTS "${pxr_DIR}/../../debug/bin")
+if(NOT (WIN32 AND WOLFI_PORTABLE) AND
+    (EXISTS "${pxr_DIR}/../../bin" OR EXISTS "${pxr_DIR}/../../debug/bin"))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>bin"

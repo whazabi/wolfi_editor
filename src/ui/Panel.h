@@ -10,10 +10,6 @@
 
 #include <pxr/usd/usd/stage.h>
 
-#if defined(DrawText)
-#  undef DrawText
-#endif
-
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -22,6 +18,10 @@
 #include <vector>
 
 #include <vulkan/vulkan.h>
+
+#if defined(DrawText)
+#  undef DrawText
+#endif
 
 namespace wolfi::render {
 class VulkanDevice;
