@@ -440,7 +440,7 @@ ImageHandle VulkanDevice::AcquireImage(const std::filesystem::path& path, uint32
   image.height = data->height;
   try {
     _UploadRgbaImage(data->width, data->height, data->rgba.data(), image.image, image.allocation, image.imageView);
-    image.descriptorSet = AllocateSampledImageDescriptorSet();
+    image.descriptorSet = _AllocateSampledImageDescriptorSet();
   }
   catch (const std::exception& error) {
     logging::Logger::Error(std::string("[image] Failed to upload ") + path.string() + ": " + error.what());
@@ -453,7 +453,7 @@ ImageHandle VulkanDevice::AcquireImage(const std::filesystem::path& path, uint32
     _imageLookup.emplace(std::move(key), kInvalidImage);
     return kInvalidImage;
   }
-  UpdateSampledImageDescriptor(image.descriptorSet, image.imageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  _UpdateSampledImageDescriptor(image.descriptorSet, image.imageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
   _images.push_back(image);
   const auto handle = static_cast<ImageHandle>(_images.size());
@@ -489,7 +489,7 @@ void VulkanDevice::_RestoreHydraLayouts()
   _borrowedTextures.clear();
 }
 
-VkDescriptorSet VulkanDevice::AllocateSampledImageDescriptorSet() const
+VkDescriptorSet VulkanDevice::_AllocateSampledImageDescriptorSet() const
 {
   VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
   VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -508,9 +508,9 @@ void VulkanDevice::FreeDescriptorSet(VkDescriptorSet descriptorSet) const
   }
 }
 
-void VulkanDevice::UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
-                                                VkImageView imageView,
-                                                VkImageLayout imageLayout) const
+void VulkanDevice::_UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
+                                                 VkImageView imageView,
+                                                 VkImageLayout imageLayout) const
 {
   VkDescriptorImageInfo imageInfo{};
   imageInfo.sampler = _linearSampler;
@@ -524,34 +524,6 @@ void VulkanDevice::UpdateSampledImageDescriptor(VkDescriptorSet descriptorSet,
   write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   write.pImageInfo = &imageInfo;
   vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
-}
-
-void VulkanDevice::RecordBlitImage(VkCommandBuffer commandBuffer,
-                                   VkDescriptorSet descriptorSet,
-                                   float width,
-                                   float height) const
-{
-  if (descriptorSet == VK_NULL_HANDLE || width <= 0.0f || height <= 0.0f) {
-    return;
-  }
-
-  vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _blitPipeline);
-  vkCmdBindDescriptorSets(
-      commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _blitPipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
-
-  BlitPushConstants pushConstants{};
-  pushConstants.rect[2] = width;
-  pushConstants.rect[3] = height;
-  pushConstants.targetSize[0] = width;
-  pushConstants.targetSize[1] = height;
-
-  vkCmdPushConstants(commandBuffer,
-                     _blitPipelineLayout,
-                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                     0,
-                     static_cast<uint32_t>(sizeof(BlitPushConstants)),
-                     &pushConstants);
-  vkCmdDraw(commandBuffer, 6, 1, 0, 0);
 }
 
 VkDescriptorSet VulkanDevice::AllocateViewportDescriptorSet() const
@@ -633,11 +605,9 @@ CameraRayFrame BuildCameraRayFrame(const pxr::GfMatrix4d& viewMatrix, const pxr:
 
 void VulkanDevice::RecordViewportComposite(VkCommandBuffer commandBuffer,
                                            VkDescriptorSet descriptorSet,
-                                           float width,
-                                           float height,
-                                           const ViewportGridParams& grid) const
+                                           const ViewportCompositeParams& params) const
 {
-  if (descriptorSet == VK_NULL_HANDLE || width <= 0.0f || height <= 0.0f) {
+  if (descriptorSet == VK_NULL_HANDLE) {
     return;
   }
 
@@ -646,11 +616,7 @@ void VulkanDevice::RecordViewportComposite(VkCommandBuffer commandBuffer,
       commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _viewportPipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
 
   ViewportCompositePushConstants pushConstants{};
-  pushConstants.rect[2] = width;
-  pushConstants.rect[3] = height;
-  pushConstants.targetSize[0] = width;
-  pushConstants.targetSize[1] = height;
-  const CameraRayFrame& camera = grid.camera;
+  const CameraRayFrame& camera = params.camera;
   std::copy(std::begin(camera.eye), std::end(camera.eye), std::begin(pushConstants.eye));
   std::copy(std::begin(camera.forward), std::end(camera.forward), std::begin(pushConstants.forward));
   std::copy(std::begin(camera.right), std::end(camera.right), std::begin(pushConstants.right));
@@ -658,9 +624,15 @@ void VulkanDevice::RecordViewportComposite(VkCommandBuffer commandBuffer,
   pushConstants.eye[3] = camera.nearPlane;
   pushConstants.forward[3] = camera.farPlane;
   pushConstants.right[3] = camera.orthographic ? 1.0f : 0.0f;
-  pushConstants.up[3] = grid.spacing;
-  pushConstants.misc[0] = grid.opacity;
-  pushConstants.misc[1] = grid.enabled ? 1.0f : 0.0f;
+  pushConstants.up[3] = params.gridSpacing;
+  pushConstants.misc[0] = params.gridOpacity;
+  pushConstants.misc[1] = params.gridEnabled && params.depthValid ? 1.0f : 0.0f;
+  pushConstants.misc[2] = params.depthValid ? 1.0f : 0.0f;
+  pushConstants.misc[3] = params.pixelScale;
+  std::copy(std::begin(params.gizmoCenter), std::end(params.gizmoCenter), std::begin(pushConstants.gizmo));
+  pushConstants.gizmo[3] = params.gizmoSize;
+  pushConstants.gizmoState[0] = static_cast<float>(params.gizmoMode);
+  pushConstants.gizmoState[1] = static_cast<float>(params.gizmoHighlightedAxis);
 
   vkCmdPushConstants(commandBuffer,
                      _viewportPipelineLayout,
@@ -668,7 +640,8 @@ void VulkanDevice::RecordViewportComposite(VkCommandBuffer commandBuffer,
                      0,
                      static_cast<uint32_t>(sizeof(ViewportCompositePushConstants)),
                      &pushConstants);
-  vkCmdDraw(commandBuffer, 6, 1, 0, 0);
+  // A single triangle covering the viewport (see vertexMain in viewport_composite.slang).
+  vkCmdDraw(commandBuffer, 3, 1, 0, 0);
 }
 
 void VulkanDevice::_CreateHgi()
@@ -977,7 +950,6 @@ void VulkanDevice::_CreatePipelines()
 
   createLayout(_rectPipelineLayout, VK_NULL_HANDLE, sizeof(RectPushConstants));
   createLayout(_textPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(TextPushConstants));
-  createLayout(_blitPipelineLayout, _sampledImageDescriptorSetLayout, sizeof(BlitPushConstants));
   createLayout(_imagePipelineLayout, _sampledImageDescriptorSetLayout, sizeof(ImagePushConstants));
   createLayout(_viewportPipelineLayout, _viewportDescriptorSetLayout, sizeof(ViewportCompositePushConstants));
 
@@ -1071,11 +1043,7 @@ void VulkanDevice::_CreatePipelines()
                  _shaderDirectory / "panel_image.spv",
                  _imagePipelineLayout,
                  _imagePipeline);
-  createPipeline(_shaderDirectory / "composite.spv",
-                 _shaderDirectory / "composite.spv",
-                 _blitPipelineLayout,
-                 _blitPipeline);
-  createPipeline(_shaderDirectory / "composite.spv",
+  createPipeline(_shaderDirectory / "viewport_composite.spv",
                  _shaderDirectory / "viewport_composite.spv",
                  _viewportPipelineLayout,
                  _viewportPipeline);
@@ -1099,10 +1067,6 @@ void VulkanDevice::_DestroyPipelines()
     vkDestroyPipelineLayout(_device, _imagePipelineLayout, nullptr);
     _imagePipelineLayout = VK_NULL_HANDLE;
   }
-  if (_blitPipeline != VK_NULL_HANDLE) {
-    vkDestroyPipeline(_device, _blitPipeline, nullptr);
-    _blitPipeline = VK_NULL_HANDLE;
-  }
   if (_textPipeline != VK_NULL_HANDLE) {
     vkDestroyPipeline(_device, _textPipeline, nullptr);
     _textPipeline = VK_NULL_HANDLE;
@@ -1110,10 +1074,6 @@ void VulkanDevice::_DestroyPipelines()
   if (_rectPipeline != VK_NULL_HANDLE) {
     vkDestroyPipeline(_device, _rectPipeline, nullptr);
     _rectPipeline = VK_NULL_HANDLE;
-  }
-  if (_blitPipelineLayout != VK_NULL_HANDLE) {
-    vkDestroyPipelineLayout(_device, _blitPipelineLayout, nullptr);
-    _blitPipelineLayout = VK_NULL_HANDLE;
   }
   if (_textPipelineLayout != VK_NULL_HANDLE) {
     vkDestroyPipelineLayout(_device, _textPipelineLayout, nullptr);

@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -54,7 +55,10 @@ constexpr double kOrbitSensitivity = 0.006;
 constexpr double kPanSensitivity = 0.0025;
 constexpr double kZoomBase = 0.88;
 constexpr double kSelectionDragThreshold = 4.0;
+// How far (in UI points) from a gizmo handle the cursor still picks it.
 constexpr double kGizmoHitThreshold = 12.0;
+// Smallest on-screen axis length / ring radius of the transform gizmo, in UI points.
+constexpr double kGizmoMinimumScreenSize = 60.0;
 constexpr double kViewportGuideSize = 500.0;
 // Finest ground grid cell size in world units; coarser powers of ten take over as the view zooms out.
 constexpr double kViewportGridSpacing = 1.0;
@@ -155,30 +159,216 @@ pxr::GfVec3d AxisVector(wolfi::ui::TransformAxis axis)
   }
 }
 
-wolfi::hydra::WolfiHydraTransformGizmoMode ToHydraGizmoMode(wolfi::ui::ViewportTool tool)
+wolfi::render::ViewportGizmoMode ToGizmoMode(wolfi::ui::ViewportTool tool)
 {
   switch (tool) {
     case wolfi::ui::ViewportTool::Move:
-      return wolfi::hydra::WolfiHydraTransformGizmoMode::Move;
+      return wolfi::render::ViewportGizmoMode::Move;
     case wolfi::ui::ViewportTool::Rotate:
-      return wolfi::hydra::WolfiHydraTransformGizmoMode::Rotate;
+      return wolfi::render::ViewportGizmoMode::Rotate;
     case wolfi::ui::ViewportTool::Scale:
-      return wolfi::hydra::WolfiHydraTransformGizmoMode::Scale;
+      return wolfi::render::ViewportGizmoMode::Scale;
     default:
-      return wolfi::hydra::WolfiHydraTransformGizmoMode::None;
+      return wolfi::render::ViewportGizmoMode::None;
   }
 }
 
-double DistanceToSegment2d(const pxr::GfVec3d& p, const pxr::GfVec3d& a, const pxr::GfVec3d& b)
+// Index of an axis in the gizmo shader (0..2 for X..Z), or -1 when the axis has no handle of its own.
+int GizmoAxisIndex(wolfi::ui::TransformAxis axis)
 {
-  const pxr::GfVec3d ab = b - a;
-  const double len2 = ab[0] * ab[0] + ab[1] * ab[1];
-  if (len2 < 1e-8) {
-    return (p - a).GetLength();
+  switch (axis) {
+    case wolfi::ui::TransformAxis::X:
+      return 0;
+    case wolfi::ui::TransformAxis::Y:
+      return 1;
+    case wolfi::ui::TransformAxis::Z:
+      return 2;
+    default:
+      return -1;
   }
-  const double t = std::clamp(((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / len2, 0.0, 1.0);
-  const pxr::GfVec3d closest(a[0] + ab[0] * t, a[1] + ab[1] * t, 0.0);
-  return (p - closest).GetLength();
+}
+
+// Gizmo axis length / ring radius for a selection with world bounds `range`: its largest half-extent plus a
+// margin, so the arrowheads and scale boxes sit just outside a box-like selection's faces and the rings hug
+// a round one. A selection without extent (an empty Xform, a single point) falls back to a small fraction
+// of the scene.
+double GizmoSizeForRange(const pxr::GfRange3d& range, double sceneSize)
+{
+  constexpr double kExtentMargin = 1.25;
+  constexpr double kFallbackSceneFraction = 0.05;
+  const pxr::GfVec3d size = range.IsEmpty() ? pxr::GfVec3d(0.0) : range.GetSize();
+  const double halfExtent = std::max({size[0], size[1], size[2]}) * 0.5;
+  return halfExtent > 1e-9 ? halfExtent * kExtentMargin : std::max(sceneSize * kFallbackSceneFraction, 1e-3);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Transform gizmo distance math: a double-precision mirror of the "Transform gizmo" section of
+// viewport_composite.slang, which draws the shapes these functions pick. Keep the two in step, constants
+// included. Sizes are in UI points; distances are in pixels.
+// ---------------------------------------------------------------------------------------------------------
+
+constexpr double kGizmoLineHalfWidth = 1.5;  // kGizmoLineWidth / 2 in the shader
+constexpr double kGizmoArrowHalfWidth = 5.0;
+constexpr double kGizmoScaleBoxHalfSize = 5.0;
+constexpr double kGizmoArrowLength = 0.18;
+
+// The camera ray through one pixel, built like the shader's (see render::BuildCameraRayFrame).
+struct GizmoRay {
+  pxr::GfVec3d eye;        // world-space camera position; everything below is relative to it
+  pxr::GfVec3d origin;     // ray origin
+  pxr::GfVec3d direction;  // unit component along the view direction, so a ray parameter is a view depth
+  pxr::GfVec3d screenRight;
+  pxr::GfVec3d screenUp;
+  double pixelSize = 0.0;  // world size of one pixel per unit of depth (perspective) or absolute (ortho)
+  bool orthographic = false;
+};
+
+// `ndcX` / `ndcY` are camera NDC (+y up); `widthPixels` is the viewport width.
+GizmoRay BuildGizmoRay(const pxr::GfMatrix4d& viewMatrix,
+                       const pxr::GfMatrix4d& projectionMatrix,
+                       double ndcX,
+                       double ndcY,
+                       double widthPixels)
+{
+  // Gf uses row vectors: the rows of the inverse view matrix are the camera's world-space basis and origin.
+  const pxr::GfMatrix4d cameraToWorld = viewMatrix.GetInverse();
+  const pxr::GfVec3d right =
+      pxr::GfVec3d(cameraToWorld[0][0], cameraToWorld[0][1], cameraToWorld[0][2]).GetNormalized();
+  const pxr::GfVec3d up = pxr::GfVec3d(cameraToWorld[1][0], cameraToWorld[1][1], cameraToWorld[1][2]).GetNormalized();
+  const pxr::GfVec3d forward =
+      -pxr::GfVec3d(cameraToWorld[2][0], cameraToWorld[2][1], cameraToWorld[2][2]).GetNormalized();
+  const pxr::GfVec3d scaledRight = right / projectionMatrix[0][0];
+  const pxr::GfVec3d scaledUp = up / projectionMatrix[1][1];
+  const pxr::GfVec3d offset = scaledRight * ndcX + scaledUp * ndcY;
+
+  GizmoRay ray;
+  ray.eye = pxr::GfVec3d(cameraToWorld[3][0], cameraToWorld[3][1], cameraToWorld[3][2]);
+  ray.orthographic = std::abs(projectionMatrix[3][3]) > 0.5;
+  ray.origin = ray.orthographic ? offset : pxr::GfVec3d(0.0);
+  ray.direction = ray.orthographic ? forward : forward + offset;
+  ray.screenRight = right;
+  ray.screenUp = up;
+  ray.pixelSize = scaledRight.GetLength() * 2.0 / std::max(widthPixels, 1.0);
+  return ray;
+}
+
+double WorldPerPixel(const GizmoRay& ray, double depth)
+{
+  return ray.orthographic ? ray.pixelSize : ray.pixelSize * std::max(depth, 1e-6);
+}
+
+// Ray parameter (clamped to the front of the camera) of the point on the ray closest to `point`.
+double ClosestRayParameter(const GizmoRay& ray, const pxr::GfVec3d& point)
+{
+  return std::max(((point - ray.origin) * ray.direction) / (ray.direction * ray.direction), 0.0);
+}
+
+struct RaySegmentResult {
+  double pixelDistance = 0.0;
+  double segmentParameter = 0.0;  // [0, 1] along the segment
+};
+
+RaySegmentResult RaySegmentDistance(const GizmoRay& ray, const pxr::GfVec3d& a, const pxr::GfVec3d& b)
+{
+  const pxr::GfVec3d& d1 = ray.direction;
+  const pxr::GfVec3d d2 = b - a;
+  const pxr::GfVec3d r = ray.origin - a;
+  const double a11 = d1 * d1;
+  const double b12 = d1 * d2;
+  const double e = std::max(d2 * d2, 1e-20);
+  const double c = d1 * r;
+  const double f = d2 * r;
+  const double denom = a11 * e - b12 * b12;
+
+  // Closest points of the infinite lines, then clamp onto the segment and the front of the ray.
+  double s = denom > 1e-12 * a11 * e ? (b12 * f - c * e) / denom : 0.0;
+  double u = std::clamp((f + s * b12) / e, 0.0, 1.0);
+  s = std::max((u * b12 - c) / a11, 0.0);
+  u = std::clamp((f + s * b12) / e, 0.0, 1.0);
+
+  const double distanceWorld = (ray.origin + d1 * s - (a + d2 * u)).GetLength();
+  return {distanceWorld / WorldPerPixel(ray, s), u};
+}
+
+// Distance from the pixel to a move / scale handle, measured like a distance to a plain axis line: the
+// arrowhead and the scale box count from their edges, so they pick as generously as they are drawn.
+double AxisHandleDistance(const GizmoRay& ray,
+                          const pxr::GfVec3d& center,
+                          const pxr::GfVec3d& axis,
+                          double size,
+                          bool scaleHandle,
+                          double scale)
+{
+  const pxr::GfVec3d tip = center + axis * size;
+  const RaySegmentResult shaft = RaySegmentDistance(ray, center, tip);
+  const double lineHalfWidth = kGizmoLineHalfWidth * scale;
+
+  double distance = shaft.pixelDistance;
+  if (!scaleHandle && shaft.segmentParameter > 1.0 - kGizmoArrowLength) {
+    const double head = (shaft.segmentParameter - (1.0 - kGizmoArrowLength)) / kGizmoArrowLength;
+    distance -= std::max(kGizmoArrowHalfWidth * scale * (1.0 - head) - lineHalfWidth, 0.0);
+  }
+
+  if (scaleHandle) {
+    // Square handle facing the camera: Chebyshev distance in the camera's screen axes.
+    const double s = ClosestRayParameter(ray, tip);
+    const pxr::GfVec3d delta = tip - (ray.origin + ray.direction * s);
+    const double boxDistance =
+        std::max(std::abs(delta * ray.screenRight), std::abs(delta * ray.screenUp)) / WorldPerPixel(ray, s);
+    distance = std::min(distance, boxDistance - (kGizmoScaleBoxHalfSize * scale - lineHalfWidth));
+  }
+  return distance;
+}
+
+// Pixel distance for one candidate ray parameter, refined into a ray/ring point pair.
+double RingCandidateDistance(const GizmoRay& ray,
+                             const pxr::GfVec3d& center,
+                             const pxr::GfVec3d& axis,
+                             const pxr::GfVec3d& fallback,
+                             double radius,
+                             double s)
+{
+  pxr::GfVec3d radial = ray.origin + ray.direction * std::max(s, 0.0) - center;
+  radial -= axis * (radial * axis);
+  const double radialLength = radial.GetLength();
+  radial = radialLength > 1e-12 * radius ? radial / radialLength : fallback;
+
+  const pxr::GfVec3d ringPoint = center + radial * radius;
+  const double depth = ClosestRayParameter(ray, ringPoint);
+  return (ray.origin + ray.direction * depth - ringPoint).GetLength() / WorldPerPixel(ray, depth);
+}
+
+// Distance from the pixel to a rotation ring, from the same candidates as the shader's RotationRing.
+double RingDistance(
+    const GizmoRay& ray, const pxr::GfVec3d& center, const pxr::GfVec3d& axis, int axisIndex, double radius)
+{
+  const pxr::GfVec3d fallback = axisIndex == 0 ? pxr::GfVec3d(0.0, 1.0, 0.0) : pxr::GfVec3d(1.0, 0.0, 0.0);
+  double distance = std::numeric_limits<double>::max();
+
+  const double facing = ray.direction * axis;
+  if (std::abs(facing) > 1e-6 * ray.direction.GetLength()) {
+    const double s = ((center - ray.origin) * axis) / facing;
+    distance = std::min(distance, RingCandidateDistance(ray, center, axis, fallback, radius, s));
+  }
+
+  // In-plane parts of the ray, relative to the center: a + b * s.
+  pxr::GfVec3d a = ray.origin - center;
+  a -= axis * (a * axis);
+  const pxr::GfVec3d b = ray.direction - axis * facing;
+  const double bb = b * b;
+  if (bb > 1e-12 * (ray.direction * ray.direction)) {
+    const double ab = a * b;
+    const double discriminant = ab * ab - bb * (a * a - radius * radius);
+    if (discriminant >= 0.0) {
+      const double root = std::sqrt(discriminant);
+      distance = std::min(distance, RingCandidateDistance(ray, center, axis, fallback, radius, (-ab - root) / bb));
+      distance = std::min(distance, RingCandidateDistance(ray, center, axis, fallback, radius, (-ab + root) / bb));
+    }
+    else {
+      distance = std::min(distance, RingCandidateDistance(ray, center, axis, fallback, radius, -ab / bb));
+    }
+  }
+  return distance;
 }
 
 }  // namespace
@@ -325,7 +515,7 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   hydra::WolfiHydraRenderParams params;
   params.clearColor = ViewportClearColor();
   // Hydra renders into a linear color AOV; convert it to sRGB for display. The swapchain is a UNORM
-  // format (no hardware sRGB encoding) and the composite blit samples the AOV unchanged.
+  // format (no hardware sRGB encoding) and the composite pass samples the AOV unchanged.
   params.colorCorrectionMode = pxr::HdxColorCorrectionTokens->sRGB;
   params.showGuides = true;
   params.highlight = !scene::GetStageSelectedPrimPaths(_stage).empty();
@@ -336,29 +526,24 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   _hydraEngine->Render(_stage->GetPseudoRoot(), params);
   const pxr::HgiTextureHandle texture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->color);
   const VkImageView color = device.PrepareHydraTexture(texture);
-  _gridCompositeReady = false;
+  _compositeReady = false;
   if (color != VK_NULL_HANDLE) {
-    if (_hydraDescriptorSet == VK_NULL_HANDLE) {
-      _hydraDescriptorSet = device.AllocateSampledImageDescriptorSet();
-    }
-    device.UpdateSampledImageDescriptor(_hydraDescriptorSet, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-    // The ground grid is drawn in the composite pass and needs Hydra's depth for occlusion.
+    // The grid and the gizmo are drawn in the composite pass and use Hydra's depth for occlusion. Without
+    // a depth AOV the color view fills the depth binding and the shader ignores it.
     const pxr::HgiTextureHandle depthTexture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->depth);
     const VkImageView depth = device.PrepareHydraTexture(depthTexture);
-    if (depth != VK_NULL_HANDLE) {
-      if (_viewportDescriptorSet == VK_NULL_HANDLE) {
-        _viewportDescriptorSet = device.AllocateViewportDescriptorSet();
-      }
-      device.UpdateViewportDescriptor(_viewportDescriptorSet, color, depth);
-      _gridViewMatrix = _viewMatrix;
-      _gridProjectionMatrix = _projectionMatrix;
-      _gridCompositeReady = true;
-    }
-    else if (!_loggedMissingDepthAov) {
+    _compositeDepthValid = depth != VK_NULL_HANDLE;
+    if (!_compositeDepthValid && !_loggedMissingDepthAov) {
       wolfi::logging::Logger::Warning("Viewport: renderer provides no depth AOV; ground grid disabled");
       _loggedMissingDepthAov = true;
     }
+    if (_viewportDescriptorSet == VK_NULL_HANDLE) {
+      _viewportDescriptorSet = device.AllocateViewportDescriptorSet();
+    }
+    device.UpdateViewportDescriptor(_viewportDescriptorSet, color, _compositeDepthValid ? depth : color);
+    _compositeViewMatrix = _viewMatrix;
+    _compositeProjectionMatrix = _projectionMatrix;
+    _compositeReady = true;
   }
   else {
     _ClearHydraOutput(&device);
@@ -372,22 +557,30 @@ void Viewport::RenderContent(render::VulkanDevice& device)
 
 void Viewport::RecordRenderCommands(render::VulkanDevice& device)
 {
-  if (_hydraDescriptorSet != VK_NULL_HANDLE) {
+  if (_compositeReady && _viewportDescriptorSet != VK_NULL_HANDLE) {
     const VkViewport viewport = GetViewport();
     const VkRect2D scissor = GetScissor();
     vkCmdSetViewport(GetCommandBuffer(), 0, 1, &viewport);
     vkCmdSetScissor(GetCommandBuffer(), 0, 1, &scissor);
-    const float width = static_cast<float>(std::max(_bounds.extent.width, 1u));
-    const float height = static_cast<float>(std::max(_bounds.extent.height, 1u));
-    if (_gridCompositeReady && _viewportDescriptorSet != VK_NULL_HANDLE) {
-      render::ViewportGridParams grid;
-      grid.camera = render::BuildCameraRayFrame(_gridViewMatrix, _gridProjectionMatrix);
-      grid.spacing = static_cast<float>(kViewportGridSpacing);
-      device.RecordViewportComposite(GetCommandBuffer(), _viewportDescriptorSet, width, height, grid);
+
+    render::ViewportCompositeParams params;
+    params.camera = render::BuildCameraRayFrame(_compositeViewMatrix, _compositeProjectionMatrix);
+    params.depthValid = _compositeDepthValid;
+    params.pixelScale = std::max(GetContentScale(), 1.0f);
+    params.gridSpacing = static_cast<float>(kViewportGridSpacing);
+    if (_transformGizmoVisible && _transformGizmoSize > 0.0) {
+      // Camera-relative in double precision, so the shader keeps precision far from the origin.
+      const pxr::GfVec3d eye = _compositeViewMatrix.GetInverse().ExtractTranslation();
+      const pxr::GfVec3d center = _transformPivot - eye;
+      for (int i = 0; i < 3; ++i) {
+        params.gizmoCenter[i] = static_cast<float>(center[i]);
+      }
+      params.gizmoSize = static_cast<float>(_transformGizmoSize);
+      params.gizmoMode = ToGizmoMode(_activeTool);
+      params.gizmoHighlightedAxis =
+          GizmoAxisIndex(_transformDragActive ? _activeTransformAxis : _hoveredTransformAxis);
     }
-    else {
-      device.RecordBlitImage(GetCommandBuffer(), _hydraDescriptorSet, width, height);
-    }
+    device.RecordViewportComposite(GetCommandBuffer(), _viewportDescriptorSet, params);
   }
 
   Panel::RecordRenderCommands(device);
@@ -399,10 +592,9 @@ void Viewport::Draw()
   const float height = GetContentHeight();
   const float border = 2.0f;
 
-  if (_hydraDescriptorSet == VK_NULL_HANDLE) {
+  if (!_compositeReady) {
     Panel::Draw(0.0f, 0.0f, width, height, render::Color{0.11f, 0.12f, 0.15f, 1.0f});
   }
-  _DrawTransformGizmoOverlay();
 
   Panel::Draw(0.0f, 0.0f, width, border, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
   Panel::Draw(0.0f, 0.0f, border, height, render::Color{0.28f, 0.33f, 0.42f, 1.0f});
@@ -919,78 +1111,32 @@ void Viewport::_ResetCameraToStage()
 
 TransformAxis Viewport::_PickTransformAxis(double x, double y) const
 {
-  if (_activeTool == ViewportTool::Select || _transformGizmoSize <= 0.0) {
+  // The gizmo as last drawn (see _UpdateTransformGizmo and RecordRenderCommands).
+  if (_activeTool == ViewportTool::Select || !_transformGizmoVisible || _transformGizmoSize <= 0.0) {
     return TransformAxis::None;
   }
 
-  const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
-  if (selectedPaths.empty()) {
-    return TransformAxis::None;
-  }
+  const double width = static_cast<double>(std::max(_bounds.extent.width, 1u));
+  const double height = static_cast<double>(std::max(_bounds.extent.height, 1u));
+  const double ndcX = ((x - static_cast<double>(_bounds.offset.x)) / width) * 2.0 - 1.0;
+  const double ndcY = 1.0 - ((y - static_cast<double>(_bounds.offset.y)) / height) * 2.0;
+  const GizmoRay ray = BuildGizmoRay(_viewMatrix, _projectionMatrix, ndcX, ndcY, width);
+  const pxr::GfVec3d center = _transformPivot - ray.eye;
+  const double scale = std::max(static_cast<double>(GetContentScale()), 1.0);
 
-  const pxr::GfVec3d cursor(x, y, 0.0);
-  double bestDistance = kGizmoHitThreshold;
+  constexpr std::array<TransformAxis, 3> kAxes = {TransformAxis::X, TransformAxis::Y, TransformAxis::Z};
+  double bestDistance = kGizmoHitThreshold * scale;
   TransformAxis bestAxis = TransformAxis::None;
-
-  auto considerSegment = [&](TransformAxis axis, const pxr::GfVec3d& a, const pxr::GfVec3d& b) {
-    pxr::GfVec3d screenA;
-    pxr::GfVec3d screenB;
-    if (!_ProjectWorldToScreen(a, &screenA) || !_ProjectWorldToScreen(b, &screenB)) {
-      return;
-    }
-    const double distance = DistanceToSegment2d(cursor, screenA, screenB);
+  for (int i = 0; i < 3; ++i) {
+    const pxr::GfVec3d axis = AxisVector(kAxes[i]);
+    const double distance =
+        _activeTool == ViewportTool::Rotate ?
+            RingDistance(ray, center, axis, i, _transformGizmoSize) :
+            AxisHandleDistance(ray, center, axis, _transformGizmoSize, _activeTool == ViewportTool::Scale, scale);
     if (distance < bestDistance) {
       bestDistance = distance;
-      bestAxis = axis;
+      bestAxis = kAxes[i];
     }
-  };
-
-  if (_activeTool == ViewportTool::Move || _activeTool == ViewportTool::Scale) {
-    considerSegment(TransformAxis::X, _transformPivot, _transformPivot + pxr::GfVec3d(_transformGizmoSize, 0.0, 0.0));
-    considerSegment(TransformAxis::Y, _transformPivot, _transformPivot + pxr::GfVec3d(0.0, _transformGizmoSize, 0.0));
-    considerSegment(TransformAxis::Z, _transformPivot, _transformPivot + pxr::GfVec3d(0.0, 0.0, _transformGizmoSize));
-    return bestAxis;
-  }
-
-  constexpr int kSegments = 72;
-  auto considerRing = [&](TransformAxis axis, int ringAxis) {
-    pxr::GfVec3d prev;
-    bool hasPrev = false;
-    for (int i = 0; i <= kSegments; ++i) {
-      const double t = static_cast<double>(i) / static_cast<double>(kSegments) * kPi * 2.0;
-      const double c = std::cos(t) * _transformGizmoSize;
-      const double s = std::sin(t) * _transformGizmoSize;
-      pxr::GfVec3d point = _transformPivot;
-      if (ringAxis == 0) {
-        point += pxr::GfVec3d(0.0, c, s);
-      }
-      else if (ringAxis == 1) {
-        point += pxr::GfVec3d(c, 0.0, s);
-      }
-      else {
-        point += pxr::GfVec3d(c, s, 0.0);
-      }
-      pxr::GfVec3d screenPoint;
-      if (!_ProjectWorldToScreen(point, &screenPoint)) {
-        hasPrev = false;
-        continue;
-      }
-      if (hasPrev) {
-        const double distance = DistanceToSegment2d(cursor, prev, screenPoint);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          bestAxis = axis;
-        }
-      }
-      prev = screenPoint;
-      hasPrev = true;
-    }
-  };
-
-  if (_activeTool == ViewportTool::Rotate) {
-    considerRing(TransformAxis::X, 0);
-    considerRing(TransformAxis::Y, 1);
-    considerRing(TransformAxis::Z, 2);
   }
   return bestAxis;
 }
@@ -1014,128 +1160,27 @@ void Viewport::_UpdateTransformGizmo()
   const pxr::GfRange3d range = _ComputeSelectionRange(selectedPaths);
   if (selectedPaths.empty() || range.IsEmpty() || _activeTool == ViewportTool::Select) {
     _transformGizmoVisible = false;
-    _hydraEngine->SetTransformGizmo(pxr::GfVec3d(0.0), 0.0, hydra::WolfiHydraTransformGizmoMode::None, false);
     return;
   }
 
+  // Drawn by the composite pass (RecordRenderCommands); only the pivot and size live here. The pivot follows
+  // the selection, but the size holds still while a drag is active and is refit once it ends.
   _transformPivot = range.GetMidpoint();
-  const double size = std::max(range.GetSize().GetLength() * 0.35, std::max(_sceneSize * 0.12, 0.75));
-  _transformGizmoSize = size;
+  if (!_transformDragActive) {
+    _transformGizmoSize = _ComputeTransformGizmoSize(range);
+  }
   _transformGizmoVisible = true;
-  _hydraEngine->SetTransformGizmo(_transformPivot, size, ToHydraGizmoMode(_activeTool), true);
 }
 
-void Viewport::_DrawTransformGizmoOverlay()
+double Viewport::_ComputeTransformGizmoSize(const pxr::GfRange3d& range) const
 {
-  if (!_transformGizmoVisible || _activeTool == ViewportTool::Select || _transformGizmoSize <= 0.0) {
-    return;
-  }
-
-  const render::Color xColor{0.95f, 0.20f, 0.18f, 0.92f};
-  const render::Color yColor{0.20f, 0.90f, 0.32f, 0.92f};
-  const render::Color zColor{0.22f, 0.48f, 0.98f, 0.92f};
-  const float lineThickness = 3.0f;
-
-  auto drawWorldSegment =
-      [&](const pxr::GfVec3d& a, const pxr::GfVec3d& b, const render::Color& color, float thickness) {
-        pxr::GfVec3d screenA;
-        pxr::GfVec3d screenB;
-        if (_ProjectWorldToScreen(a, &screenA) && _ProjectWorldToScreen(b, &screenB)) {
-          _DrawGizmoScreenSegment(screenA, screenB, color, thickness);
-        }
-      };
-
-  if (_activeTool == ViewportTool::Move || _activeTool == ViewportTool::Scale) {
-    const double extent = _transformGizmoSize;
-    drawWorldSegment(_transformPivot, _transformPivot + pxr::GfVec3d(extent, 0.0, 0.0), xColor, lineThickness);
-    drawWorldSegment(_transformPivot, _transformPivot + pxr::GfVec3d(0.0, extent, 0.0), yColor, lineThickness);
-    drawWorldSegment(_transformPivot, _transformPivot + pxr::GfVec3d(0.0, 0.0, extent), zColor, lineThickness);
-
-    if (_activeTool == ViewportTool::Scale) {
-      const double tick = extent * 0.12;
-      drawWorldSegment(_transformPivot + pxr::GfVec3d(extent, -tick, 0.0),
-                       _transformPivot + pxr::GfVec3d(extent, tick, 0.0),
-                       xColor,
-                       lineThickness);
-      drawWorldSegment(_transformPivot + pxr::GfVec3d(-tick, extent, 0.0),
-                       _transformPivot + pxr::GfVec3d(tick, extent, 0.0),
-                       yColor,
-                       lineThickness);
-      drawWorldSegment(_transformPivot + pxr::GfVec3d(-tick, 0.0, extent),
-                       _transformPivot + pxr::GfVec3d(tick, 0.0, extent),
-                       zColor,
-                       lineThickness);
-    }
-  }
-  else if (_activeTool == ViewportTool::Rotate) {
-    constexpr int kSegments = 96;
-    auto drawRing = [&](int ringAxis, const render::Color& color) {
-      for (int i = 0; i <= kSegments; ++i) {
-        const double t = static_cast<double>(i) / static_cast<double>(kSegments) * kPi * 2.0;
-        const double c = std::cos(t) * _transformGizmoSize;
-        const double s = std::sin(t) * _transformGizmoSize;
-        pxr::GfVec3d point = _transformPivot;
-        if (ringAxis == 0) {
-          point += pxr::GfVec3d(0.0, c, s);
-        }
-        else if (ringAxis == 1) {
-          point += pxr::GfVec3d(c, 0.0, s);
-        }
-        else {
-          point += pxr::GfVec3d(c, s, 0.0);
-        }
-
-        pxr::GfVec3d screenPoint;
-        if (!_ProjectWorldToScreen(point, &screenPoint)) {
-          continue;
-        }
-        _DrawGizmoScreenPoint(screenPoint, color, lineThickness);
-      }
-    };
-
-    drawRing(0, xColor);
-    drawRing(1, yColor);
-    drawRing(2, zColor);
-  }
-
-  pxr::GfVec3d pivotScreen;
-  if (_ProjectWorldToScreen(_transformPivot, &pivotScreen)) {
-    _DrawGizmoScreenPoint(pivotScreen, render::Color{1.0f, 1.0f, 1.0f, 0.85f}, 4.0f);
-  }
-}
-
-void Viewport::_DrawGizmoScreenSegment(const pxr::GfVec3d& screenA,
-                                       const pxr::GfVec3d& screenB,
-                                       const render::Color& color,
-                                       float thicknessPixels)
-{
-  const double dx = screenB[0] - screenA[0];
-  const double dy = screenB[1] - screenA[1];
-  const double length = std::sqrt(dx * dx + dy * dy);
-  if (length < 1.0) {
-    _DrawGizmoScreenPoint(screenA, color, thicknessPixels);
-    return;
-  }
-
-  const double spacing = std::max(static_cast<double>(thicknessPixels) * 2.0, 6.0);
-  const int steps = std::clamp(static_cast<int>(std::ceil(length / spacing)), 1, 80);
-  for (int i = 0; i <= steps; ++i) {
-    const double t = static_cast<double>(i) / static_cast<double>(steps);
-    _DrawGizmoScreenPoint(pxr::GfVec3d(screenA[0] + dx * t, screenA[1] + dy * t, screenA[2]), color, thicknessPixels);
-  }
-}
-
-void Viewport::_DrawGizmoScreenPoint(const pxr::GfVec3d& screenPoint, const render::Color& color, float sizePixels)
-{
-  const float scale = std::max(GetContentScale(), 1.0f);
-  const float localX = (static_cast<float>(screenPoint[0]) - static_cast<float>(_bounds.offset.x)) / scale;
-  const float localY = (static_cast<float>(screenPoint[1]) - static_cast<float>(_bounds.offset.y)) / scale;
-  if (localX < 0.0f || localY < 0.0f || localX > GetContentWidth() || localY > GetContentHeight()) {
-    return;
-  }
-
-  const float size = std::max(sizePixels, 1.0f) / scale;
-  Panel::Draw(localX - size * 0.5f, localY - size * 0.5f, size, size, color);
+  // World size of one pixel at the pivot's depth, from the center ray of the current camera.
+  const double width = static_cast<double>(std::max(_bounds.extent.width, 1u));
+  const GizmoRay ray = BuildGizmoRay(_viewMatrix, _projectionMatrix, 0.0, 0.0, width);
+  const double pivotDepth = (range.GetMidpoint() - ray.eye) * ray.direction;
+  const double scale = std::max(static_cast<double>(GetContentScale()), 1.0);
+  const double minimumSize = kGizmoMinimumScreenSize * scale * WorldPerPixel(ray, pivotDepth);
+  return std::max(GizmoSizeForRange(range, _sceneSize), minimumSize);
 }
 
 void Viewport::_DrawSelectionBox()
@@ -1292,14 +1337,12 @@ bool Viewport::_PickSelectedPrim(double x, double y, bool toggle)
   hydra::WolfiHydraRenderParams params;
   params.clearColor = ViewportClearColor();
   _hydraEngine->SetViewportGuideVisible(false);
-  _hydraEngine->SetTransformGizmoVisible(false);
   pxr::GfVec3d hitPoint;
   pxr::GfVec3d hitNormal;
   pxr::SdfPath hitPath;
   const bool hit = _hydraEngine->TestIntersection(
       pickViewMatrix, _ComputePickProjectionMatrix(), _stage->GetPseudoRoot(), params, &hitPoint, &hitNormal, &hitPath);
   _hydraEngine->SetViewportGuideVisible(true);
-  _hydraEngine->SetTransformGizmoVisible(_activeTool != ViewportTool::Select);
   if (hit) {
     if (toggle) {
       scene::ToggleStageSelectedPrimPath(_stage, hitPath);
@@ -1327,7 +1370,6 @@ void Viewport::_BoxSelectPrims(double x0, double y0, double x1, double y1, bool 
   hydra::WolfiHydraEngine::IntersectionResultVector results;
 
   _hydraEngine->SetViewportGuideVisible(false);
-  _hydraEngine->SetTransformGizmoVisible(false);
   const bool hit = _hydraEngine->TestIntersection(pickParams,
                                                   _viewMatrix,
                                                   _ComputeBoxPickProjectionMatrix(x0, y0, x1, y1),
@@ -1335,7 +1377,6 @@ void Viewport::_BoxSelectPrims(double x0, double y0, double x1, double y1, bool 
                                                   params,
                                                   &results);
   _hydraEngine->SetViewportGuideVisible(true);
-  _hydraEngine->SetTransformGizmoVisible(_activeTool != ViewportTool::Select);
 
   pxr::SdfPathVector selected = additive ? scene::GetStageSelectedPrimPaths(_stage) : pxr::SdfPathVector();
   if (hit) {
@@ -1396,7 +1437,9 @@ void Viewport::_BeginTransformDrag(TransformAxis axis, double x, double y)
 
   _transformPivot = range.GetMidpoint();
   _transformStartPivot = _transformPivot;
-  _transformGizmoSize = std::max(range.GetSize().GetLength() * 0.35, std::max(_sceneSize * 0.12, 0.75));
+  if (!_transformGizmoVisible) {
+    _transformGizmoSize = _ComputeTransformGizmoSize(range);
+  }
   _transformDragPlaneNormal = Normalized(_Forward(), pxr::GfVec3d(0.0, 0.0, 1.0));
   if (!_IntersectPlane(x, y, _transformStartPivot, _transformDragPlaneNormal, &_transformStartPlaneHit)) {
     _transformStartPlaneHit = _transformStartPivot;
@@ -1661,15 +1704,11 @@ void Viewport::_UpdateCameraLight()
 
 void Viewport::_ClearHydraOutput(render::VulkanDevice* device)
 {
-  if (device != nullptr && _hydraDescriptorSet != VK_NULL_HANDLE) {
-    device->FreeDescriptorSet(_hydraDescriptorSet);
-  }
-  _hydraDescriptorSet = VK_NULL_HANDLE;
   if (device != nullptr && _viewportDescriptorSet != VK_NULL_HANDLE) {
     device->FreeDescriptorSet(_viewportDescriptorSet);
   }
   _viewportDescriptorSet = VK_NULL_HANDLE;
-  _gridCompositeReady = false;
+  _compositeReady = false;
 }
 
 void Viewport::_EnsureEngine()

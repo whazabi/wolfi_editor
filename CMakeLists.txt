@@ -77,7 +77,6 @@ set(WOLFI_SHADER_SOURCES
     src/render/shaders/panel_rect.slang
     src/render/shaders/panel_text.slang
     src/render/shaders/panel_image.slang
-    src/render/shaders/composite.slang
     src/render/shaders/viewport_composite.slang
 )
 

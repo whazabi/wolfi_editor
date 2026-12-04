@@ -97,13 +97,10 @@ class Viewport : public Panel {
   void _ResetCameraToStage();
   void _UpdateViewportGuide();
   void _UpdateTransformGizmo();
+  // Gizmo axis length / ring radius for a selection: fitted to its bounds, but at least
+  // kGizmoMinimumScreenSize on screen at the current camera.
+  [[nodiscard]] double _ComputeTransformGizmoSize(const pxr::GfRange3d& range) const;
   void _UpdateCameraLight();
-  void _DrawTransformGizmoOverlay();
-  void _DrawGizmoScreenSegment(const pxr::GfVec3d& screenA,
-                               const pxr::GfVec3d& screenB,
-                               const render::Color& color,
-                               float thicknessPixels);
-  void _DrawGizmoScreenPoint(const pxr::GfVec3d& screenPoint, const render::Color& color, float sizePixels);
   void _DrawSelectionBox();
   void _FrameRange(const pxr::GfRange3d& range);
   void _SetOrbitView(const pxr::GfVec3d& directionFromPivot, const pxr::GfVec3d& up);
@@ -182,14 +179,16 @@ class Viewport : public Panel {
   pxr::GfVec3d _transformStartForward{0.0, 0.0, -1.0};
   std::vector<TransformDragEntry> _transformDragEntries;
   std::array<bool, GLFW_KEY_LAST + 1> _keyDown{};
-  VkDescriptorSet _hydraDescriptorSet = VK_NULL_HANDLE;
-  // Color + depth set for the grid composite; only valid for the current frame when _gridCompositeReady.
+  // Color + depth set for the composite pass (Hydra output, ground grid, transform gizmo); only valid for
+  // the current frame when _compositeReady.
   VkDescriptorSet _viewportDescriptorSet = VK_NULL_HANDLE;
-  bool _gridCompositeReady = false;
+  bool _compositeReady = false;
+  // False when the renderer has no depth AOV: the grid is then off and the gizmo is never occluded.
+  bool _compositeDepthValid = false;
   bool _loggedMissingDepthAov = false;
-  // Camera matrices of the frame the Hydra output was rendered with, for the ground grid shader.
-  pxr::GfMatrix4d _gridViewMatrix{1.0};
-  pxr::GfMatrix4d _gridProjectionMatrix{1.0};
+  // Camera matrices of the frame the Hydra output was rendered with, for the composite shader.
+  pxr::GfMatrix4d _compositeViewMatrix{1.0};
+  pxr::GfMatrix4d _compositeProjectionMatrix{1.0};
   double _yaw = 0.0;
   double _pitch = 0.0;
   double _orbitDistance = 10.0;

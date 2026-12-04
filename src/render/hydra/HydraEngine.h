@@ -75,8 +75,6 @@ using pxr::UsdStage;
 
 using UsdStageWeakPtr = TfWeakPtr<UsdStage>;
 
-enum class WolfiHydraTransformGizmoMode { None, Move, Rotate, Scale };
-
 /// Engine-local disk spot light attached to the viewing camera. It is injected
 /// into this engine's Hydra scene only and never authored on the USD stage.
 struct WolfiHydraCameraLight {
@@ -206,12 +204,6 @@ class WolfiHydraEngine {
 
   WOLFIHYDRA_API
   void SetViewportGuideVisible(bool visible);
-
-  WOLFIHYDRA_API
-  void SetTransformGizmo(const GfVec3d& pivot, double size, WolfiHydraTransformGizmoMode mode, bool visible);
-
-  WOLFIHYDRA_API
-  void SetTransformGizmoVisible(bool visible);
 
   WOLFIHYDRA_API
   void SetCameraLight(const WolfiHydraCameraLight& light, bool visible);
@@ -824,12 +816,6 @@ class WolfiHydraEngine {
   bool _viewportGuideVisible = false;
   bool _viewportGuideInserted = false;
   double _viewportGuideSize = 0.0;
-  HdRetainedSceneIndexRefPtr _transformGizmoSceneIndex;
-  GfVec3d _transformGizmoPivot{0.0, 0.0, 0.0};
-  WolfiHydraTransformGizmoMode _transformGizmoMode = WolfiHydraTransformGizmoMode::None;
-  bool _transformGizmoVisible = false;
-  bool _transformGizmoInserted = false;
-  double _transformGizmoSize = 0.0;
   HdRetainedSceneIndexRefPtr _cameraLightSceneIndex;
   WolfiHydraCameraLight _cameraLight;
   bool _cameraLightValid = false;
