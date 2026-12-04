@@ -64,6 +64,8 @@ class Panel {
   [[nodiscard]] const std::vector<render::ImageCommand>& GetImageCommands() const;
   [[nodiscard]] virtual PanelType GetPanelType() const;
   [[nodiscard]] std::unique_ptr<Panel> TakeRequestedPanelReplacement();
+  // True once after the panel modified the stage itself (see NotifyStageEdited()).
+  [[nodiscard]] bool TakeStageEdited();
 
   void EnsureRenderResources(render::VulkanDevice& device);
   virtual void ReleaseRenderResources(render::VulkanDevice& device);
@@ -132,6 +134,10 @@ class Panel {
   // Makes the active match visible (expand, scroll, frame). Called when the active match changes.
   virtual void RevealSearchMatch(const std::string& id);
 
+  // Call after this panel modified the stage contents; the Workspace then tells all panels
+  // (OnStageContentsChanged) so they pick up the change.
+  void NotifyStageEdited();
+
   void InvalidateSearchResults();
   void RefreshSearchResults();
   [[nodiscard]] bool IsSearchMatch(const std::string& id) const;
@@ -176,6 +182,7 @@ class Panel {
   functions::PanelSearch _search;
   functions::SearchBar _searchBar;
   std::optional<PanelType> _requestedPanelType;
+  bool _stageEdited = false;
   float _lastLocalX = -1.0f;
   float _lastLocalY = -1.0f;
 };

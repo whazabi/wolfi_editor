@@ -25,9 +25,55 @@ void EnsureNodeSize(GraphNode& node)
   if (node.size.width <= 0.0f) {
     node.size.width = kDefaultNodeWidth;
   }
+  // Collapsed nodes take exactly the space of what they still show.
+  if (node.expansion == GraphNodeExpansion::Closed) {
+    node.size.height = kNodeHeaderHeight;
+    return;
+  }
+  if (node.expansion == GraphNodeExpansion::Minimized) {
+    node.size.height = node.ports.empty() ?
+                           kNodeHeaderHeight :
+                           kNodeHeaderHeight + kPortRowTopInset +
+                               static_cast<float>(node.ports.size()) * kPortRowHeight + kPortRowTopInset;
+    return;
+  }
   const float portHeight = static_cast<float>(node.ports.size()) * kPortRowHeight;
   const float minimumHeight = std::max(kDefaultNodeHeight, kHeaderHeight + portHeight + kNodeBottomPadding);
   node.size.height = std::max(node.size.height, minimumHeight);
+}
+
+// Moves nodes without an authored position down their column until they cover neither a node with an
+// authored position nor one placed before them. Covered nodes hide their sockets and links.
+void ResolveOverlaps(GraphModel& model)
+{
+  constexpr float kMargin = 16.0f;
+  auto overlaps = [](const GraphNode& a, const GraphNode& b) {
+    return a.position.x < b.position.x + b.size.width + kMargin && b.position.x < a.position.x + a.size.width + kMargin &&
+           a.position.y < b.position.y + b.size.height + kMargin && b.position.y < a.position.y + a.size.height + kMargin;
+  };
+
+  std::vector<const GraphNode*> placed;
+  for (const GraphNode& node : model.nodes) {
+    if (node.hasAuthoredPosition) {
+      placed.push_back(&node);
+    }
+  }
+
+  for (GraphNode& node : model.nodes) {
+    if (node.hasAuthoredPosition) {
+      continue;
+    }
+    // Each step moves below one blocker, so the loop ends after at most placed.size() steps.
+    for (size_t step = 0; step <= placed.size(); ++step) {
+      const auto blocker =
+          std::find_if(placed.begin(), placed.end(), [&](const GraphNode* other) { return overlaps(node, *other); });
+      if (blocker == placed.end()) {
+        break;
+      }
+      node.position.y = (*blocker)->position.y + (*blocker)->size.height + kMargin;
+    }
+    placed.push_back(&node);
+  }
 }
 
 }  // namespace
@@ -143,9 +189,8 @@ void GraphLayout::ApplyLayeredLayout(GraphModel& model)
     return layer;
   };
 
-  int maxLayer = 0;
   for (const GraphNode& node : model.nodes) {
-    maxLayer = std::max(maxLayer, computeLayer(node.id));
+    computeLayer(node.id);
   }
 
   std::unordered_map<int, int> rowByLayer;
@@ -157,10 +202,13 @@ void GraphLayout::ApplyLayeredLayout(GraphModel& model)
     const int layer = layerByNodeId[node.id];
     const int row = rowByLayer[layer]++;
     node.position = GraphPoint{
-        static_cast<float>(maxLayer - layer) * kLayerColumnSpacing,
+        // Left to right: sources first, so links leave outputs (right edge) towards inputs (left edge).
+        static_cast<float>(layer) * kLayerColumnSpacing,
         static_cast<float>(row) * kLayerRowSpacing,
     };
   }
+
+  ResolveOverlaps(model);
 }
 
 }  // namespace wolfi::render::graph

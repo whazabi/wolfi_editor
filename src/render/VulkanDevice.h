@@ -185,7 +185,7 @@ class VulkanDevice {
     float rect[4];
     float color[4];
     float canvasSize[2];
-    float padding[2];
+    float axis[2];
   };
 
   struct TextPushConstants {

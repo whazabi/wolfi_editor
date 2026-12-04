@@ -1666,6 +1666,8 @@ void VulkanDevice::_RecordRectDraw(VkCommandBuffer commandBuffer,
   pushConstants.color[3] = command.color.a;
   pushConstants.canvasSize[0] = static_cast<float>(targetSize.width);
   pushConstants.canvasSize[1] = static_cast<float>(targetSize.height);
+  pushConstants.axis[0] = command.axisX;
+  pushConstants.axis[1] = command.axisY;
 
   vkCmdPushConstants(commandBuffer,
                      _rectPipelineLayout,

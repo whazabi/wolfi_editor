@@ -108,6 +108,16 @@ void Workspace::Render()
     _playbackState->Tick(deltaSeconds);
   }
 
+  bool stageEdited = false;
+  for (ui::Panel* panel : _activePanels) {
+    if (panel != nullptr) {
+      stageEdited = panel->TakeStageEdited() || stageEdited;
+    }
+  }
+  if (stageEdited) {
+    NotifyStageContentsChanged();
+  }
+
   for (ui::Panel* panel : _activePanels) {
     if (panel != nullptr) {
       panel->OnTick(deltaSeconds);

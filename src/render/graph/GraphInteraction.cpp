@@ -7,6 +7,8 @@ namespace {
 
 constexpr float kMinZoom = 0.20f;
 constexpr float kMaxZoom = 3.50f;
+// Half width of the clickable area around a port marker, in local (screen) units.
+constexpr float kPortMarkerHitRadius = 9.0f;
 
 bool Contains(const GraphRect& rect, const GraphPoint& point)
 {
@@ -104,6 +106,48 @@ std::optional<std::string> GraphInteraction::HitTestNode(const GraphModel& model
     return std::nullopt;
   }
   return hitNode->id;
+}
+
+std::optional<GraphPortRef> GraphInteraction::HitTestPort(const GraphModel& model,
+                                                          const GraphPoint& localPoint,
+                                                          bool includeRow) const
+{
+  if (!Contains(_viewport.contentRect, localPoint)) {
+    return std::nullopt;
+  }
+
+  const GraphPoint graphPoint = LocalToGraph(localPoint);
+  const float markerRadius = kPortMarkerHitRadius / _viewport.zoom;
+  const GraphNode* hitNode = nullptr;
+  const GraphPort* hitPort = nullptr;
+  for (const GraphNode& node : model.nodes) {
+    if (hitNode != nullptr && node.stackingOrder < hitNode->stackingOrder) {
+      continue;
+    }
+    for (size_t index = 0; index < node.ports.size(); ++index) {
+      const std::optional<GraphRect> row = GetPortRowRect(node, index);
+      if (!row.has_value()) {
+        break;
+      }
+      auto onMarker = [&](GraphPortSide side) {
+        const GraphPoint anchor = GetPortAnchor(node, index, side);
+        return Contains(GraphRect{anchor.x - markerRadius, row->y, markerRadius * 2.0f, row->height}, graphPoint);
+      };
+      const GraphPort& port = node.ports[index];
+      const bool hitMarker = port.passThrough ? onMarker(GraphPortSide::Left) || onMarker(GraphPortSide::Right) :
+                                                onMarker(port.SideFor(port.direction == GraphPortDirection::Output));
+      if (hitMarker || (includeRow && Contains(*row, graphPoint))) {
+        hitNode = &node;
+        hitPort = &node.ports[index];
+        break;
+      }
+    }
+  }
+
+  if (hitNode == nullptr || hitPort == nullptr) {
+    return std::nullopt;
+  }
+  return GraphPortRef{hitNode->id, hitPort->id};
 }
 
 }  // namespace wolfi::render::graph

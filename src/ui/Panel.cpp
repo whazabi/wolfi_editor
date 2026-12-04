@@ -123,6 +123,16 @@ PanelType Panel::GetPanelType() const
   return PanelType::Base;
 }
 
+bool Panel::TakeStageEdited()
+{
+  return std::exchange(_stageEdited, false);
+}
+
+void Panel::NotifyStageEdited()
+{
+  _stageEdited = true;
+}
+
 std::unique_ptr<Panel> Panel::TakeRequestedPanelReplacement()
 {
   if (!_requestedPanelType.has_value()) {

@@ -28,6 +28,11 @@ class GraphInteraction {
   void FrameModel(const GraphModel& model, float padding);
 
   [[nodiscard]] std::optional<std::string> HitTestNode(const GraphModel& model, const GraphPoint& localPoint) const;
+  // Port whose marker is under localPoint. With includeRow, the whole port row counts as well
+  // (a forgiving target for dropping a link).
+  [[nodiscard]] std::optional<GraphPortRef> HitTestPort(const GraphModel& model,
+                                                        const GraphPoint& localPoint,
+                                                        bool includeRow) const;
 
  private:
   GraphViewport _viewport;

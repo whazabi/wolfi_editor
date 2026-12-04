@@ -18,6 +18,10 @@ struct RectCommand {
   float width = 0.0f;
   float height = 0.0f;
   Color color{};
+  // Unit direction of the rect's width edge; (1, 0) is axis-aligned. Other values rotate the rect around
+  // (x, y), which is how lines at any angle are drawn. The height edge is perpendicular: (-axisY, axisX).
+  float axisX = 1.0f;
+  float axisY = 0.0f;
 };
 
 struct TextCommand {
