@@ -2,7 +2,11 @@
 
 #include "logging/Logger.h"
 #include "render/graph/GraphLayout.h"
+#include "scene/StageEditing.h"
 #include "scene/StageSelection.h"
+#include "ui/FileDialog.h"
+
+#include <GLFW/glfw3.h>
 
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
@@ -10,12 +14,13 @@
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/usd/sdf/assetPath.h>
-#include <pxr/usd/usd/attribute.h>
-#include <pxr/usd/usd/primRange.h>
-#include <pxr/usd/usd/stage.h>
 #include <pxr/usd/sdr/registry.h>
 #include <pxr/usd/sdr/shaderNode.h>
 #include <pxr/usd/sdr/shaderProperty.h>
+#include <pxr/usd/usd/attribute.h>
+#include <pxr/usd/usd/primRange.h>
+#include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
@@ -26,9 +31,9 @@
 #include <algorithm>
 #include <array>
 #include <sstream>
-#include <unordered_map>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -40,6 +45,11 @@ constexpr float kDefaultNodeHeight = 92.0f;
 constexpr render::Color kMaterialColor{0.25f, 0.22f, 0.34f, 1.0f};
 constexpr render::Color kShaderColor{0.20f, 0.29f, 0.33f, 1.0f};
 constexpr render::Color kNodeGraphColor{0.24f, 0.26f, 0.34f, 1.0f};
+// Import button in the header, right-aligned. It is hidden while the panel is too narrow to show it beside
+// the panel-type dropdown (x = 8, at most 160 wide).
+constexpr float kImportButtonWidth = 72.0f;
+constexpr float kHeaderMargin = 8.0f;
+constexpr float kHeaderDropdownMaxRight = 8.0f + 160.0f;
 constexpr render::Color kConnectionColor{0.62f, 0.70f, 0.86f, 1.0f};
 // Link colors, assigned per source port in graph order, readable on the dark canvas and distinct from
 // their neighbours.
@@ -301,6 +311,102 @@ render::Color NodeColor(const pxr::UsdPrim& prim)
 MaterialGraphPanel::MaterialGraphPanel()
 {
   _header.label = "Material Graph";
+  _importButton.label.text = "Load";
+  _importButton.onClick = [this] { _ImportMaterialX(); };
+}
+
+void MaterialGraphPanel::Draw()
+{
+  GraphPanel::Draw();
+  if (_LayoutImportButton()) {
+    _importButton.Draw(*this);
+  }
+}
+
+void MaterialGraphPanel::OnCursorPos(double x, double y)
+{
+  GraphPanel::OnCursorPos(x, y);
+  _lastHeaderX = ToLocalX(x);
+  _lastHeaderY = ToLocalY(y);
+  _LayoutImportButton();
+  _importButton.OnCursorPos(_lastHeaderX, _lastHeaderY);
+}
+
+bool MaterialGraphPanel::OnMouseButton(int button, int action, int mods)
+{
+  if (button == GLFW_MOUSE_BUTTON_LEFT && _LayoutImportButton() && _ImportButtonHasPointer()) {
+    _importButton.OnCursorPos(_lastHeaderX, _lastHeaderY);
+    _importButton.OnMouseButton(button, action);
+    return true;
+  }
+  return GraphPanel::OnMouseButton(button, action, mods);
+}
+
+bool MaterialGraphPanel::_LayoutImportButton()
+{
+  const float width = GetContentWidth();
+  _importButton.width = kImportButtonWidth;
+  _importButton.height = std::max(20.0f, _header.size - 6.0f);
+  _importButton.x = width - kImportButtonWidth - kHeaderMargin;
+  _importButton.y = 3.0f;
+  _importButtonVisible = _importButton.x >= kHeaderDropdownMaxRight + kHeaderMargin;
+  return _importButtonVisible;
+}
+
+bool MaterialGraphPanel::_ImportButtonHasPointer() const
+{
+  return _importButtonVisible && _lastHeaderX >= _importButton.x &&
+         _lastHeaderX <= _importButton.x + _importButton.width && _lastHeaderY >= _importButton.y &&
+         _lastHeaderY <= _importButton.y + _importButton.height;
+}
+
+void MaterialGraphPanel::_ImportMaterialX()
+{
+  constexpr std::string_view kAction = "Import MaterialX: ";
+  const pxr::SdfPath meshPath = _CurrentSelectedPath();
+  const pxr::UsdPrim meshPrim = (_stage && !meshPath.IsEmpty()) ? _stage->GetPrimAtPath(meshPath) : pxr::UsdPrim();
+  if (!meshPrim.IsValid()) {
+    logging::Logger::Warning(std::string(kAction) + "select a mesh to apply the material to");
+    return;
+  }
+  if (!meshPrim.IsA<pxr::UsdGeomMesh>()) {
+    logging::Logger::Warning(std::string(kAction) + meshPath.GetString() +
+                             " is not a mesh (only meshes are supported)");
+    return;
+  }
+
+  const std::string path = OpenMaterialXFileDialog();
+  if (path.empty()) {
+    return;
+  }
+  if (!IsMaterialXFile(path)) {
+    logging::Logger::Warning(std::string(kAction) + "unsupported file type (only .mtlx is supported): " + path);
+    return;
+  }
+
+  scene::MaterialXImportResult result;
+  const bool imported = _RecordEdit("Import MaterialX",
+                                    [&] { return scene::ImportMaterialXAndBind(_stage, path, meshPath, result); });
+  if (!imported) {
+    logging::Logger::Error(std::string(kAction) + result.error);
+    return;
+  }
+
+  std::string message = std::string(kAction) + "bound " + result.material.GetString() + " to " + meshPath.GetString();
+  if (result.reboundSubsets > 0) {
+    message += " and " + std::to_string(result.reboundSubsets) + " of its subsets";
+  }
+  logging::Logger::Log(message);
+  if (!result.removedImport.IsEmpty()) {
+    logging::Logger::Log(std::string(kAction) + "removed the replaced material " + result.removedImport.GetString());
+  }
+  if (result.materialCount > 1) {
+    logging::Logger::Log(std::string(kAction) + path + " holds " + std::to_string(result.materialCount) +
+                         " materials; the first was bound, the others are available under " +
+                         result.material.GetParentPath().GetString());
+  }
+  MarkGraphDirty();
+  NotifyStageEdited();
 }
 
 void MaterialGraphPanel::SetStage(pxr::UsdStageRefPtr stage)
@@ -363,8 +469,8 @@ void MaterialGraphPanel::BuildGraphModel(render::graph::GraphModel& model)
   // link can be followed by color across the graph.
   std::unordered_map<std::string, size_t> colorBySource;
   for (render::graph::GraphEdge& edge : model.edges) {
-    const auto [it, inserted] =
-        colorBySource.try_emplace(edge.sourceNodeId + '\n' + edge.sourcePortId, colorBySource.size());
+    const auto [it, inserted] = colorBySource.try_emplace(edge.sourceNodeId + '\n' + edge.sourcePortId,
+                                                          colorBySource.size());
     edge.color = kLinkPalette[it->second % kLinkPalette.size()];
   }
 
@@ -411,7 +517,7 @@ void MaterialGraphPanel::_AddConnectable(render::graph::GraphModel& model,
 }
 
 void MaterialGraphPanel::_AddBoundaryNodes(render::graph::GraphModel& model,
-                                          const pxr::UsdShadeConnectableAPI& container)
+                                           const pxr::UsdShadeConnectableAPI& container)
 {
   const pxr::UsdPrim prim = container.GetPrim();
   const std::string path = prim.GetPath().GetString();
@@ -554,8 +660,8 @@ void MaterialGraphPanel::_AddConnections(render::graph::GraphModel& model,
     _AddConnectable(model, sourceInfo.source, visited);
 
     // A container's attribute lives on its inputs or outputs boundary node.
-    const std::string sourceNodeId =
-        NodeIdForPort(sourceInfo.source, sourceInfo.sourceType == pxr::UsdShadeAttributeType::Input);
+    const std::string sourceNodeId = NodeIdForPort(sourceInfo.source,
+                                                   sourceInfo.sourceType == pxr::UsdShadeAttributeType::Input);
     const std::string sourcePortId = SourcePortId(sourceInfo);
     if (sourceNodeId.empty() || sourcePortId.empty()) {
       return;
@@ -725,8 +831,8 @@ bool MaterialGraphPanel::ConnectPorts(const render::graph::GraphPortRef& from, c
     return false;
   }
 
-  const std::string label =
-      "Connect " + connection->source.GetDisplayName() + " -> " + connection->receiver.GetDisplayName();
+  const std::string label = "Connect " + connection->source.GetDisplayName() + " -> " +
+                            connection->receiver.GetDisplayName();
   ShadingPort receiver = connection->receiver;
   ShadingPort source = connection->source;
   return _RecordEdit(label, [&] {
@@ -765,7 +871,8 @@ bool MaterialGraphPanel::DisconnectPort(const render::graph::GraphPortRef& port)
     return false;
   }
   if (resolved->GetPrim().IsInstanceProxy()) {
-    logging::Logger::Warning("Disconnect: " + resolved->GetDisplayName() + " is part of an instance and cannot be edited");
+    logging::Logger::Warning("Disconnect: " + resolved->GetDisplayName() +
+                             " is part of an instance and cannot be edited");
     return false;
   }
 
@@ -859,9 +966,7 @@ std::optional<MaterialGraphPanel::ShadingPort> MaterialGraphPanel::_ResolvePort(
 }
 
 std::optional<MaterialGraphPanel::ShadingConnection> MaterialGraphPanel::_ResolveConnection(
-    const render::graph::GraphPortRef& from,
-    const render::graph::GraphPortRef& to,
-    std::string& reason) const
+    const render::graph::GraphPortRef& from, const render::graph::GraphPortRef& to, std::string& reason) const
 {
   const std::optional<ShadingPort> first = _ResolvePort(from);
   const std::optional<ShadingPort> second = _ResolvePort(to);
@@ -927,8 +1032,8 @@ std::optional<MaterialGraphPanel::ShadingConnection> MaterialGraphPanel::_Resolv
   const pxr::SdfValueTypeName& receiverType = receiver.typeName;
   const pxr::SdfValueTypeName& sourceType = source.typeName;
   if (receiverType && sourceType && receiverType.GetType() != sourceType.GetType()) {
-    reason = "type mismatch: " + receiver.GetDisplayName() + " is " + receiverType.GetAsToken().GetString() +
-             ", " + source.GetDisplayName() + " is " + sourceType.GetAsToken().GetString();
+    reason = "type mismatch: " + receiver.GetDisplayName() + " is " + receiverType.GetAsToken().GetString() + ", " +
+             source.GetDisplayName() + " is " + sourceType.GetAsToken().GetString();
     return std::nullopt;
   }
 
