@@ -6,7 +6,8 @@
 # Ubuntu 20.04+, Debian 10+, RHEL/Alma/Rocky 8+, Fedora, Arch, SteamOS, ...
 FROM quay.io/pypa/manylinux_2_28_x86_64:2026.11.14-1
 
-# --- System headers required by vcpkg ports (glfw3, opengl, vulkan-loader) ---
+# --- System headers required by vcpkg ports (glfw3, opengl, vulkan-loader,
+#     materialx[render] needs Xt) ---
 RUN dnf install -y epel-release dnf-plugins-core \
  && dnf config-manager --set-enabled powertools \
  && dnf install -y \
@@ -15,6 +16,7 @@ RUN dnf install -y epel-release dnf-plugins-core \
         bison flex perl \
         libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel \
         libXi-devel libXext-devel libXrender-devel libxcb-devel \
+        libXt-devel \
         libxkbcommon-devel libxkbcommon-x11-devel \
         wayland-devel wayland-protocols-devel \
         mesa-libGL-devel mesa-libEGL-devel libglvnd-devel \

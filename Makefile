@@ -57,7 +57,7 @@ VCPKG_BASELINE := $(shell sed -n 's/.*"builtin-baseline": *"\([0-9a-f]*\)".*/\1/
 DOCKER_TTY := $(shell [ -t 0 ] && echo -t)
 
 .PHONY: all help info check-deps configure build clean rebuild debug release install run \
-	deploy deploy-image deploy-native deploy-clean update-hdwolfi
+	deploy deploy-image deploy-native deploy-clean
 
 all: build
 
@@ -78,7 +78,6 @@ help:
 	@echo "  deploy         - Build the portable release package in Docker (-> $(DEPLOY_DIST_DIR)/)"
 	@echo "  deploy-native  - Same as deploy, but on this host (output needs this host's glibc)"
 	@echo "  deploy-clean   - Remove deploy build output (keeps the vcpkg cache in DEPLOY_CACHE)"
-	@echo "  update-hdwolfi - Move external/wolfkano to its newest tag and stage it (commit afterwards)"
 	@echo ""
 	@echo "Variables:"
 	@echo "  CONFIG=Debug|Release"
@@ -208,24 +207,3 @@ deploy-native: check-deps
 
 deploy-clean:
 	cmake -E rm -rf "$(DEPLOY_BUILD_DIR)" "$(DEPLOY_DIST_DIR)"
-
-# Point the HdWolfi submodule at wolfkano's newest tag (version-sorted, a
-# release ranks above its -rc/-beta tags) and stage it. LFS smudging is skipped:
-# the plugin build doesn't need wolfkano's LFS test scenes.
-update-hdwolfi: export GIT_LFS_SKIP_SMUDGE = 1
-update-hdwolfi:
-	@git submodule update --init external/wolfkano
-	@if [ -n "$$(git -C external/wolfkano status --porcelain)" ]; then \
-		echo "Error: external/wolfkano has local changes; commit or discard them first"; exit 1; \
-	fi
-	@git -C external/wolfkano fetch --tags --force --quiet origin
-	@old=$$(git -C external/wolfkano describe --tags --always); \
-	new=$$(git -C external/wolfkano -c versionsort.suffix=- tag --sort=-v:refname | head -n 1); \
-	if [ -z "$$new" ]; then echo "Error: wolfkano has no tags"; exit 1; fi; \
-	git -C external/wolfkano checkout --quiet "$$new" && \
-	git add external/wolfkano && \
-	if [ "$$old" = "$$new" ]; then \
-		echo "HdWolfi is already at the newest tag ($$new)"; \
-	else \
-		echo "HdWolfi: $$old -> $$new (staged; commit to pin it)"; \
-	fi

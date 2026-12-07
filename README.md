@@ -78,11 +78,12 @@ FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./wolfi-e
   release tag. The deploy build initializes it if needed; to do it by hand, skip
   the ~1 GB of LFS test scenes the plugin doesn't need:
   `GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfkano`.
-  To bundle the newest wolfkano release, run `make update-hdwolfi`
-  (`.\make.ps1 update-hdwolfi` on Windows) and commit the staged submodule; for a
-  specific release, `git checkout <tag>` inside the submodule instead. Its vcpkg manifest is copied and pinned to the editor's baseline
-  (the submodule stays untouched), and the build fails if its OpenUSD doesn't
-  match the editor's.
+  To update to the tip of Wolfkano's `release` branch on Linux or Windows, run
+  `cmake -E env GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --remote -- external/wolfkano`.
+  For a specific release, run `git -C external/wolfkano checkout <tag>`.
+  Stage the resulting pointer with `git add external/wolfkano` and commit it.
+  The build copies the submodule's vcpkg manifest and pins the copy to the
+  editor's baseline. The build fails if the OpenUSD versions differ.
 
 Packaging logic lives in `cmake/Deploy.cmake` (install rules + CPack),
 `cmake/CPackProjectConfig.cmake` (per-format settings) and `cmake/HdWolfi.cmake`.
