@@ -45,6 +45,16 @@ const std::vector<ShortcutSection>& GetKeyboardShortcuts()
        {
            {"Toggle prim in selection", "Ctrl+Click"},
        }},
+      {"Scripting",
+       {
+           {"Run script", "Ctrl+Enter"},
+           {"New / open script", "Ctrl+N / Ctrl+O"},
+           {"Save / save as", "Ctrl+S / Ctrl+Shift+S"},
+           {"Undo / redo text edit (editor focused)", "Ctrl+Z / Ctrl+Shift+Z"},
+           {"Copy / cut / paste", "Ctrl+C / Ctrl+X / Ctrl+V"},
+           {"Indent / dedent", "Tab / Shift+Tab"},
+           {"Toggle comment", "Ctrl+/"},
+       }},
   };
   return kShortcuts;
 }

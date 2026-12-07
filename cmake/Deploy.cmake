@@ -11,6 +11,8 @@
 #   bin/plugins/usd/             USD renderer and file format plugins (Windows)
 #   bin/plugins/hdWolfi/         optional HdWolfi render plugin
 #   bin/shaders/, bin/assets/
+#   bin/python/                  Python runtime of the Scripting panel (stdlib,
+#                                interpreter) and USD's pxr package in python/usd/
 #
 # The executable layout matches what src/app/RuntimePaths.cpp and
 # src/app/PluginPathResolver.cpp expect: everything is resolved relative to
@@ -129,6 +131,45 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Python runtime for the Scripting panel (see src/app/RuntimePaths.cpp):
+#   Linux:   bin/python/bin/python3.X, bin/python/lib/python3.X/
+#   Windows: bin/python/python.exe + python3X.dll, bin/python/Lib/, bin/python/DLLs/
+#   both:    bin/python/usd/pxr/
+# The stand-alone interpreter creates the user's venv (python -m venv).
+# ---------------------------------------------------------------------------
+set(_wolfi_python_version "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}")
+set(_wolfi_stdlib_excludes
+    PATTERN "__pycache__" EXCLUDE
+    PATTERN "site-packages" EXCLUDE
+    PATTERN "test" EXCLUDE
+    PATTERN "tests" EXCLUDE
+    PATTERN "idlelib" EXCLUDE
+    PATTERN "tkinter" EXCLUDE
+    PATTERN "turtledemo" EXCLUDE
+    PATTERN "*.a" EXCLUDE)
+if(WIN32)
+    set(_wolfi_python_tools "${WOLFI_DEPS_ROOT}/tools/python3")
+    install(DIRECTORY "${_wolfi_python_tools}/Lib" "${_wolfi_python_tools}/DLLs"
+        DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python" ${_wolfi_stdlib_excludes})
+    install(PROGRAMS "${_wolfi_python_tools}/python.exe" DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python")
+    # python.exe loads python3X.dll from its own directory; the editor's copy sits in bin/.
+    file(GLOB _wolfi_python_dlls "${WOLFI_DEPS_ROOT}/bin/python3*.dll")
+    install(FILES ${_wolfi_python_dlls} DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python")
+else()
+    if(NOT IS_DIRECTORY "${WOLFI_DEPS_ROOT}/lib/python${_wolfi_python_version}")
+        message(FATAL_ERROR "Deploy: Python standard library not found in ${WOLFI_DEPS_ROOT}/lib/python${_wolfi_python_version}")
+    endif()
+    install(DIRECTORY "${WOLFI_DEPS_ROOT}/lib/python${_wolfi_python_version}"
+        DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python/lib" ${_wolfi_stdlib_excludes})
+    install(PROGRAMS "${WOLFI_DEPS_ROOT}/tools/python3/python${_wolfi_python_version}"
+        DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python/bin")
+endif()
+install(DIRECTORY "${WOLFI_DEPS_ROOT}/lib/python/pxr"
+    DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python/usd"
+    PATTERN "__pycache__" EXCLUDE
+    PATTERN "*.pdb" EXCLUDE)
+
+# ---------------------------------------------------------------------------
 # Editor resources
 # ---------------------------------------------------------------------------
 install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders/"
@@ -239,11 +280,12 @@ if(UNIX AND NOT APPLE AND CMAKE_STRIP)
             endif()
             file(READ "${_file}" _magic LIMIT 4 HEX)
             if(_magic STREQUAL "7f454c46")
-                # USD plugin modules (bin/usd/...) carry vcpkg's
-                # $ORIGIN/../../lib, which points nowhere in this flat layout.
-                # Point them back at bin/, where every shared library lives.
+                # USD plugin modules (bin/usd/...) and Python extension
+                # modules (bin/python/...) carry vcpkg's $ORIGIN/../../lib,
+                # which points nowhere in this flat layout. Point them back at
+                # bin/, where every shared library lives.
                 file(RELATIVE_PATH _rel "${_root}" "${_file}")
-                if(_rel MATCHES "^usd/")
+                if(_rel MATCHES "^(usd|python)/")
                     get_filename_component(_dir "${_file}" DIRECTORY)
                     file(RELATIVE_PATH _up "${_dir}" "${_root}")
                     execute_process(

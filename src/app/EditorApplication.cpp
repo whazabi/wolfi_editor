@@ -3,6 +3,9 @@
 #include "app/RuntimePaths.h"
 #include "logging/Logger.h"
 #include "render/ImageLoader.h"
+#include "scripting/PythonHost.h"
+
+#include <pxr/usd/usdUtils/stageCache.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -116,6 +119,9 @@ int EditorApplication::Run()
   }
 
   _workspace.ReleaseRenderResources();
+  // Stages are released with the workspace, not at static destruction after the renderer is gone.
+  pxr::UsdUtilsStageCache::Get().Clear();
+  scripting::PythonHost::Get().Shutdown();
 
   glfwDestroyWindow(_window);
   _window = nullptr;
@@ -195,6 +201,8 @@ void EditorApplication::_InitializeWindow()
   glfwGetFramebufferSize(_window, &_framebufferWidth, &_framebufferHeight);
 
   PluginPathResolver::Initialize();
+  // Before the first stage opens: USD must find our interpreter instead of starting its own.
+  scripting::PythonHost::Get().Initialize();
   _workspace.Init(_window, _framebufferWidth, _framebufferHeight);
 }
 

@@ -29,6 +29,7 @@ enum class MenuCommand {
   ShowStageGraph,
   ShowMaterialGraph,
   ShowPlayback,
+  ShowScripting,
   KeyboardShortcuts,
   Documentation,
   About,

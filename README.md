@@ -131,3 +131,33 @@ with its runtime dependencies available to the loader. HdWolfi targets
 OpenUSD 26.08 and needs its engine shaders and Slang runtime. For another
 renderer to display in this viewport, it must support the editor’s Hydra
 task controller and supply a color AOV through the host HgiVulkan device.
+
+## Python scripting
+
+The **Scripting** panel (pick it in any panel's header dropdown) edits and runs Python scripts, similar to Blender's
+Scripting workspace: New / Open / Save / Save As, Run (Ctrl+Enter), with script output below the editor. Each run
+is one undo step.
+
+Scripts get the standard library and OpenUSD's `pxr` modules; the editor adds no modules of its own. The stage
+open in the editor is in USD's stage cache:
+
+```python
+from pxr import UsdGeom, UsdUtils
+
+stage = UsdUtils.StageCache.Get().GetAllStages()[0]
+UsdGeom.Sphere.Define(stage, "/World/Ball")
+```
+
+Python is embedded (vcpkg `python3`, USD built with `usd[python]` from `deploy/vcpkg-ports/usd`) and isolated
+from any system installation: `PYTHONHOME`, `PYTHONPATH` and the user site directory are ignored. Packages come
+from a virtual environment:
+
+- **Default:** the editor creates `~/.local/share/wolfi-editor/python/venv-3.X` (Linux) or
+  `%APPDATA%\wolfi-editor\python\venv-3.X` (Windows) on first start, with pip. Install packages with
+  `<venv>/bin/python -m pip install ...`.
+- **Your own venv:** *Python Env...* in the panel selects another venv. It must have been created with the same
+  Python major.minor version as the editor's. Takes effect after a restart; *Use Default Python Env* in the
+  panel's right-click menu switches back. The choice is stored in `~/.config/wolfi-editor/settings.json`
+  (`%APPDATA%\wolfi-editor\settings.json`).
+
+The bundled `pxr` always takes precedence, so a `usd-core` in a venv never replaces the editor's USD.

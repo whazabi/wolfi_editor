@@ -2,9 +2,11 @@
 
 #include "render/DrawCommands.h"
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -27,6 +29,11 @@
 
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/imaging/hgiVulkan/hgi.h>
+
+namespace msdfgen {
+class FreetypeHandle;
+class FontHandle;
+}  // namespace msdfgen
 
 namespace wolfi::render {
 
@@ -80,9 +87,10 @@ class VulkanDevice {
   VulkanDevice() = default;
   ~VulkanDevice();
 
+  // fontDirectory holds the files of every render::Font (see _FontFileName in VulkanDevice.cpp).
   void Initialize(GLFWwindow* window,
                   const std::filesystem::path& shaderDirectory,
-                  const std::filesystem::path& fontPath,
+                  const std::filesystem::path& fontDirectory,
                   uint32_t width,
                   uint32_t height);
   void Shutdown();
@@ -131,6 +139,8 @@ class VulkanDevice {
   [[nodiscard]] VkCommandPool GetCommandPool() const { return _commandPool; }
   [[nodiscard]] VkDescriptorPool GetDescriptorPool() const { return _descriptorPool; }
   [[nodiscard]] float GetContentScale() const { return _contentScale; }
+  // Horizontal advance of `text` drawn at pixelSize with `font` (same units as pixelSize). Stops at '\n'.
+  [[nodiscard]] float MeasureText(std::string_view text, float pixelSize, Font font = Font::Ui) const;
   [[nodiscard]] pxr::Hgi* GetHgi() const { return _hgi.get(); }
   [[nodiscard]] pxr::HgiVulkan* GetHgiVulkan() const { return _hgi.get(); }
 
@@ -168,6 +178,16 @@ class VulkanDevice {
     float v1 = 0.0f;
   };
 
+  // A glyph rasterized on the CPU that still has to be copied into its atlas cell.
+  struct PendingGlyph {
+    uint32_t cellX = 0;
+    uint32_t cellY = 0;
+    std::vector<uint8_t> pixels;  // RGBA, kGlyphCellSize x kGlyphCellSize
+  };
+
+  // MSDF glyph atlas of one font. Glyphs are rasterized the first time a code point is drawn or measured
+  // and copied to the GPU before the frame is submitted (_FlushPendingGlyphs). Code points the font has no
+  // glyph for, or that no longer fit, resolve to '?'.
   struct FontAtlas {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
@@ -178,7 +198,12 @@ class VulkanDevice {
     float lineHeight = 1.0f;
     float ascender = 0.8f;
     float pxRange = 4.0f;
-    std::unordered_map<char, GlyphInfo> glyphs;
+    msdfgen::FreetypeHandle* freetype = nullptr;
+    msdfgen::FontHandle* font = nullptr;
+    std::filesystem::path fontPath;
+    uint32_t nextCell = 0;
+    std::unordered_map<char32_t, GlyphInfo> glyphs;
+    std::vector<PendingGlyph> pending;
   };
 
   struct RectPushConstants {
@@ -245,8 +270,14 @@ class VulkanDevice {
                                      VkImageView imageView,
                                      VkImageLayout imageLayout) const;
   void _DestroyPipelines();
-  void _LoadFontAtlas(const std::filesystem::path& fontPath);
-  void _DestroyFontAtlas();
+  void _LoadFontAtlas(const std::filesystem::path& fontPath, FontAtlas& atlas);
+  void _DestroyFontAtlas(FontAtlas& atlas);
+  [[nodiscard]] FontAtlas& _Atlas(Font font) const;
+  // Rasterizes `codepoint` into the next free cell (queued for upload). Returns false when the font has no
+  // glyph for it or the atlas is full.
+  bool _RasterizeGlyph(FontAtlas& atlas, char32_t codepoint) const;
+  // Copies queued glyphs into the atlas images. Must not run while a submitted frame still samples them.
+  void _FlushPendingGlyphs();
   void _DestroyImages();
   void _UploadRgbaImage(uint32_t width,
                         uint32_t height,
@@ -265,7 +296,8 @@ class VulkanDevice {
                                                   const VkSurfaceCapabilitiesKHR& capabilities) const;
   [[nodiscard]] VkSurfaceFormatKHR _ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& formats) const;
   [[nodiscard]] VkPresentModeKHR _ChoosePresentMode(const std::vector<VkPresentModeKHR>& presentModes) const;
-  [[nodiscard]] GlyphInfo _ResolveGlyph(char codepoint) const;
+  // The glyph for `codepoint`, rasterizing it on first use; '?' when the font cannot show it.
+  [[nodiscard]] GlyphInfo _ResolveGlyph(FontAtlas& atlas, char32_t codepoint) const;
 
   void _CreateImage(uint32_t width,
                     uint32_t height,
@@ -331,7 +363,8 @@ class VulkanDevice {
   VkCommandBuffer _commandBuffer = VK_NULL_HANDLE;
   FrameSync _frameSync{};
   std::vector<std::pair<pxr::HgiTextureHandle, pxr::HgiTextureUsage>> _borrowedTextures;
-  FontAtlas _fontAtlas{};
+  // Mutable: glyphs are added lazily from const drawing/measuring paths.
+  mutable std::array<FontAtlas, kFontCount> _fontAtlases{};
   // Handle N refers to _images[N - 1]; failed loads map to kInvalidImage in the lookup.
   std::vector<PanelImage> _images;
   std::unordered_map<std::string, ImageHandle> _imageLookup;

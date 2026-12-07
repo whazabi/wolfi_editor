@@ -5,8 +5,13 @@ cmake_minimum_required(VERSION 3.26)
 option(WOLFI_PORTABLE "Build a relocatable, deployable install tree" OFF)
 option(WOLFI_WITH_HDWOLFI "Bundle the HdWolfi Hydra render plugin (requires WOLFI_PORTABLE)" OFF)
 
-# Before project(): vcpkg installs dependencies there and must see HdWolfi's
-# MaterialX overlay and manifest feature.
+# Before project(): vcpkg installs dependencies there and must see the overlay
+# ports. deploy/vcpkg-ports holds the usd port with the "python" feature (the
+# scripting panel needs the pxr Python bindings), so every build uses it.
+list(APPEND VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/deploy/vcpkg-ports")
+list(REMOVE_DUPLICATES VCPKG_OVERLAY_PORTS)
+
+# HdWolfi adds its MaterialX overlay and manifest feature.
 if(WOLFI_WITH_HDWOLFI)
     include(cmake/HdWolfiVcpkg.cmake)
 endif()
@@ -41,6 +46,20 @@ find_package(glm CONFIG REQUIRED)
 find_package(msdfgen CONFIG REQUIRED)
 find_package(NanoSVG CONFIG REQUIRED)
 find_package(PNG REQUIRED)
+# pxrConfig.cmake (usd[python]) sets Python3_EXECUTABLE to a path with an
+# unexpanded ${VCPKG_IMPORT_PREFIX}; FindPython then falls back to any python3
+# on PATH, whose version does not match vcpkg's libpython. Point it at
+# vcpkg's interpreter first (pxrConfig keeps a value that is already set).
+if(NOT DEFINED Python3_EXECUTABLE AND DEFINED VCPKG_INSTALLED_DIR)
+    if(WIN32)
+        set(_wolfi_vcpkg_python "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/python3/python.exe")
+    else()
+        set(_wolfi_vcpkg_python "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/python3/python3")
+    endif()
+    if(EXISTS "${_wolfi_vcpkg_python}")
+        set(Python3_EXECUTABLE "${_wolfi_vcpkg_python}")
+    endif()
+endif()
 find_package(pxr REQUIRED)
 if(PXR_VERSION LESS 2608)
     message(FATAL_ERROR "Wolfi Hydra requires OpenUSD 26.08 or newer (found ${PXR_VERSION}).")
@@ -59,6 +78,23 @@ endif()
 if(NOT TARGET usdShade)
     message(FATAL_ERROR "Material graph panels require the USD target 'usdShade', but it was not exported by the configured pxr package.")
 endif()
+
+# Embedded Python for the Scripting panel: vcpkg's python3 (the find module
+# wrapper pins it to the vcpkg install), and USD built with its Python
+# bindings (usd manifest feature "python", deploy/vcpkg-ports/usd).
+# pxrConfig.cmake already ran find_package(Python3 COMPONENTS Development),
+# which provides Python3::Python (embedding included). A second lookup with
+# other components breaks re-configuring (FindPython vs. vcpkg's wrapper).
+if(NOT TARGET Python3::Python OR NOT Python3_VERSION_MAJOR)
+    message(FATAL_ERROR "Python3::Python was not provided by the pxr package (usd[python] required).")
+endif()
+# Root of the vcpkg installed tree for the active triplet (pxr_DIR = <root>/share/pxr).
+get_filename_component(WOLFI_VCPKG_ROOT "${pxr_DIR}/../.." ABSOLUTE)
+if(NOT EXISTS "${WOLFI_VCPKG_ROOT}/lib/python/pxr/__init__.py")
+    message(FATAL_ERROR "The Scripting panel needs OpenUSD with Python bindings (usd[python]); "
+        "no pxr package found in ${WOLFI_VCPKG_ROOT}/lib/python.")
+endif()
+set(WOLFI_PYTHON_VERSION "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}")
 
 set(WOLFI_MSDFGEN_LIBS)
 if(TARGET msdfgen::msdfgen)
@@ -212,6 +248,20 @@ add_executable(wolfi-editor
     src/ui/functions/PanelSearch.cpp
     src/ui/functions/SearchBar.h
     src/ui/functions/SearchBar.cpp
+    src/text/Utf8.h
+    src/ui/functions/CodeEditor.h
+    src/ui/functions/CodeEditor.cpp
+    src/ui/functions/Keys.h
+    src/ui/functions/TextClipboard.h
+    src/ui/functions/TextClipboard.cpp
+    src/ui/panels/ScriptingPanel.h
+    src/ui/panels/ScriptingPanel.cpp
+    src/app/Settings.h
+    src/app/Settings.cpp
+    src/scripting/PythonEnvironment.h
+    src/scripting/PythonEnvironment.cpp
+    src/scripting/PythonHost.h
+    src/scripting/PythonHost.cpp
     src/logging/Logger.cpp
     src/logging/Logger.h
 )
@@ -221,6 +271,9 @@ add_dependencies(wolfi-editor wolfi-editor-shaders)
 target_compile_definitions(wolfi-editor PRIVATE
     NOMINMAX
     WOLFIHYDRA_EXPORTS
+    WOLFI_PYTHON_VERSION_MAJOR=${Python3_VERSION_MAJOR}
+    WOLFI_PYTHON_VERSION_MINOR=${Python3_VERSION_MINOR}
+    WOLFI_PYTHON_EXECUTABLE_NAME="python${WOLFI_PYTHON_VERSION}"
 )
 
 # Dev builds fall back to the source/build trees for assets and shaders.
@@ -229,6 +282,21 @@ if(NOT WOLFI_PORTABLE)
     target_compile_definitions(wolfi-editor PRIVATE
         WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
         WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+    )
+    # Python runs straight from the vcpkg tree. The interpreter is always the
+    # release build (see the Python3::Python link below); the pxr modules must
+    # match the USD libraries of the configuration.
+    if(WIN32)
+        set(_wolfi_python_home "${WOLFI_VCPKG_ROOT}/tools/python3")
+        set(_wolfi_python_exe "${WOLFI_VCPKG_ROOT}/tools/python3/python.exe")
+    else()
+        set(_wolfi_python_home "${WOLFI_VCPKG_ROOT}")
+        set(_wolfi_python_exe "${WOLFI_VCPKG_ROOT}/tools/python3/python${WOLFI_PYTHON_VERSION}")
+    endif()
+    target_compile_definitions(wolfi-editor PRIVATE
+        WOLFI_PYTHON_HOME="${_wolfi_python_home}"
+        WOLFI_PYTHON_EXECUTABLE="${_wolfi_python_exe}"
+        WOLFI_PXR_PYTHON_DIR="${WOLFI_VCPKG_ROOT}/$<$<CONFIG:Debug>:debug/>lib/python"
     )
 endif()
 
@@ -255,6 +323,21 @@ target_link_libraries(wolfi-editor PRIVATE
     PNG::PNG
     ${PXR_LIBRARIES}
 )
+
+# The embedded interpreter. Debug editor builds still use the release Python:
+# vcpkg's debug python3 is a --with-pydebug build (different ABI, "d" suffixed
+# extension modules) that USD's bindings are not built against.
+set_property(TARGET Python3::Python PROPERTY MAP_IMPORTED_CONFIG_DEBUG Release)
+if(UNIX AND NOT APPLE)
+    # libpython is static (vcpkg). Link all of it and export its symbols: USD's
+    # bindings (built with PXR_PY_UNDEFINED_DYNAMIC_LOOKUP), the standard
+    # library's extension modules and pip-installed packages resolve the
+    # Python C API from the executable.
+    target_link_libraries(wolfi-editor PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,Python3::Python>")
+    set_target_properties(wolfi-editor PROPERTIES ENABLE_EXPORTS ON)
+else()
+    target_link_libraries(wolfi-editor PRIVATE Python3::Python)
+endif()
 
 if((UNIX AND NOT APPLE) OR (WIN32 AND NOT WOLFI_PORTABLE AND
     (EXISTS "${pxr_DIR}/../../lib/usd" OR EXISTS "${pxr_DIR}/../../debug/lib/usd")))

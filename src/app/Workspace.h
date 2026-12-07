@@ -9,6 +9,7 @@
 #include "ui/functions/Clipboard.h"
 
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usd/stageCache.h>
 
 #include <array>
 #include <functional>
@@ -85,6 +86,9 @@ class Workspace {
   bool _OpenPanelContextMenu(ui::Panel& panel);
   void _ApplySplitChange(const std::function<bool()>& change);
   void _OnClipboardRestored();
+  // Makes the current stage the only editor stage in UsdUtilsStageCache, where Python scripts find it
+  // (UsdUtils.StageCache.Get()).
+  void _PublishStageToCache();
   [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);
 
   std::vector<ui::Panel*> _activePanels;
@@ -111,6 +115,7 @@ class Workspace {
   double _lastFrameTime = 0.0;
 
   pxr::UsdStageRefPtr _stage;
+  pxr::UsdStageCache::Id _cachedStageId;
   std::shared_ptr<scene::PlaybackState> _playbackState;
   std::shared_ptr<ui::functions::Clipboard> _clipboard = std::make_shared<ui::functions::Clipboard>();
   GLFWwindow* _window = nullptr;

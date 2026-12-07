@@ -2,6 +2,7 @@
 
 #include "logging/Logger.h"
 #include "render/ImageLoader.h"
+#include "text/Utf8.h"
 
 #include <pxr/imaging/hgiVulkan/commandQueue.h>
 #include <pxr/imaging/hgiVulkan/device.h>
@@ -91,7 +92,7 @@ VulkanDevice::~VulkanDevice()
 
 void VulkanDevice::Initialize(GLFWwindow* window,
                               const std::filesystem::path& shaderDirectory,
-                              const std::filesystem::path& fontPath,
+                              const std::filesystem::path& fontDirectory,
                               uint32_t width,
                               uint32_t height)
 {
@@ -117,7 +118,8 @@ void VulkanDevice::Initialize(GLFWwindow* window,
   _CreateSwapchain(width, height);
   _CreatePipelines();
   _CreateSyncObjects();
-  _LoadFontAtlas(fontPath);
+  _LoadFontAtlas(fontDirectory / "SourceSans3-Regular.ttf", _fontAtlases[static_cast<size_t>(Font::Ui)]);
+  _LoadFontAtlas(fontDirectory / "SourceCodePro-Regular.ttf", _fontAtlases[static_cast<size_t>(Font::Mono)]);
 }
 
 void VulkanDevice::Shutdown()
@@ -132,7 +134,9 @@ void VulkanDevice::Shutdown()
   }
 
   _DestroyImages();
-  _DestroyFontAtlas();
+  for (FontAtlas& atlas : _fontAtlases) {
+    _DestroyFontAtlas(atlas);
+  }
   _DestroyPipelines();
   _DestroySwapchain();
 
@@ -261,6 +265,10 @@ void VulkanDevice::EndFrame()
     EndRendering();
   }
 
+  // Glyphs first used while recording this frame. The copy is submitted (and waited for) before the frame,
+  // and the previous frame finished in EndFrame, so nothing samples the atlas meanwhile.
+  _FlushPendingGlyphs();
+
   CheckVk(vkEndCommandBuffer(_commandBuffer), "Failed to end command buffer");
 
   const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -385,15 +393,18 @@ void VulkanDevice::RecordPanelCommands(VkCommandBuffer commandBuffer,
 
   if (!textCommands.empty()) {
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _textPipeline);
-    vkCmdBindDescriptorSets(commandBuffer,
-                            VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            _textPipelineLayout,
-                            0,
-                            1,
-                            &_fontAtlas.descriptorSet,
-                            0,
-                            nullptr);
+    // Rebind the atlas only when the font changes between consecutive commands.
+    VkDescriptorSet boundAtlas = VK_NULL_HANDLE;
     for (const TextCommand& command : textCommands) {
+      const VkDescriptorSet atlas = _Atlas(command.font).descriptorSet;
+      if (atlas == VK_NULL_HANDLE) {
+        continue;
+      }
+      if (atlas != boundAtlas) {
+        vkCmdBindDescriptorSets(
+            commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _textPipelineLayout, 0, 1, &atlas, 0, nullptr);
+        boundAtlas = atlas;
+      }
       _RecordTextDraw(commandBuffer, targetSize, command);
     }
   }
@@ -1085,144 +1096,208 @@ void VulkanDevice::_DestroyPipelines()
   }
 }
 
-void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
+namespace {
+
+// Atlas cells: one MSDF glyph each. 42 x 42 cells fit a 2048 x 2048 atlas (1764 glyphs per font).
+constexpr uint32_t kGlyphCellSize = 48;
+constexpr uint32_t kAtlasSize = 2048;
+constexpr uint32_t kAtlasColumns = kAtlasSize / kGlyphCellSize;
+constexpr uint32_t kAtlasCells = kAtlasColumns * kAtlasColumns;
+constexpr double kGlyphPadding = 6.0;
+constexpr double kGlyphUvInset = 0.5;
+
+}  // namespace
+
+void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath, FontAtlas& atlas)
 {
   using namespace msdfgen;
 
-  FreetypeHandle* freetype = initializeFreetype();
-  if (freetype == nullptr) {
+  atlas.freetype = initializeFreetype();
+  if (atlas.freetype == nullptr) {
     throw std::runtime_error("Failed to initialize msdfgen freetype handle");
   }
 
-  FontHandle* font = loadFont(freetype, fontPath.string().c_str());
-  if (font == nullptr) {
-    deinitializeFreetype(freetype);
+  // The font stays open: glyphs are rasterized on demand.
+  atlas.font = loadFont(atlas.freetype, fontPath.string().c_str());
+  if (atlas.font == nullptr) {
     throw std::runtime_error("Failed to load font: " + fontPath.string());
   }
+  atlas.fontPath = fontPath;
 
   FontMetrics metrics{};
-  if (!getFontMetrics(metrics, font, FONT_SCALING_EM_NORMALIZED)) {
-    destroyFont(font);
-    deinitializeFreetype(freetype);
+  if (!getFontMetrics(metrics, atlas.font, FONT_SCALING_EM_NORMALIZED)) {
     throw std::runtime_error("Failed to query font metrics: " + fontPath.string());
   }
-  _fontAtlas.lineHeight = static_cast<float>(metrics.lineHeight);
-  _fontAtlas.ascender = static_cast<float>(metrics.ascenderY);
-  _fontAtlas.pxRange = 4.0f;
+  atlas.lineHeight = static_cast<float>(metrics.lineHeight);
+  atlas.ascender = static_cast<float>(metrics.ascenderY);
+  atlas.pxRange = 4.0f;
+  atlas.width = kAtlasSize;
+  atlas.height = kAtlasSize;
 
-  constexpr int glyphCellSize = 48;
-  constexpr double glyphPadding = 6.0;
-  constexpr double glyphUvInset = 0.5;
-  constexpr int columns = 16;
-  constexpr int firstGlyph = 32;
-  constexpr int lastGlyph = 126;
-  const int glyphCount = lastGlyph - firstGlyph + 1;
-  const int rows = static_cast<int>(std::ceil(static_cast<float>(glyphCount) / static_cast<float>(columns)));
-
-  _fontAtlas.width = static_cast<uint32_t>(columns * glyphCellSize);
-  _fontAtlas.height = static_cast<uint32_t>(rows * glyphCellSize);
-
-  std::vector<unsigned char> atlasPixels(static_cast<size_t>(_fontAtlas.width) * _fontAtlas.height * 4, 0);
-
-  for (int characterCode = firstGlyph; characterCode <= lastGlyph; ++characterCode) {
-    const int glyphIndex = characterCode - firstGlyph;
-    const int cellX = (glyphIndex % columns) * glyphCellSize;
-    const int cellY = (glyphIndex / columns) * glyphCellSize;
-
-    Shape shape;
-    double advance = 0.6;
-    const bool loaded = loadGlyph(
-        shape, font, static_cast<unicode_t>(characterCode), FONT_SCALING_EM_NORMALIZED, &advance);
-
-    GlyphInfo glyphInfo{};
-    glyphInfo.advance = static_cast<float>(advance);
-    glyphInfo.u0 = static_cast<float>(static_cast<double>(cellX) + glyphUvInset) / static_cast<float>(_fontAtlas.width);
-    glyphInfo.v0 = static_cast<float>(static_cast<double>(cellY) + glyphUvInset) /
-                   static_cast<float>(_fontAtlas.height);
-    glyphInfo.u1 = static_cast<float>(static_cast<double>(cellX + glyphCellSize) - glyphUvInset) /
-                   static_cast<float>(_fontAtlas.width);
-    glyphInfo.v1 = static_cast<float>(static_cast<double>(cellY + glyphCellSize) - glyphUvInset) /
-                   static_cast<float>(_fontAtlas.height);
-
-    if (loaded && !shape.contours.empty()) {
-      shape.normalize();
-      shape.inverseYAxis = true;
-      edgeColoringSimple(shape, 3.0);
-
-      double left = 0.0;
-      double bottom = 0.0;
-      double right = 0.0;
-      double top = 0.0;
-      {
-        const msdfgen::Shape::Bounds b = shape.getBounds();
-        left = b.l;
-        bottom = b.b;
-        right = b.r;
-        top = b.t;
-      }
-
-      const double glyphWidth = std::max(right - left, 1e-4);
-      const double glyphHeight = std::max(top - bottom, 1e-4);
-      const double usableSize = static_cast<double>(glyphCellSize) - glyphPadding * 2.0;
-      const double scale = usableSize / std::max(glyphWidth, glyphHeight);
-      const Vector2 translate(glyphPadding / scale - left, glyphPadding / scale - bottom);
-      const SDFTransformation transformation(Projection(scale, translate), Range(_fontAtlas.pxRange / scale));
-
-      glyphInfo.planeLeft = static_cast<float>(left - (glyphPadding - glyphUvInset) / scale);
-      glyphInfo.planeBottom = static_cast<float>(bottom - (glyphPadding - glyphUvInset) / scale);
-      glyphInfo.planeRight = static_cast<float>(
-          left + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
-      glyphInfo.planeTop = static_cast<float>(
-          bottom + (static_cast<double>(glyphCellSize) - glyphPadding - glyphUvInset) / scale);
-
-      Bitmap<float, 3> bitmap(glyphCellSize, glyphCellSize);
-      generateMSDF(bitmap, shape, transformation);
-
-      for (int y = 0; y < glyphCellSize; ++y) {
-        for (int x = 0; x < glyphCellSize; ++x) {
-          const size_t atlasIndex = (static_cast<size_t>(cellY + y) * _fontAtlas.width +
-                                     static_cast<size_t>(cellX + x)) *
-                                    4;
-          atlasPixels[atlasIndex + 0] = static_cast<unsigned char>(Clamp01(bitmap(x, y)[0]) * 255.0f);
-          atlasPixels[atlasIndex + 1] = static_cast<unsigned char>(Clamp01(bitmap(x, y)[1]) * 255.0f);
-          atlasPixels[atlasIndex + 2] = static_cast<unsigned char>(Clamp01(bitmap(x, y)[2]) * 255.0f);
-          atlasPixels[atlasIndex + 3] = 255;
-        }
-      }
-    }
-
-    _fontAtlas.glyphs.emplace(static_cast<char>(characterCode), glyphInfo);
-  }
-
-  destroyFont(font);
-  deinitializeFreetype(freetype);
-
-  _UploadRgbaImage(_fontAtlas.width,
-                   _fontAtlas.height,
-                   atlasPixels.data(),
-                   _fontAtlas.image,
-                   _fontAtlas.allocation,
-                   _fontAtlas.imageView);
+  const std::vector<unsigned char> emptyPixels(static_cast<size_t>(atlas.width) * atlas.height * 4, 0);
+  _UploadRgbaImage(atlas.width, atlas.height, emptyPixels.data(), atlas.image, atlas.allocation, atlas.imageView);
 
   VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   allocateInfo.descriptorPool = _descriptorPool;
   allocateInfo.descriptorSetCount = 1;
   allocateInfo.pSetLayouts = &_sampledImageDescriptorSetLayout;
-  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &_fontAtlas.descriptorSet),
+  CheckVk(vkAllocateDescriptorSets(_device, &allocateInfo, &atlas.descriptorSet),
           "Failed to allocate font atlas descriptor set");
 
   VkDescriptorImageInfo imageInfo{};
   imageInfo.sampler = _linearSampler;
-  imageInfo.imageView = _fontAtlas.imageView;
+  imageInfo.imageView = atlas.imageView;
   imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
   VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  write.dstSet = _fontAtlas.descriptorSet;
+  write.dstSet = atlas.descriptorSet;
   write.dstBinding = 0;
   write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   write.descriptorCount = 1;
   write.pImageInfo = &imageInfo;
   vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
+
+  // Printable ASCII up front ('?' is the fallback for everything the font cannot show).
+  for (char32_t codepoint = 32; codepoint <= 126; ++codepoint) {
+    (void)_ResolveGlyph(atlas, codepoint);
+  }
+  _FlushPendingGlyphs();
+}
+
+bool VulkanDevice::_RasterizeGlyph(FontAtlas& atlas, char32_t codepoint) const
+{
+  using namespace msdfgen;
+
+  if (atlas.font == nullptr || atlas.nextCell >= kAtlasCells) {
+    return false;
+  }
+  GlyphIndex glyphIndex;
+  if (!getGlyphIndex(glyphIndex, atlas.font, static_cast<unicode_t>(codepoint)) || glyphIndex.getIndex() == 0) {
+    return false;
+  }
+
+  Shape shape;
+  double advance = 0.6;
+  if (!loadGlyph(shape, atlas.font, glyphIndex, FONT_SCALING_EM_NORMALIZED, &advance)) {
+    return false;
+  }
+
+  const uint32_t cell = atlas.nextCell++;
+  const uint32_t cellX = (cell % kAtlasColumns) * kGlyphCellSize;
+  const uint32_t cellY = (cell / kAtlasColumns) * kGlyphCellSize;
+
+  GlyphInfo glyphInfo{};
+  glyphInfo.advance = static_cast<float>(advance);
+  glyphInfo.u0 = static_cast<float>(static_cast<double>(cellX) + kGlyphUvInset) / static_cast<float>(atlas.width);
+  glyphInfo.v0 = static_cast<float>(static_cast<double>(cellY) + kGlyphUvInset) / static_cast<float>(atlas.height);
+  glyphInfo.u1 =
+      static_cast<float>(static_cast<double>(cellX + kGlyphCellSize) - kGlyphUvInset) / static_cast<float>(atlas.width);
+  glyphInfo.v1 =
+      static_cast<float>(static_cast<double>(cellY + kGlyphCellSize) - kGlyphUvInset) / static_cast<float>(atlas.height);
+
+  // Glyphs without outlines (space) need no pixels; their plane size stays 0 and nothing is drawn.
+  if (!shape.contours.empty()) {
+    shape.normalize();
+    shape.inverseYAxis = true;
+    edgeColoringSimple(shape, 3.0);
+
+    const msdfgen::Shape::Bounds bounds = shape.getBounds();
+    const double glyphWidth = std::max(bounds.r - bounds.l, 1e-4);
+    const double glyphHeight = std::max(bounds.t - bounds.b, 1e-4);
+    const double usableSize = static_cast<double>(kGlyphCellSize) - kGlyphPadding * 2.0;
+    const double scale = usableSize / std::max(glyphWidth, glyphHeight);
+    const Vector2 translate(kGlyphPadding / scale - bounds.l, kGlyphPadding / scale - bounds.b);
+    const SDFTransformation transformation(Projection(scale, translate), Range(atlas.pxRange / scale));
+
+    glyphInfo.planeLeft = static_cast<float>(bounds.l - (kGlyphPadding - kGlyphUvInset) / scale);
+    glyphInfo.planeBottom = static_cast<float>(bounds.b - (kGlyphPadding - kGlyphUvInset) / scale);
+    glyphInfo.planeRight =
+        static_cast<float>(bounds.l + (static_cast<double>(kGlyphCellSize) - kGlyphPadding - kGlyphUvInset) / scale);
+    glyphInfo.planeTop =
+        static_cast<float>(bounds.b + (static_cast<double>(kGlyphCellSize) - kGlyphPadding - kGlyphUvInset) / scale);
+
+    Bitmap<float, 3> bitmap(kGlyphCellSize, kGlyphCellSize);
+    generateMSDF(bitmap, shape, transformation);
+
+    PendingGlyph pending;
+    pending.cellX = cellX;
+    pending.cellY = cellY;
+    pending.pixels.resize(static_cast<size_t>(kGlyphCellSize) * kGlyphCellSize * 4);
+    for (uint32_t y = 0; y < kGlyphCellSize; ++y) {
+      for (uint32_t x = 0; x < kGlyphCellSize; ++x) {
+        const size_t index = (static_cast<size_t>(y) * kGlyphCellSize + x) * 4;
+        const int bx = static_cast<int>(x);
+        const int by = static_cast<int>(y);
+        pending.pixels[index + 0] = static_cast<unsigned char>(Clamp01(bitmap(bx, by)[0]) * 255.0f);
+        pending.pixels[index + 1] = static_cast<unsigned char>(Clamp01(bitmap(bx, by)[1]) * 255.0f);
+        pending.pixels[index + 2] = static_cast<unsigned char>(Clamp01(bitmap(bx, by)[2]) * 255.0f);
+        pending.pixels[index + 3] = 255;
+      }
+    }
+    atlas.pending.push_back(std::move(pending));
+  }
+
+  atlas.glyphs.emplace(codepoint, glyphInfo);
+  return true;
+}
+
+void VulkanDevice::_FlushPendingGlyphs()
+{
+  for (FontAtlas& atlas : _fontAtlases) {
+    if (atlas.pending.empty() || atlas.image == VK_NULL_HANDLE) {
+      continue;
+    }
+
+    constexpr VkDeviceSize kGlyphBytes = static_cast<VkDeviceSize>(kGlyphCellSize) * kGlyphCellSize * 4;
+    const VkDeviceSize byteSize = kGlyphBytes * atlas.pending.size();
+
+    VkBuffer stagingBuffer = VK_NULL_HANDLE;
+    VmaAllocation stagingAllocation = nullptr;
+    _CreateBuffer(byteSize,
+                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                  stagingBuffer,
+                  stagingAllocation);
+
+    void* mappedMemory = nullptr;
+    CheckVk(vmaMapMemory(_allocator, stagingAllocation, &mappedMemory), "Failed to map glyph staging buffer");
+    std::vector<VkBufferImageCopy> regions;
+    regions.reserve(atlas.pending.size());
+    for (size_t index = 0; index < atlas.pending.size(); ++index) {
+      const PendingGlyph& glyph = atlas.pending[index];
+      std::memcpy(static_cast<uint8_t*>(mappedMemory) + kGlyphBytes * index, glyph.pixels.data(), kGlyphBytes);
+
+      VkBufferImageCopy region{};
+      region.bufferOffset = kGlyphBytes * index;
+      region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      region.imageSubresource.layerCount = 1;
+      region.imageOffset = {static_cast<int32_t>(glyph.cellX), static_cast<int32_t>(glyph.cellY), 0};
+      region.imageExtent = {kGlyphCellSize, kGlyphCellSize, 1};
+      regions.push_back(region);
+    }
+    vmaUnmapMemory(_allocator, stagingAllocation);
+
+    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    _BeginSingleUseCommands(commandBuffer);
+    _RecordImageBarrier(commandBuffer,
+                        atlas.image,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdCopyBufferToImage(commandBuffer,
+                           stagingBuffer,
+                           atlas.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           static_cast<uint32_t>(regions.size()),
+                           regions.data());
+    _RecordImageBarrier(commandBuffer,
+                        atlas.image,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    _EndSingleUseCommands(commandBuffer);
+
+    vmaDestroyBuffer(_allocator, stagingBuffer, stagingAllocation);
+    atlas.pending.clear();
+  }
 }
 
 void VulkanDevice::_UploadRgbaImage(uint32_t width,
@@ -1280,26 +1355,35 @@ void VulkanDevice::_DestroyImages()
   _imageLookup.clear();
 }
 
-void VulkanDevice::_DestroyFontAtlas()
+void VulkanDevice::_DestroyFontAtlas(FontAtlas& atlas)
 {
+  if (atlas.font != nullptr) {
+    msdfgen::destroyFont(atlas.font);
+  }
+  if (atlas.freetype != nullptr) {
+    msdfgen::deinitializeFreetype(atlas.freetype);
+  }
+  atlas.font = nullptr;
+  atlas.freetype = nullptr;
+
   if (_device == VK_NULL_HANDLE) {
-    _fontAtlas = FontAtlas{};
+    atlas = FontAtlas{};
     return;
   }
 
-  if (_fontAtlas.descriptorSet != VK_NULL_HANDLE) {
-    vkFreeDescriptorSets(_device, _descriptorPool, 1, &_fontAtlas.descriptorSet);
-    _fontAtlas.descriptorSet = VK_NULL_HANDLE;
+  if (atlas.descriptorSet != VK_NULL_HANDLE) {
+    vkFreeDescriptorSets(_device, _descriptorPool, 1, &atlas.descriptorSet);
+    atlas.descriptorSet = VK_NULL_HANDLE;
   }
 
-  if (_fontAtlas.imageView != VK_NULL_HANDLE) {
-    vkDestroyImageView(_device, _fontAtlas.imageView, nullptr);
+  if (atlas.imageView != VK_NULL_HANDLE) {
+    vkDestroyImageView(_device, atlas.imageView, nullptr);
   }
-  if (_fontAtlas.image != VK_NULL_HANDLE) {
-    vmaDestroyImage(_allocator, _fontAtlas.image, _fontAtlas.allocation);
+  if (atlas.image != VK_NULL_HANDLE) {
+    vmaDestroyImage(_allocator, atlas.image, atlas.allocation);
   }
 
-  _fontAtlas = FontAtlas{};
+  atlas = FontAtlas{};
 }
 
 void VulkanDevice::_RecreateSwapchain(uint32_t width, uint32_t height)
@@ -1433,15 +1517,41 @@ VkPresentModeKHR VulkanDevice::_ChoosePresentMode(const std::vector<VkPresentMod
   return VK_PRESENT_MODE_FIFO_KHR;
 }
 
-VulkanDevice::GlyphInfo VulkanDevice::_ResolveGlyph(char codepoint) const
+VulkanDevice::GlyphInfo VulkanDevice::_ResolveGlyph(FontAtlas& atlas, char32_t codepoint) const
 {
-  if (const auto iterator = _fontAtlas.glyphs.find(codepoint); iterator != _fontAtlas.glyphs.end()) {
+  if (const auto iterator = atlas.glyphs.find(codepoint); iterator != atlas.glyphs.end()) {
     return iterator->second;
   }
-  if (const auto fallback = _fontAtlas.glyphs.find('?'); fallback != _fontAtlas.glyphs.end()) {
-    return fallback->second;
+  if (_RasterizeGlyph(atlas, codepoint)) {
+    return atlas.glyphs.at(codepoint);
   }
-  return GlyphInfo{};
+  // Remember the fallback so the font is not asked again for a glyph it does not have.
+  GlyphInfo fallback{};
+  if (codepoint != U'?') {
+    fallback = _ResolveGlyph(atlas, U'?');
+  }
+  atlas.glyphs.emplace(codepoint, fallback);
+  return fallback;
+}
+
+VulkanDevice::FontAtlas& VulkanDevice::_Atlas(Font font) const
+{
+  const auto index = static_cast<size_t>(font);
+  return _fontAtlases[index < _fontAtlases.size() ? index : 0];
+}
+
+float VulkanDevice::MeasureText(std::string_view text, float pixelSize, Font font) const
+{
+  FontAtlas& atlas = _Atlas(font);
+  float width = 0.0f;
+  for (size_t index = 0; index < text.size();) {
+    const char32_t codepoint = text::DecodeUtf8(text, index);
+    if (codepoint == U'\n') {
+      break;
+    }
+    width += _ResolveGlyph(atlas, codepoint).advance * pixelSize;
+  }
+  return width;
 }
 
 void VulkanDevice::_CreateImage(uint32_t width,
@@ -1707,17 +1817,19 @@ void VulkanDevice::_RecordTextDraw(VkCommandBuffer commandBuffer,
                                    const VkExtent2D& targetSize,
                                    const TextCommand& command) const
 {
+  FontAtlas& atlas = _Atlas(command.font);
   float penX = command.x;
-  float penY = command.y + command.pixelSize * _fontAtlas.ascender;
+  float penY = command.y + command.pixelSize * atlas.ascender;
 
-  for (char character : command.text) {
-    if (character == '\n') {
+  for (size_t index = 0; index < command.text.size();) {
+    const char32_t codepoint = text::DecodeUtf8(command.text, index);
+    if (codepoint == U'\n') {
       penX = command.x;
-      penY += command.pixelSize * _fontAtlas.lineHeight;
+      penY += command.pixelSize * atlas.lineHeight;
       continue;
     }
 
-    const GlyphInfo glyph = _ResolveGlyph(character);
+    const GlyphInfo glyph = _ResolveGlyph(atlas, codepoint);
     const float glyphWidth = (glyph.planeRight - glyph.planeLeft) * command.pixelSize;
     const float glyphHeight = (glyph.planeTop - glyph.planeBottom) * command.pixelSize;
 
@@ -1737,7 +1849,7 @@ void VulkanDevice::_RecordTextDraw(VkCommandBuffer commandBuffer,
       pushConstants.color[3] = command.color.a;
       pushConstants.canvasSize[0] = static_cast<float>(targetSize.width);
       pushConstants.canvasSize[1] = static_cast<float>(targetSize.height);
-      pushConstants.pxRange = _fontAtlas.pxRange;
+      pushConstants.pxRange = atlas.pxRange;
 
       vkCmdPushConstants(commandBuffer,
                          _textPipelineLayout,

@@ -5,6 +5,7 @@
 #include "ui/panels/MaterialGraphPanel.h"
 #include "ui/panels/PlaybackPanel.h"
 #include "ui/panels/PropertiesPanel.h"
+#include "ui/panels/ScriptingPanel.h"
 #include "ui/panels/StageGraphPanel.h"
 #include "ui/panels/Viewport.h"
 
@@ -198,6 +199,27 @@ void Panel::DrawText(std::string_view text, float x, float y, float pixelSize, c
 {
   const float scale = std::max(GetContentScale(), 1.0f);
   _textCommands.push_back(render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color});
+}
+
+void Panel::DrawText(std::string_view text,
+                     float x,
+                     float y,
+                     float pixelSize,
+                     const render::Color& color,
+                     render::Font font)
+{
+  const float scale = std::max(GetContentScale(), 1.0f);
+  _textCommands.push_back(
+      render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color, font});
+}
+
+float Panel::MeasureText(std::string_view text, float pixelSize, render::Font font) const
+{
+  if (_device == nullptr) {
+    // Rough estimate before the device is attached; real measurements follow on the first frame.
+    return static_cast<float>(text.size()) * pixelSize * 0.55f;
+  }
+  return _device->MeasureText(text, pixelSize, font);
 }
 
 void Panel::DrawImage(const std::filesystem::path& path,
@@ -439,6 +461,11 @@ bool Panel::IsSearchOpen() const
   return _search.IsOpen();
 }
 
+bool Panel::WantsTextInput() const
+{
+  return IsSearchOpen();
+}
+
 bool Panel::SupportsSearch() const
 {
   return true;
@@ -594,6 +621,7 @@ const std::vector<Panel::PanelTypeOption>& Panel::_AvailablePanelTypes()
       {PanelType::StageGraph, "Stage Graph"},
       {PanelType::MaterialGraph, "Material Graph"},
       {PanelType::Playback, "Playback"},
+      {PanelType::Scripting, "Scripting"},
   };
   return kTypes;
 }
@@ -615,6 +643,8 @@ std::unique_ptr<Panel> Panel::_CreatePanel(PanelType type)
       return std::make_unique<MaterialGraphPanel>();
     case PanelType::Playback:
       return std::make_unique<PlaybackPanel>();
+    case PanelType::Scripting:
+      return std::make_unique<ScriptingPanel>();
   }
 
   return nullptr;

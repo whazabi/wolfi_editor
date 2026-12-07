@@ -33,7 +33,7 @@ class PlaybackState;
 
 namespace wolfi::ui {
 
-enum class PanelType { Base, Viewport, Log, Properties, StageGraph, MaterialGraph, Playback };
+enum class PanelType { Base, Viewport, Log, Properties, StageGraph, MaterialGraph, Playback, Scripting };
 
 struct PanelHeader {
   std::string label;
@@ -73,6 +73,14 @@ class Panel {
   void Draw(float x, float y, float width, float height, const render::Color& color);
   void Draw(const render::RectCommand& command);
   void DrawText(std::string_view text, float x, float y, float pixelSize, const render::Color& color);
+  void DrawText(std::string_view text,
+                float x,
+                float y,
+                float pixelSize,
+                const render::Color& color,
+                render::Font font);
+  // Width of `text` in panel-local units when drawn at pixelSize. Stops at the first newline.
+  [[nodiscard]] float MeasureText(std::string_view text, float pixelSize, render::Font font = render::Font::Ui) const;
   // Draws an SVG or PNG file into the given rect (panel-local units, scaled like Draw/DrawText).
   // The texel color is multiplied by tint, so white SVG icons take on the tint color.
   void DrawImage(const std::filesystem::path& path,
@@ -124,6 +132,12 @@ class Panel {
   void OpenSearch();
   void CloseSearch();
   [[nodiscard]] bool IsSearchOpen() const;
+  // True while the panel consumes typed text (open search field, focused text editor). The Workspace then
+  // leaves keys with global bindings (Ctrl+Z, Delete) to the panel.
+  [[nodiscard]] virtual bool WantsTextInput() const;
+  // Set by the Workspace every frame: true while key events go to this panel.
+  void SetHasKeyboardFocus(bool focused) { _hasKeyboardFocus = focused; }
+  [[nodiscard]] bool HasKeyboardFocus() const { return _hasKeyboardFocus; }
 
  protected:
   // --- Search customization hooks -------------------------------------------------------------
@@ -183,6 +197,7 @@ class Panel {
   functions::SearchBar _searchBar;
   std::optional<PanelType> _requestedPanelType;
   bool _stageEdited = false;
+  bool _hasKeyboardFocus = false;
   float _lastLocalX = -1.0f;
   float _lastLocalY = -1.0f;
 };
