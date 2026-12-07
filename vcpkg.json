@@ -13,6 +13,7 @@
       "version>=": "26.8",
       "features": [
         "imaging",
+        "materialx",
         "vulkan"
       ]
     }
@@ -20,7 +21,7 @@
   "builtin-baseline": "e6d62cc9ce8f8d9687df14521118f2ec3c10ee6a",
   "features": {
     "deploy": {
-      "description": "Portable deploy build: vcpkg Vulkan loader with Xlib/XCB WSI for linking (host loader is used at runtime) and glslang shader tools",
+      "description": "Portable deploy build: vcpkg Vulkan loader with Xlib/XCB WSI for linking (host loader is used at runtime) and slangc shader compiler",
       "dependencies": [
         {
           "name": "vulkan-loader",
@@ -31,12 +32,8 @@
           ]
         },
         {
-          "name": "glslang",
-          "host": true,
-          "default-features": false,
-          "features": [
-            "tools"
-          ]
+          "name": "shader-slang",
+          "host": true
         }
       ]
     }
