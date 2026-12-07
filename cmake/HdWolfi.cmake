@@ -12,26 +12,10 @@ include_guard(GLOBAL)
 include(ExternalProject)
 
 set(WOLFI_HDWOLFI_REPO "whazabi/wolfkano")
-set(WOLFI_HDWOLFI_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/wolfkano")
+# Submodule checkout and the editor-side vcpkg setup (MaterialX overlay,
+# "hdwolfi" manifest feature) happen before project(): HdWolfiVcpkg.cmake.
+include("${CMAKE_CURRENT_LIST_DIR}/HdWolfiVcpkg.cmake")
 find_package(Git REQUIRED)
-
-# ---------------------------------------------------------------------------
-# Make sure the submodule is checked out. Git LFS smudging is skipped: the LFS
-# objects are test/example scenes (~1 GB) that the plugin build never reads.
-# ---------------------------------------------------------------------------
-if(NOT EXISTS "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt")
-    message(STATUS "HdWolfi: initializing submodule external/wolfkano")
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" -E env GIT_LFS_SKIP_SMUDGE=1
-            "${GIT_EXECUTABLE}" submodule update --init external/wolfkano
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        RESULT_VARIABLE _hdwolfi_submodule_result)
-    if(NOT _hdwolfi_submodule_result EQUAL 0
-       OR NOT EXISTS "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR "HdWolfi: external/wolfkano is missing. Run "
-            "`GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfkano`.")
-    endif()
-endif()
 
 execute_process(
     COMMAND "${GIT_EXECUTABLE}" describe --tags --always --dirty
@@ -88,6 +72,33 @@ if(NOT _hdwolfi_manifest_result EQUAL 0)
     message(FATAL_ERROR "HdWolfi: patching the vcpkg manifest failed")
 endif()
 
+# The plugin uses exactly the editor's overlays (its own ports included via
+# HdWolfiVcpkg.cmake), so MaterialX/USD resolve to the editor's packages.
+# They go into a vcpkg-configuration.json next to the manifest copy rather
+# than onto the command line: ExternalProject would split multi-path lists.
+# wolfkano's own overlay triplets are left out on purpose: a different
+# host-triplet file changes every package's ABI hash, rebuilding USD.
+set(_hdwolfi_config "{}")
+foreach(_overlay_kind ports triplets)
+    string(TOUPPER "${_overlay_kind}" _overlay_var)
+    set(_overlay_json "[]")
+    set(_overlay_index 0)
+    foreach(_overlay_dir IN LISTS VCPKG_OVERLAY_${_overlay_var})
+        file(REAL_PATH "${_overlay_dir}" _overlay_dir)
+        string(JSON _overlay_json SET "${_overlay_json}" ${_overlay_index} "\"${_overlay_dir}\"")
+        math(EXPR _overlay_index "${_overlay_index} + 1")
+    endforeach()
+    string(JSON _hdwolfi_config SET "${_hdwolfi_config}" "overlay-${_overlay_kind}" "${_overlay_json}")
+endforeach()
+set(_hdwolfi_config_file "${WOLFI_HDWOLFI_MANIFEST_DIR}/vcpkg-configuration.json")
+set(_hdwolfi_config_previous "")
+if(EXISTS "${_hdwolfi_config_file}")
+    file(READ "${_hdwolfi_config_file}" _hdwolfi_config_previous)
+endif()
+if(NOT _hdwolfi_config_previous STREQUAL "${_hdwolfi_config}\n")
+    file(WRITE "${_hdwolfi_config_file}" "${_hdwolfi_config}\n")
+endif()
+
 set(_hdwolfi_cache_args
     "-DCMAKE_BUILD_TYPE:STRING=Release"
     "-DCMAKE_INSTALL_PREFIX:PATH=${WOLFI_HDWOLFI_STAGE}"
@@ -109,7 +120,7 @@ if(CMAKE_CXX_COMPILER)
     list(APPEND _hdwolfi_cache_args "-DCMAKE_CXX_COMPILER:FILEPATH=${CMAKE_CXX_COMPILER}")
 endif()
 foreach(forwarded_var
-    CMAKE_TOOLCHAIN_FILE VCPKG_TARGET_TRIPLET VCPKG_HOST_TRIPLET VCPKG_OVERLAY_TRIPLETS VCPKG_OVERLAY_PORTS)
+    CMAKE_TOOLCHAIN_FILE VCPKG_TARGET_TRIPLET VCPKG_HOST_TRIPLET)
     if(DEFINED ${forwarded_var} AND NOT "${${forwarded_var}}" STREQUAL "")
         set(_forwarded_value "${${forwarded_var}}")
         if(WIN32)

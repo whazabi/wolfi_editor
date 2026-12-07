@@ -1,15 +1,21 @@
 cmake_minimum_required(VERSION 3.26)
 
+# WOLFI_PORTABLE builds a relocatable install tree for `make deploy`:
+# no absolute source/build paths are baked in and RUNPATH is $ORIGIN.
+option(WOLFI_PORTABLE "Build a relocatable, deployable install tree" OFF)
+option(WOLFI_WITH_HDWOLFI "Bundle the HdWolfi Hydra render plugin (requires WOLFI_PORTABLE)" OFF)
+
+# Before project(): vcpkg installs dependencies there and must see HdWolfi's
+# MaterialX overlay and manifest feature.
+if(WOLFI_WITH_HDWOLFI)
+    include(cmake/HdWolfiVcpkg.cmake)
+endif()
+
 project(wolfi-editor VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-
-# WOLFI_PORTABLE builds a relocatable install tree for `make deploy`:
-# no absolute source/build paths are baked in and RUNPATH is $ORIGIN.
-option(WOLFI_PORTABLE "Build a relocatable, deployable install tree" OFF)
-option(WOLFI_WITH_HDWOLFI "Bundle the HdWolfi Hydra render plugin (requires WOLFI_PORTABLE)" OFF)
 
 find_package(Vulkan REQUIRED)
 

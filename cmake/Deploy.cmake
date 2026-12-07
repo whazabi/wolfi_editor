@@ -84,7 +84,9 @@ if(WIN32)
     file(GLOB WOLFI_USD_SHARED_LIBS "${WOLFI_DEPS_ROOT}/bin/*.dll")
     list(FILTER WOLFI_USD_SHARED_LIBS EXCLUDE REGEX "/[Vv][Uu][Ll][Kk][Aa][Nn]-1\\.dll$")
 else()
-    file(GLOB WOLFI_USD_SHARED_LIBS "${WOLFI_DEPS_ROOT}/lib/libusd_*.so*")
+    # MaterialX is shared too (deploy triplet) and only reached via USD plugins.
+    file(GLOB WOLFI_USD_SHARED_LIBS
+        "${WOLFI_DEPS_ROOT}/lib/libusd_*.so*" "${WOLFI_DEPS_ROOT}/lib/libMaterialX*.so*")
 endif()
 if(NOT WOLFI_USD_SHARED_LIBS)
     message(FATAL_ERROR "Deploy: no USD shared libraries found under ${WOLFI_DEPS_ROOT}")
