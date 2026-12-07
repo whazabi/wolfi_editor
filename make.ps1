@@ -35,6 +35,7 @@ function Show-Help {
     Write-Host "  debug          - Build Debug configuration"
     Write-Host "  release        - Build Release configuration"
     Write-Host "  deploy         - Build a portable Windows x64 EXE"
+    Write-Host "  update-hdwolfi - Move external/wolfkano to its newest tag and stage it"
     Write-Host "  install        - Install the project"
     Write-Host "  run            - Build and run wolfi-editor"
     Write-Host "  info           - Print detected environment"
@@ -454,6 +455,42 @@ function Invoke-Deploy {
     }
 }
 
+# Point the HdWolfi submodule at wolfkano's newest tag (version-sorted, a
+# release ranks above its -rc/-beta tags) and stage it. LFS smudging is skipped:
+# the plugin build doesn't need wolfkano's LFS test scenes.
+function Invoke-UpdateHdWolfi {
+    $submodule = "external/wolfkano"
+    $previousSkipSmudge = $env:GIT_LFS_SKIP_SMUDGE
+    $env:GIT_LFS_SKIP_SMUDGE = "1"
+    try {
+        & git submodule update --init $submodule
+        if ($LASTEXITCODE -ne 0) { throw "Could not initialize $submodule." }
+        if (& git -C $submodule status --porcelain) {
+            throw "$submodule has local changes; commit or discard them first."
+        }
+        & git -C $submodule fetch --tags --force --quiet origin
+        if ($LASTEXITCODE -ne 0) { throw "Could not fetch wolfkano tags." }
+
+        $old = & git -C $submodule describe --tags --always
+        $new = & git -C $submodule -c versionsort.suffix=- tag --sort=-v:refname |
+            Select-Object -First 1
+        if (-not $new) { throw "wolfkano has no tags." }
+
+        & git -C $submodule checkout --quiet $new
+        if ($LASTEXITCODE -ne 0) { throw "Could not check out $new." }
+        & git add $submodule
+        if ($LASTEXITCODE -ne 0) { throw "Could not stage $submodule." }
+
+        if ($old -eq $new) {
+            Write-Host "HdWolfi is already at the newest tag ($new)" -ForegroundColor Green
+        } else {
+            Write-Host "HdWolfi: $old -> $new (staged; commit to pin it)" -ForegroundColor Green
+        }
+    } finally {
+        $env:GIT_LFS_SKIP_SMUDGE = $previousSkipSmudge
+    }
+}
+
 function Invoke-Clean {
     Write-Host "Cleaning build directory '$BuildDir'..." -ForegroundColor Yellow
     if (Test-Path $BuildDir) {
@@ -528,6 +565,7 @@ try {
             }
             Invoke-Deploy
         }
+        "update-hdwolfi" { Invoke-UpdateHdWolfi }
         "install" { Invoke-Install }
         "run" { Invoke-Run }
         "info" { Show-Info }
