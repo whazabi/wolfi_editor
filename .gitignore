@@ -41,3 +41,7 @@
 *.dwo
 
 build/
+# Deploy (make deploy)
+!/cmake/
+build-deploy/
+dist/

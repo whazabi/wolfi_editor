@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wolfi Editor
+Comment=Vulkan-based USD scene editor
+Exec=wolfi-editor.sh
+Icon=wolfi-editor
+Categories=Graphics;3DGraphics;
+Terminal=false

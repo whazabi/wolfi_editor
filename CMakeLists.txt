@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.26)
 
+# WOLFI_PORTABLE builds a relocatable install tree for `make deploy`:
+# no absolute source/build paths are baked in and RUNPATH is $ORIGIN.
+option(WOLFI_PORTABLE "Build a relocatable, deployable install tree" OFF)
+option(WOLFI_WITH_HDWOLFI "Bundle the HdWolfi Hydra render plugin (requires WOLFI_PORTABLE)" OFF)
+
+# Before project(): vcpkg installs dependencies there and must see HdWolfi's
+# MaterialX overlay and manifest feature.
+if(WOLFI_WITH_HDWOLFI)
+    include(cmake/HdWolfiVcpkg.cmake)
+endif()
+
 project(wolfi-editor VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -8,10 +19,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Vulkan REQUIRED)
 
-# The vcpkg Vulkan loader is built without Xlib WSI support, so
+# The default vcpkg Vulkan loader is built without Xlib WSI support, so
 # libusd_hgiVulkan's reference to vkGetPhysicalDeviceXlibPresentationSupportKHR
-# goes unresolved. Use the system loader, which includes Xlib WSI.
-if(UNIX AND NOT APPLE AND TARGET Vulkan::Vulkan)
+# goes unresolved. Dev builds link the system loader, which includes Xlib WSI.
+# Portable builds enable the vcpkg manifest feature "deploy" instead, which
+# builds the vcpkg loader with Xlib/XCB WSI; only its soname is recorded, so
+# the host's libvulkan.so.1 is used at runtime.
+if(UNIX AND NOT APPLE AND NOT WOLFI_PORTABLE AND TARGET Vulkan::Vulkan)
     find_library(_WOLFI_SYSTEM_VULKAN vulkan
         PATHS /usr/lib/x86_64-linux-gnu /usr/lib /usr/local/lib
         NO_DEFAULT_PATH)
@@ -65,7 +79,21 @@ if(NOT WOLFI_MSDFGEN_LIBS)
     message(FATAL_ERROR "Could not find usable imported msdfgen targets after find_package(msdfgen CONFIG REQUIRED).")
 endif()
 
-find_program(SLANGC_EXECUTABLE NAMES slangc HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/Bin")
+# Deploy builds get slangc from vcpkg (manifest feature "deploy", host tool).
+# vcpkg only exposes the host triplet when it is passed in (make.ps1 does;
+# on Linux vcpkg picks its default internally), so otherwise search every
+# installed triplet's tools.
+set(_WOLFI_VCPKG_SLANG_TOOLS "")
+if(DEFINED VCPKG_INSTALLED_DIR)
+    if(DEFINED VCPKG_HOST_TRIPLET AND NOT VCPKG_HOST_TRIPLET STREQUAL "")
+        set(_WOLFI_VCPKG_SLANG_TOOLS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/shader-slang")
+    else()
+        file(GLOB _WOLFI_VCPKG_SLANG_TOOLS LIST_DIRECTORIES true
+            "${VCPKG_INSTALLED_DIR}/*/tools/shader-slang")
+    endif()
+endif()
+find_program(SLANGC_EXECUTABLE NAMES slangc
+    HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/Bin" ${_WOLFI_VCPKG_SLANG_TOOLS})
 
 if(NOT SLANGC_EXECUTABLE)
     message(FATAL_ERROR "slangc was not found. Install the Vulkan SDK (which ships slangc) or add slangc to PATH.")
@@ -108,6 +136,8 @@ add_executable(wolfi-editor
     src/app/EditorApplication.h
     src/app/PluginPathResolver.cpp
     src/app/PluginPathResolver.h
+    src/app/RuntimePaths.cpp
+    src/app/RuntimePaths.h
     src/app/Workspace.h
     src/render/DrawCommands.h
     src/render/ImageLoader.cpp
@@ -191,9 +221,16 @@ add_dependencies(wolfi-editor wolfi-editor-shaders)
 target_compile_definitions(wolfi-editor PRIVATE
     NOMINMAX
     WOLFIHYDRA_EXPORTS
-    WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
 )
+
+# Dev builds fall back to the source/build trees for assets and shaders.
+# Portable builds resolve them next to the executable only (src/app/RuntimePaths.cpp).
+if(NOT WOLFI_PORTABLE)
+    target_compile_definitions(wolfi-editor PRIVATE
+        WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+    )
+endif()
 
 if(WIN32)
     target_compile_definitions(wolfi-editor PRIVATE
@@ -219,7 +256,8 @@ target_link_libraries(wolfi-editor PRIVATE
     ${PXR_LIBRARIES}
 )
 
-if(WIN32 OR (UNIX AND NOT APPLE))
+if((UNIX AND NOT APPLE) OR (WIN32 AND NOT WOLFI_PORTABLE AND
+    (EXISTS "${pxr_DIR}/../../lib/usd" OR EXISTS "${pxr_DIR}/../../debug/lib/usd")))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
@@ -228,7 +266,8 @@ if(WIN32 OR (UNIX AND NOT APPLE))
     )
 endif()
 
-if((WIN32 OR (UNIX AND NOT APPLE)) AND (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
+if(((WIN32 AND NOT WOLFI_PORTABLE) OR (UNIX AND NOT APPLE)) AND
+    (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>plugin/usd"
@@ -260,7 +299,8 @@ endif()
 
 # USD bin/ only exists on some platforms/configurations (e.g. Windows).
 # Skip the copy when the directory is absent to avoid a post-build error.
-if(EXISTS "${pxr_DIR}/../../bin" OR EXISTS "${pxr_DIR}/../../debug/bin")
+if(NOT (WIN32 AND WOLFI_PORTABLE) AND
+    (EXISTS "${pxr_DIR}/../../bin" OR EXISTS "${pxr_DIR}/../../debug/bin"))
     add_custom_command(TARGET wolfi-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>bin"
@@ -293,3 +333,9 @@ target_include_directories(wolfi-editor PRIVATE
 set_target_properties(wolfi-editor PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
+
+if(WOLFI_PORTABLE)
+    include(cmake/Deploy.cmake)
+elseif(WOLFI_WITH_HDWOLFI)
+    message(FATAL_ERROR "WOLFI_WITH_HDWOLFI requires WOLFI_PORTABLE=ON (use `make deploy HDWOLFI=1`).")
+endif()

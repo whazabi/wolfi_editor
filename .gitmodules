@@ -1,0 +1,4 @@
+[submodule "external/wolfkano"]
+	path = external/wolfkano
+	url = https://github.com/whazabi/wolfkano.git
+	branch = release

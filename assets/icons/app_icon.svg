@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">WolfiKano Slate Vent — front-facing wolf on an erupting volcano</title>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#212633"/>
+  <circle cx="128" cy="117" r="79" fill="#262E3B" stroke="#47546B" stroke-width="2"/>
+
+  <!-- Broad lava fountain -->
+  <path fill="#E67F6D" d="M109 118c-4-25-20-44-44-53 24-2 43 9 54 28-2-26 8-46 28-59-9 19-9 40-6 59 12-16 29-20 50-16-23 10-39 25-43 41Z"/>
+  <path fill="#FFD093" d="M120 115c-3-15-9-26-18-35 13 5 22 17 27 30 0-23 7-35 16-43-3 15-2 30-7 49Z"/>
+  <path fill="#E67F6D" d="m86 53-10-12 15 5 4 8Zm79 8 8-13 10-2-9 12Z"/>
+
+  <!-- Slate cone with blue facets -->
+  <path fill="#47546B" d="m28 214 47-65 23-32 19-9h27l16 10 17 24 51 72a4 4 0 0 1-4 7H32a4 4 0 0 1-4-7Z"/>
+  <path fill="#334159" d="M144 108l16 10 17 24 51 72a4 4 0 0 1-4 7h-93l27-59-30-46Z"/>
+  <path fill="#5785CC" d="m38 207 44-58-19 41Zm144-49 32 48-31-26Z"/>
+  <path fill="#E67F6D" d="m98 117 19-9h27l16 10 11 14-27-13-16 18-16-17-25 12Z"/>
+  <path fill="#FFD093" d="m108 115 9-7h27l9 6-14 3-11 12-11-12Z"/>
+
+  <g transform="translate(40.96 102) scale(0.68)">
+    <path fill="#212633" d="M67 47a5 5 0 0 1 8-4l34 25h38l34-25a5 5 0 0 1 8 4v56l13 27-25 24-23 4-13 13h-26l-13-13-23-4-25-24 13-27Z"/>
+    <path fill="#CCE0FF" d="M75 52l32 24h42l32-24v53l12 24-20 18-23 4-13 12h-18l-13-12-23-4-20-18 12-24Z"/>
+    <path fill="#84A8DF" d="M82 65l25 22-25 12Zm92 0-25 22 25 12ZM63 129l27-19 21 9 17 13 17-13 21-9 27 19-20 18-23 4-13 12h-18l-13-12-23-4Z"/>
+    <path fill="#F2F7FA" d="M86 134l16-10 26 10 26-10 16 10-20 17-13 12h-18l-13-12Z"/>
+    <path fill="#212633" d="M93 107l20 8-4 6-14-4Zm70 0-20 8 4 6 14-4Zm-46 32h22l-5 8-6 4-6-4Z"/>
+  </g>
+</svg>

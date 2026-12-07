@@ -24,6 +24,70 @@ This repo includes a `make.ps1` and GNU `Makefile` inspired by the build structu
 
 The job limit applies to both the editor build and vcpkg dependency builds during configuration. If both `JOBS` and `-j` are supplied to GNU Make, `JOBS` sets the CMake and vcpkg limit.
 
+### Deploy (portable release package)
+
+On Windows x64, run these commands from PowerShell 7 with the MSVC x64 build
+tools, CMake, Ninja, vcpkg, and NSIS 3 installed. For a portable NSIS
+installation, add the directory containing `makensis.exe` to `PATH`.
+
+```powershell
+.\make.ps1 deploy                          # dist/wolfi-editor-<ver>-windows-x86_64.exe
+.\make.ps1 deploy -HdWolfi                 # + HdWolfi from external/wolfkano (…-hdwolfi.exe)
+.\make.ps1 deploy -Jobs 4 -DeployDistDir artifacts
+```
+
+Copy the EXE to any Windows x64 machine with a Vulkan-capable GPU driver and
+double-click it. It unpacks the editor and its runtime into a private temporary
+directory, starts the editor, and removes the temporary files on exit. Each
+launch gets its own directory. The deploy build uses Release and defaults to
+`build-deploy/windows-x64`. Override it with `-DeployBuildDir`. The first build
+compiles the vcpkg dependencies, including OpenUSD. Jobs default to the lesser
+of the logical CPU count and one job per 5 GiB of RAM, with a minimum of one.
+
+On Linux, use GNU Make.
+
+```bash
+make deploy                 # dist/wolfi-editor-<ver>-linux-x86_64.AppImage
+make deploy HDWOLFI=1       # + HdWolfi from external/wolfkano (…-hdwolfi.AppImage)
+make deploy DEPLOY_FORMAT=TXZ            # .tar.xz instead (for hosts without FUSE)
+```
+
+`make deploy` builds inside Docker (`deploy/linux/Dockerfile`, manylinux_2_28 =
+AlmaLinux 8 + gcc-toolset-14). The packages need glibc ≥ 2.27 and libstdc++ from
+GCC ≥ 6 (Ubuntu 18.04+, Debian 10+, RHEL/Rocky/Alma 8+, Fedora, Arch, SteamOS, …).
+End users only need a current Vulkan GPU driver (which provides `libvulkan.so.1`)
+and a desktop X11/GL stack. glibc, libstdc++, X11/GL and the Vulkan loader come from
+the host; everything else is bundled and stripped (~32 MB, ~47 MB with HdWolfi).
+
+Run it with `chmod +x wolfi-editor-*.AppImage && ./wolfi-editor-*.AppImage`. Without
+FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./wolfi-editor.sh`.
+
+- The first run builds all vcpkg dependencies (OpenUSD included) in the container,
+  which takes a while; later runs reuse the cache in `~/.cache/wolfi-deploy` (`DEPLOY_CACHE`).
+- Parallel jobs default to min(cores, RAM / 5 GB) because OpenUSD needs 2-3 GB per
+  compile job. Override with `JOBS=<n>` or `DEPLOY_GB_PER_JOB=<n>`.
+- Your user needs access to the Docker daemon (`docker` group).
+- The launcher `wolfi-editor.sh` sets `HGI_ENABLE_VULKAN=1`. The AppImage's generated
+  `AppRun` runs it through the desktop file's `Exec=`.
+- `deploy/vcpkg-ports/shader-slang` swaps Slang's default prebuilt Linux binaries
+  (glibc 2.34) for Slang's official glibc-2.28 build. Update its version and SHA512
+  when the vcpkg baseline moves to a newer Slang.
+- `make deploy-native` runs the same CMake/CPack steps on the Linux host.
+  The output runs on systems with the host's glibc or newer.
+- HdWolfi is built from the `external/wolfkano` submodule, pinned to a wolfkano
+  release tag. The deploy build initializes it if needed; to do it by hand, skip
+  the ~1 GB of LFS test scenes the plugin doesn't need:
+  `GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfkano`.
+  To update to the tip of Wolfkano's `release` branch on Linux or Windows, run
+  `cmake -E env GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --remote -- external/wolfkano`.
+  For a specific release, run `git -C external/wolfkano checkout <tag>`.
+  Stage the resulting pointer with `git add external/wolfkano` and commit it.
+  The build copies the submodule's vcpkg manifest and pins the copy to the
+  editor's baseline. The build fails if the OpenUSD versions differ.
+
+Packaging logic lives in `cmake/Deploy.cmake` (install rules + CPack),
+`cmake/CPackProjectConfig.cmake` (per-format settings) and `cmake/HdWolfi.cmake`.
+
 ### Windows note
 
 If you configure directly with CMake presets on Windows, prefer the Visual Studio preset unless you are already inside a Developer PowerShell:
