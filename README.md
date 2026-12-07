@@ -32,8 +32,7 @@ installation, add the directory containing `makensis.exe` to `PATH`.
 
 ```powershell
 .\make.ps1 deploy                          # dist/wolfi-editor-<ver>-windows-x86_64.exe
-.\make.ps1 deploy -HdWolfi                 # bundle the latest wolfkano release (…-hdwolfi.exe)
-.\make.ps1 deploy -HdWolfi -HdWolfiTag v0.1
+.\make.ps1 deploy -HdWolfi                 # + HdWolfi from external/wolfkano (…-hdwolfi.exe)
 .\make.ps1 deploy -Jobs 4 -DeployDistDir artifacts
 ```
 
@@ -49,8 +48,7 @@ On Linux, use GNU Make.
 
 ```bash
 make deploy                 # dist/wolfi-editor-<ver>-linux-x86_64.AppImage
-make deploy HDWOLFI=1       # + HdWolfi from the latest wolfkano release (…-hdwolfi.AppImage)
-make deploy HDWOLFI=1 HDWOLFI_TAG=v0.1   # pin a wolfkano tag
+make deploy HDWOLFI=1       # + HdWolfi from external/wolfkano (…-hdwolfi.AppImage)
 make deploy DEPLOY_FORMAT=TXZ            # .tar.xz instead (for hosts without FUSE)
 ```
 
@@ -76,8 +74,14 @@ FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./wolfi-e
   when the vcpkg baseline moves to a newer Slang.
 - `make deploy-native` runs the same CMake/CPack steps on the Linux host.
   The output runs on systems with the host's glibc or newer.
-- HdWolfi is built from source at the release tag. Its vcpkg baseline is pinned to the
-  editor's, and the build fails if its OpenUSD doesn't match the editor's.
+- HdWolfi is built from the `external/wolfkano` submodule, pinned to a wolfkano
+  release tag. The deploy build initializes it if needed; to do it by hand, skip
+  the ~1 GB of LFS test scenes the plugin doesn't need:
+  `GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfkano`.
+  To bundle another release, `git checkout <tag>` inside the submodule and commit
+  the new pointer. Its vcpkg manifest is copied and pinned to the editor's baseline
+  (the submodule stays untouched), and the build fails if its OpenUSD doesn't
+  match the editor's.
 
 Packaging logic lives in `cmake/Deploy.cmake` (install rules + CPack),
 `cmake/CPackProjectConfig.cmake` (per-format settings) and `cmake/HdWolfi.cmake`.

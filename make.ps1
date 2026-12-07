@@ -15,9 +15,7 @@ param(
 
     [string]$DeployDistDir = "dist",
 
-    [switch]$HdWolfi,
-
-    [string]$HdWolfiTag = ""
+    [switch]$HdWolfi
 )
 
 if (-not $IsWindows) {
@@ -51,8 +49,7 @@ function Show-Help {
     Write-Host "Deploy options (requires Ninja and NSIS 3)"
     Write-Host "  -DeployBuildDir <dir> (default: build-deploy/windows-x64)"
     Write-Host "  -DeployDistDir <dir>  (default: dist)"
-    Write-Host "  -HdWolfi             Bundle the latest wolfkano release"
-    Write-Host "  -HdWolfiTag <tag>     Pin the release used by -HdWolfi"
+    Write-Host "  -HdWolfi             Bundle HdWolfi from the external/wolfkano submodule"
     Write-Host ""
     Write-Host "Generator: Ninja (preferred) or Visual Studio Build Tools 2026 (fallback)"
     Write-Host ""
@@ -60,7 +57,6 @@ function Show-Help {
     Write-Host "  .\make.ps1"
     Write-Host "  .\make.ps1 release"
     Write-Host "  .\make.ps1 deploy"
-    Write-Host "  .\make.ps1 deploy -HdWolfi -HdWolfiTag v0.1"
     Write-Host "  .\make.ps1 run -Config Release"
 }
 
@@ -352,9 +348,6 @@ function Get-MakeNsisPath {
 
 function Invoke-Deploy {
     $ErrorActionPreference = "Stop"
-    if ($HdWolfiTag -and -not $HdWolfi) {
-        throw "-HdWolfiTag requires -HdWolfi."
-    }
 
     $makeNsis = Get-MakeNsisPath
     if (-not (Test-Ninja)) {
@@ -405,8 +398,7 @@ function Invoke-Deploy {
             "-DVCPKG_HOST_TRIPLET=x64-windows",
             "-DVCPKG_MANIFEST_FEATURES=deploy",
             "-DWOLFI_PORTABLE=ON",
-            "-DWOLFI_WITH_HDWOLFI=$bundleRenderer",
-            "-DWOLFI_HDWOLFI_TAG=$HdWolfiTag"
+            "-DWOLFI_WITH_HDWOLFI=$bundleRenderer"
         )
         Write-Host "Configuring Windows deploy (HdWolfi: $bundleRenderer, jobs: $deployJobs)..." -ForegroundColor Green
         & cmake @cmakeArgs

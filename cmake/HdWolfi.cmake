@@ -1,68 +1,59 @@
-# Builds the HdWolfi Hydra render plugin from a wolfkano release tag and
-# installs it into the deploy tree (bin/plugins/hdWolfi + its Slang runtime).
+# Builds the HdWolfi Hydra render plugin from the wolfkano submodule
+# (external/wolfkano, pinned to a release tag) and installs it into the deploy
+# tree (bin/plugins/hdWolfi + its Slang runtime).
 #
 # Included from cmake/Deploy.cmake when WOLFI_WITH_HDWOLFI is ON.
 # Outputs: WOLFI_HDWOLFI_RESOLVED_TAG
+#
+# To bundle another release: cd external/wolfkano && git checkout <tag>, then
+# commit the submodule pointer.
 
 include_guard(GLOBAL)
 include(ExternalProject)
 
 set(WOLFI_HDWOLFI_REPO "whazabi/wolfkano")
-set(WOLFI_HDWOLFI_TAG "" CACHE STRING
-    "wolfkano tag to bundle as HdWolfi (empty = most recent GitHub release, prereleases included)")
+set(WOLFI_HDWOLFI_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/wolfkano")
+find_package(Git REQUIRED)
 
 # ---------------------------------------------------------------------------
-# Resolve the tag. GitHub's /releases/latest skips prereleases (wolfkano's
-# releases are currently all prereleases), so walk /releases instead, which is
-# ordered newest first. Fall back to the highest version tag via git.
+# Make sure the submodule is checked out. Git LFS smudging is skipped: the LFS
+# objects are test/example scenes (~1 GB) that the plugin build never reads.
 # ---------------------------------------------------------------------------
-function(_wolfi_resolve_hdwolfi_tag out_var)
-    set(releases_json "${CMAKE_CURRENT_BINARY_DIR}/hdwolfi/releases.json")
-    file(DOWNLOAD "https://api.github.com/repos/${WOLFI_HDWOLFI_REPO}/releases?per_page=30"
-        "${releases_json}"
-        HTTPHEADER "Accept: application/vnd.github+json"
-        TLS_VERIFY ON
-        TIMEOUT 30
-        STATUS download_status)
-    list(GET download_status 0 download_code)
-    if(download_code EQUAL 0)
-        file(READ "${releases_json}" releases)
-        string(JSON release_count ERROR_VARIABLE json_error LENGTH "${releases}")
-        if(NOT json_error AND release_count GREATER 0)
-            math(EXPR last_index "${release_count} - 1")
-            foreach(index RANGE ${last_index})
-                string(JSON is_draft GET "${releases}" ${index} draft)
-                if(NOT is_draft)
-                    string(JSON tag GET "${releases}" ${index} tag_name)
-                    set(${out_var} "${tag}" PARENT_SCOPE)
-                    return()
-                endif()
-            endforeach()
-        endif()
-    endif()
-
-    message(STATUS "HdWolfi: GitHub releases API unavailable, falling back to git tags")
-    find_package(Git REQUIRED)
+if(NOT EXISTS "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt")
+    message(STATUS "HdWolfi: initializing submodule external/wolfkano")
     execute_process(
-        COMMAND "${GIT_EXECUTABLE}" -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname
-            "https://github.com/${WOLFI_HDWOLFI_REPO}.git"
-        OUTPUT_VARIABLE remote_tags
-        RESULT_VARIABLE git_result
-        OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(git_result EQUAL 0 AND remote_tags MATCHES "refs/tags/([^\n]+)")
-        set(${out_var} "${CMAKE_MATCH_1}" PARENT_SCOPE)
-        return()
+        COMMAND "${CMAKE_COMMAND}" -E env GIT_LFS_SKIP_SMUDGE=1
+            "${GIT_EXECUTABLE}" submodule update --init external/wolfkano
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        RESULT_VARIABLE _hdwolfi_submodule_result)
+    if(NOT _hdwolfi_submodule_result EQUAL 0
+       OR NOT EXISTS "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "HdWolfi: external/wolfkano is missing. Run "
+            "`GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfkano`.")
     endif()
-    message(FATAL_ERROR "HdWolfi: could not determine the latest ${WOLFI_HDWOLFI_REPO} release. "
-        "Set WOLFI_HDWOLFI_TAG to an existing release tag.")
-endfunction()
-
-if(WOLFI_HDWOLFI_TAG)
-    set(WOLFI_HDWOLFI_RESOLVED_TAG "${WOLFI_HDWOLFI_TAG}")
-else()
-    _wolfi_resolve_hdwolfi_tag(WOLFI_HDWOLFI_RESOLVED_TAG)
 endif()
-message(STATUS "HdWolfi: bundling ${WOLFI_HDWOLFI_REPO}@${WOLFI_HDWOLFI_RESOLVED_TAG}")
+
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" describe --tags --always --dirty
+    WORKING_DIRECTORY "${WOLFI_HDWOLFI_SOURCE_DIR}"
+    OUTPUT_VARIABLE WOLFI_HDWOLFI_RESOLVED_TAG
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+if(NOT WOLFI_HDWOLFI_RESOLVED_TAG)
+    set(WOLFI_HDWOLFI_RESOLVED_TAG "unknown")
+endif()
+message(STATUS "HdWolfi: bundling ${WOLFI_HDWOLFI_REPO}@${WOLFI_HDWOLFI_RESOLVED_TAG} (external/wolfkano)")
+# Re-run configure (version line, manifest) when the submodule moves.
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse --absolute-git-dir
+    WORKING_DIRECTORY "${WOLFI_HDWOLFI_SOURCE_DIR}"
+    OUTPUT_VARIABLE _hdwolfi_git_dir
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+if(_hdwolfi_git_dir AND EXISTS "${_hdwolfi_git_dir}/HEAD")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_hdwolfi_git_dir}/HEAD")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WOLFI_HDWOLFI_SOURCE_DIR}/vcpkg.json")
 
 # ---------------------------------------------------------------------------
 # Build. The plugin must be ABI-identical to the editor's OpenUSD, so its vcpkg
@@ -83,16 +74,30 @@ if(WIN32)
 endif()
 set(WOLFI_HDWOLFI_STAGE "${WOLFI_HDWOLFI_PREFIX}/stage")
 
+# wolfkano's manifest is aligned with the editor's in a copy, so the submodule
+# stays untouched; vcpkg reads it through VCPKG_MANIFEST_DIR.
+set(WOLFI_HDWOLFI_MANIFEST_DIR "${WOLFI_HDWOLFI_PREFIX}/manifest")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+        "-DMANIFEST=${WOLFI_HDWOLFI_SOURCE_DIR}/vcpkg.json"
+        "-DOUTPUT=${WOLFI_HDWOLFI_MANIFEST_DIR}/vcpkg.json"
+        "-DBASELINE=${WOLFI_VCPKG_BASELINE}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/HdWolfiPatchManifest.cmake"
+    RESULT_VARIABLE _hdwolfi_manifest_result)
+if(NOT _hdwolfi_manifest_result EQUAL 0)
+    message(FATAL_ERROR "HdWolfi: patching the vcpkg manifest failed")
+endif()
+
 set(_hdwolfi_cache_args
     "-DCMAKE_BUILD_TYPE:STRING=Release"
     "-DCMAKE_INSTALL_PREFIX:PATH=${WOLFI_HDWOLFI_STAGE}"
-    "-DBUILD_TESTING:BOOL=OFF")
+    "-DBUILD_TESTING:BOOL=OFF"
+    "-DVCPKG_MANIFEST_DIR:PATH=${WOLFI_HDWOLFI_MANIFEST_DIR}")
 set(_hdwolfi_project_dirs "")
 set(_hdwolfi_vcpkg_dir "<BINARY_DIR>/vcpkg_installed")
 if(WIN32)
     # Keep MSVC's configure and resource-compiler scratch paths short.
     set(_hdwolfi_project_dirs
-        SOURCE_DIR "${WOLFI_HDWOLFI_PREFIX}/source"
         BINARY_DIR "${WOLFI_HDWOLFI_PREFIX}/build")
     set(_hdwolfi_vcpkg_dir "${WOLFI_HDWOLFI_PREFIX}/vcpkg")
     list(APPEND _hdwolfi_cache_args "-DVCPKG_INSTALLED_DIR:PATH=${_hdwolfi_vcpkg_dir}")
@@ -116,16 +121,9 @@ foreach(forwarded_var
 endforeach()
 
 ExternalProject_Add(hdwolfi_external
-    # Source tarball of the tag: ~0.3 MB versus ~1 GB of LFS test assets in a clone.
-    URL "https://github.com/${WOLFI_HDWOLFI_REPO}/archive/refs/tags/${WOLFI_HDWOLFI_RESOLVED_TAG}.tar.gz"
-    DOWNLOAD_NAME "wolfkano-${WOLFI_HDWOLFI_RESOLVED_TAG}.tar.gz"
-    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_DIR "${WOLFI_HDWOLFI_SOURCE_DIR}"
     PREFIX "${WOLFI_HDWOLFI_PREFIX}"
     ${_hdwolfi_project_dirs}
-    PATCH_COMMAND "${CMAKE_COMMAND}"
-        "-DMANIFEST=<SOURCE_DIR>/vcpkg.json"
-        "-DBASELINE=${WOLFI_VCPKG_BASELINE}"
-        -P "${CMAKE_CURRENT_LIST_DIR}/HdWolfiPatchManifest.cmake"
     # wolfkano's top-level CMakeLists (v0.1) expands $ENV{XDG_SESSION_TYPE}
     # unquoted inside if(), which is a syntax error when the variable is unset
     # (containers, CI). It only selects the examples' window system; hdWolfi
@@ -134,6 +132,9 @@ ExternalProject_Add(hdwolfi_external
     CMAKE_CACHE_ARGS ${_hdwolfi_cache_args}
     BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config Release --target hdWolfi
     INSTALL_COMMAND "${CMAKE_COMMAND}" --install <BINARY_DIR> --config Release --component HdWolfiPlugin
+    # The source lives in the submodule, so let the inner build decide what is
+    # out of date (e.g. after checking out another tag).
+    BUILD_ALWAYS ON
     USES_TERMINAL_CONFIGURE ON
     USES_TERMINAL_BUILD ON
 )

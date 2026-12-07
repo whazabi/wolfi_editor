@@ -40,7 +40,6 @@ endif
 
 # --- Deploy (portable release package) --------------------------------------
 HDWOLFI ?= 0
-HDWOLFI_TAG ?=
 DEPLOY_FORMAT ?= AppImage
 DEPLOY_BUILD_DIR ?= build-deploy
 DEPLOY_DIST_DIR ?= dist
@@ -89,8 +88,7 @@ help:
 	@echo "  VCPKG_ROOT=/path/to/vcpkg"
 	@echo ""
 	@echo "Deploy variables:"
-	@echo "  HDWOLFI=0|1              - bundle the HdWolfi render plugin (latest wolfkano release)"
-	@echo "  HDWOLFI_TAG=<tag>        - bundle a specific wolfkano tag instead of the latest"
+	@echo "  HDWOLFI=0|1              - bundle the HdWolfi render plugin (external/wolfkano submodule)"
 	@echo "  DEPLOY_FORMAT=AppImage|TXZ"
 	@echo "  DEPLOY_CACHE=<dir>       - persistent vcpkg cache for container builds"
 	@echo "  DEPLOY_GB_PER_JOB=<n>    - RAM budget per compile job when JOBS is not set (default 5)"
@@ -178,7 +176,7 @@ deploy: deploy-image
 		-w /src \
 		$(DEPLOY_IMAGE):$(VCPKG_BASELINE) \
 		make deploy-native \
-			HDWOLFI="$(HDWOLFI)" HDWOLFI_TAG="$(HDWOLFI_TAG)" DEPLOY_FORMAT="$(DEPLOY_FORMAT)" \
+			HDWOLFI="$(HDWOLFI)" DEPLOY_FORMAT="$(DEPLOY_FORMAT)" \
 			DEPLOY_BUILD_DIR="$(DEPLOY_BUILD_DIR)" DEPLOY_DIST_DIR="$(DEPLOY_DIST_DIR)" \
 			JOBS="$(DEPLOY_JOBS)"
 endif
@@ -199,8 +197,7 @@ deploy-native: check-deps
 		-DVCPKG_TARGET_TRIPLET=$(DEPLOY_TRIPLET) \
 		-DVCPKG_MANIFEST_FEATURES=deploy \
 		-DWOLFI_PORTABLE=ON \
-		-DWOLFI_WITH_HDWOLFI=$(DEPLOY_WITH_HDWOLFI) \
-		-DWOLFI_HDWOLFI_TAG="$(HDWOLFI_TAG)"
+		-DWOLFI_WITH_HDWOLFI=$(DEPLOY_WITH_HDWOLFI)
 	VCPKG_MAX_CONCURRENCY=$(DEPLOY_JOBS) CMAKE_BUILD_PARALLEL_LEVEL=$(DEPLOY_JOBS) cmake --build "$(DEPLOY_BUILD_DIR)" --parallel $(DEPLOY_JOBS)
 	cmake -E rm -rf "$(DEPLOY_BUILD_DIR)/package"
 	cpack --config "$(DEPLOY_BUILD_DIR)/CPackConfig.cmake" -G $(DEPLOY_FORMAT) -B "$(DEPLOY_BUILD_DIR)/package"

@@ -1,4 +1,6 @@
-# cmake -DMANIFEST=<wolfkano>/vcpkg.json -DBASELINE=<sha> -P HdWolfiPatchManifest.cmake
+# cmake -DMANIFEST=<wolfkano>/vcpkg.json -DBASELINE=<sha> [-DOUTPUT=<file>] -P HdWolfiPatchManifest.cmake
+#
+# Writes to OUTPUT (default: MANIFEST in place), only when the content changes.
 #
 # Aligns wolfkano's vcpkg manifest with the editor's so OpenUSD resolves to the
 # identical package (same port version and same vcpkg ABI hash):
@@ -33,5 +35,14 @@ string(JSON dep_count LENGTH "${manifest}" dependencies)
 string(JSON manifest SET "${manifest}" dependencies ${dep_count}
     [[{"name": "vulkan-loader", "platform": "linux", "features": ["xcb", "xlib"]}]])
 
-file(WRITE "${MANIFEST}" "${manifest}\n")
+if(NOT DEFINED OUTPUT)
+    set(OUTPUT "${MANIFEST}")
+endif()
+set(previous "")
+if(EXISTS "${OUTPUT}")
+    file(READ "${OUTPUT}" previous)
+endif()
+if(NOT previous STREQUAL "${manifest}\n")
+    file(WRITE "${OUTPUT}" "${manifest}\n")
+endif()
 message(STATUS "HdWolfi: vcpkg manifest pinned to baseline ${BASELINE}")
