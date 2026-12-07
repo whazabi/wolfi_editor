@@ -74,9 +74,17 @@ if(NOT WOLFI_MSDFGEN_LIBS)
 endif()
 
 # Deploy builds get slangc from vcpkg (manifest feature "deploy", host tool).
+# vcpkg only exposes the host triplet when it is passed in (make.ps1 does;
+# on Linux vcpkg picks its default internally), so otherwise search every
+# installed triplet's tools.
 set(_WOLFI_VCPKG_SLANG_TOOLS "")
-if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_HOST_TRIPLET)
-    set(_WOLFI_VCPKG_SLANG_TOOLS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/shader-slang")
+if(DEFINED VCPKG_INSTALLED_DIR)
+    if(DEFINED VCPKG_HOST_TRIPLET AND NOT VCPKG_HOST_TRIPLET STREQUAL "")
+        set(_WOLFI_VCPKG_SLANG_TOOLS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/shader-slang")
+    else()
+        file(GLOB _WOLFI_VCPKG_SLANG_TOOLS LIST_DIRECTORIES true
+            "${VCPKG_INSTALLED_DIR}/*/tools/shader-slang")
+    endif()
 endif()
 find_program(SLANGC_EXECUTABLE NAMES slangc
     HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/Bin" ${_WOLFI_VCPKG_SLANG_TOOLS})
