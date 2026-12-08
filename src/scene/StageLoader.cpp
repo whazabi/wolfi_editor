@@ -64,7 +64,7 @@ pxr::UsdStageRefPtr CreateDefaultStage()
   const std::string meshPath = MakeReferenceIdentifier((app::AssetDirectory() / "default_mesh.usdc").generic_string());
   if (const pxr::UsdStageRefPtr meshStage = pxr::UsdStage::Open(meshPath)) {
     pxr::UsdGeomSetStageMetersPerUnit(stage, pxr::UsdGeomGetStageMetersPerUnit(meshStage));
-    ReferenceStageContent(meshStage, stage, kWorldPath, pxr::TfToken("DefaultMesh"), meshPath);
+    ReferenceStageContent(meshStage, stage, kWorldPath, pxr::TfToken(), meshPath);
   }
   return stage;
 }

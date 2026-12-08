@@ -296,8 +296,8 @@ double AxisHandleDistance(const GizmoRay& ray,
     // Square handle facing the camera: Chebyshev distance in the camera's screen axes.
     const double s = ClosestRayParameter(ray, tip);
     const pxr::GfVec3d delta = tip - (ray.origin + ray.direction * s);
-    const double boxDistance =
-        std::max(std::abs(delta * ray.screenRight), std::abs(delta * ray.screenUp)) / WorldPerPixel(ray, s);
+    const double boxDistance = std::max(std::abs(delta * ray.screenRight), std::abs(delta * ray.screenUp)) /
+                               WorldPerPixel(ray, s);
     distance = std::min(distance, boxDistance - (kGizmoScaleBoxHalfSize * scale - lineHalfWidth));
   }
   return distance;
@@ -554,8 +554,7 @@ void Viewport::RecordRenderCommands(render::VulkanDevice& device)
       }
       params.gizmoSize = static_cast<float>(_transformGizmoSize);
       params.gizmoMode = ToGizmoMode(_activeTool);
-      params.gizmoHighlightedAxis =
-          GizmoAxisIndex(_transformDragActive ? _activeTransformAxis : _hoveredTransformAxis);
+      params.gizmoHighlightedAxis = GizmoAxisIndex(_transformDragActive ? _activeTransformAxis : _hoveredTransformAxis);
     }
     device.RecordViewportComposite(GetCommandBuffer(), _viewportDescriptorSet, params);
   }
@@ -599,11 +598,8 @@ void Viewport::Draw()
     const ViewportTool tool = static_cast<ViewportTool>(i);
     if (tool == _activeTool) {
       const Bounds& bounds = _toolButtons[i].GetBounds();
-      Panel::Draw(bounds.x + 3.0f,
-                  bounds.y + 3.0f,
-                  4.0f,
-                  bounds.height - 6.0f,
-                  render::Color{0.35f, 0.68f, 1.0f, 1.0f});
+      Panel::Draw(
+          bounds.x + 3.0f, bounds.y + 3.0f, 4.0f, bounds.height - 6.0f, render::Color{0.35f, 0.68f, 1.0f, 1.0f});
     }
   }
   _DrawSelectionBox();
@@ -919,11 +915,10 @@ bool Viewport::_PointerInContent(float localX, float localY) const
 
 bool Viewport::_PointerOverControls(float localX, float localY) const
 {
-  const bool overToolButton = std::any_of(_toolButtons.begin(), _toolButtons.end(), [&](const Button& button) {
-    return button.Contains(localX, localY);
-  });
-  return overToolButton || _navigationButton.Contains(localX, localY) ||
-         _rendererButton.Contains(localX, localY) || _fpsCheckbox.Contains(localX, localY) ||
+  const bool overToolButton = std::any_of(
+      _toolButtons.begin(), _toolButtons.end(), [&](const Button& button) { return button.Contains(localX, localY); });
+  return overToolButton || _navigationButton.Contains(localX, localY) || _rendererButton.Contains(localX, localY) ||
+         _fpsCheckbox.Contains(localX, localY) ||
          (_rendererSupportsAntiAliasing && _antiAliasingCheckbox.Contains(localX, localY)) ||
          (_rendererSupportsShadowModes && _shadowButton.Contains(localX, localY));
 }
@@ -1105,10 +1100,10 @@ TransformAxis Viewport::_PickTransformAxis(double x, double y) const
   TransformAxis bestAxis = TransformAxis::None;
   for (int i = 0; i < 3; ++i) {
     const pxr::GfVec3d axis = AxisVector(kAxes[i]);
-    const double distance =
-        _activeTool == ViewportTool::Rotate ?
-            RingDistance(ray, center, axis, i, _transformGizmoSize) :
-            AxisHandleDistance(ray, center, axis, _transformGizmoSize, _activeTool == ViewportTool::Scale, scale);
+    const double distance = _activeTool == ViewportTool::Rotate ?
+                                RingDistance(ray, center, axis, i, _transformGizmoSize) :
+                                AxisHandleDistance(
+                                    ray, center, axis, _transformGizmoSize, _activeTool == ViewportTool::Scale, scale);
     if (distance < bestDistance) {
       bestDistance = distance;
       bestAxis = kAxes[i];
@@ -1187,7 +1182,8 @@ void Viewport::_FrameRange(const pxr::GfRange3d& range)
   _orbitDistance = sceneSize * 1.5;
   _orthoHeight = sceneSize * 1.2;
   _cameraTarget = center;
-  _cameraEye = center + pxr::GfVec3d(_orbitDistance * 0.5, _orbitDistance * 0.3, _orbitDistance * 0.5);
+  // Look at the content from above, mostly from the +Z side.
+  _cameraEye = center + pxr::GfVec3d(0.2, 0.1, 0.7) * _orbitDistance;
   _cameraUp = CameraUpFromForward(_Forward());
   _cameraInitialized = true;
   _SyncAnglesFromCamera();
@@ -1862,7 +1858,8 @@ void Viewport::_LayoutControls()
   _antiAliasingCheckbox.SetPosition(antiAliasingX, kRendererRowY);
   // Keep the shadow dropdown next to the FPS checkbox when the AA checkbox is hidden.
   const float shadowAnchorX = _rendererSupportsAntiAliasing ? antiAliasingX : fpsX;
-  _shadowButton.SetPosition(std::max(12.0f, shadowAnchorX - _shadowButton.GetBounds().width - kControlGap), kRendererRowY);
+  _shadowButton.SetPosition(std::max(12.0f, shadowAnchorX - _shadowButton.GetBounds().width - kControlGap),
+                            kRendererRowY);
 
   float toolY = controlsY + kControlsRowHeight + 16.0f;
   for (Button& button : _toolButtons) {
