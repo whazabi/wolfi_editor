@@ -483,7 +483,7 @@ void CodeEditor::Draw(Panel& panel)
     return;
   }
 
-  _charWidth = std::max(1.0f, panel.MeasureText("M", kFontSize, render::Font::Mono));
+  _charWidth = std::max(1.0f, panel.MeasureTextWidth("M", kFontSize, render::Font::Mono));
   if (_caretVisibleRequest) {
     _EnsureCaretVisible();
     _caretVisibleRequest = false;

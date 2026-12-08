@@ -87,7 +87,7 @@ class VulkanDevice {
   VulkanDevice() = default;
   ~VulkanDevice();
 
-  // fontDirectory holds the files of every render::Font (see _FontFileName in VulkanDevice.cpp).
+  // fontDirectory holds the font files of every render::Font (Ui: SourceSans3, Mono: SourceCodePro).
   void Initialize(GLFWwindow* window,
                   const std::filesystem::path& shaderDirectory,
                   const std::filesystem::path& fontDirectory,
@@ -112,8 +112,9 @@ class VulkanDevice {
                            const VkRect2D& scissor) const;
   void EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
   void ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
-  // Width of the longest line, using the same glyph advances as text rendering.
-  [[nodiscard]] float MeasureTextWidth(std::string_view text, float pixelSize) const;
+  // Width of the longest line of `text` drawn at pixelSize with `font`, using the same glyph advances as
+  // text rendering (same units as pixelSize).
+  [[nodiscard]] float MeasureTextWidth(std::string_view text, float pixelSize, Font font = Font::Ui) const;
   // Returns a cached GPU image for an SVG or PNG file, loading and uploading it on first use.
   // SVGs are rasterized at pixelWidth x pixelHeight; PNGs keep their native size and are cached per path.
   // Returns kInvalidImage if the file cannot be loaded (the failure is cached and logged once).
@@ -171,8 +172,6 @@ class VulkanDevice {
   {
     return _contentScale;
   }
-  // Horizontal advance of `text` drawn at pixelSize with `font` (same units as pixelSize). Stops at '\n'.
-  [[nodiscard]] float MeasureText(std::string_view text, float pixelSize, Font font = Font::Ui) const;
   [[nodiscard]] pxr::Hgi* GetHgi() const
   {
     return _hgi.get();

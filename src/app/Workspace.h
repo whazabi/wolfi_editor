@@ -122,6 +122,7 @@ class Workspace {
   double _lastFrameTime = 0.0;
 
   pxr::UsdStageRefPtr _stage;
+  pxr::UsdStageCache::Id _cachedStageId;
   // File the stage was last saved to with Save As. Empty for new stages and after Open, so that Save never
   // overwrites the opened file (the editor stage references it, so that would create a reference cycle).
   std::string _savePath;

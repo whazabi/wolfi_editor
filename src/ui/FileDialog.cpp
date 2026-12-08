@@ -251,6 +251,22 @@ std::string OpenFileDialog(const std::string& title,
   return RunDialog(request);
 }
 
+// Shows a native "save file" dialog offering the given extensions (without the dot); the first one is the
+// default. Returns the chosen path, or an empty string if the dialog was cancelled or is unavailable.
+std::string SaveFileDialog(const std::string& title,
+                           const std::string& filterName,
+                           std::initializer_list<std::string_view> extensions)
+{
+  DialogRequest request;
+  request.kind = DialogKind::Save;
+  request.title = title;
+  request.filterName = filterName;
+  for (const std::string_view extension : extensions) {
+    request.extensions.emplace_back(extension);
+  }
+  return RunDialog(request);
+}
+
 }  // namespace
 
 bool IsSupportedUsdFile(const std::string& path)

@@ -7,6 +7,9 @@
 #include "scene/StageLoader.h"
 #include "scene/StageSelection.h"
 #include "ui/FileDialog.h"
+#include "ui/functions/Keys.h"
+
+#include <pxr/usd/usdUtils/stageCache.h>
 
 #include <algorithm>
 #include <cmath>
@@ -40,7 +43,7 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _lastFrameTime = glfwGetTime();
 
   _vulkanDevice.Initialize(
-      _window, ShaderDirectory(), AssetDirectory() / "fonts" / "SourceSans3-Regular.ttf", width, height);
+      _window, ShaderDirectory(), AssetDirectory() / "fonts", width, height);
   _dialogPanel.EnsureRenderResources(_vulkanDevice);
 }
 

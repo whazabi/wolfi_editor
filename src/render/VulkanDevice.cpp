@@ -4,7 +4,6 @@
 #include "render/ImageLoader.h"
 #include "text/Utf8.h"
 
-#include <pxr/base/tf/unicodeUtils.h>
 #include <pxr/imaging/hgiVulkan/commandQueue.h>
 #include <pxr/imaging/hgiVulkan/device.h>
 #include <pxr/imaging/hgiVulkan/instance.h>
@@ -415,17 +414,19 @@ void VulkanDevice::ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) 
   vkCmdExecuteCommands(_commandBuffer, 1, &commandBuffer);
 }
 
-float VulkanDevice::MeasureTextWidth(std::string_view text, float pixelSize) const
+float VulkanDevice::MeasureTextWidth(std::string_view text, float pixelSize, Font font) const
 {
+  FontAtlas& atlas = _Atlas(font);
   float width = 0.0f;
   float lineWidth = 0.0f;
-  for (const auto codepoint : pxr::TfUtf8CodePointView{text}) {
-    if (codepoint.AsUInt32() == '\n') {
+  for (size_t index = 0; index < text.size();) {
+    const char32_t codepoint = text::DecodeUtf8(text, index);
+    if (codepoint == U'\n') {
       width = std::max(width, lineWidth);
       lineWidth = 0.0f;
     }
     else {
-      lineWidth += _ResolveGlyph(codepoint.AsUInt32()).advance * pixelSize;
+      lineWidth += _ResolveGlyph(atlas, codepoint).advance * pixelSize;
     }
   }
   return std::max(width, lineWidth);
@@ -1539,20 +1540,6 @@ VulkanDevice::FontAtlas& VulkanDevice::_Atlas(Font font) const
 {
   const auto index = static_cast<size_t>(font);
   return _fontAtlases[index < _fontAtlases.size() ? index : 0];
-}
-
-float VulkanDevice::MeasureText(std::string_view text, float pixelSize, Font font) const
-{
-  FontAtlas& atlas = _Atlas(font);
-  float width = 0.0f;
-  for (size_t index = 0; index < text.size();) {
-    const char32_t codepoint = text::DecodeUtf8(text, index);
-    if (codepoint == U'\n') {
-      break;
-    }
-    width += _ResolveGlyph(atlas, codepoint).advance * pixelSize;
-  }
-  return width;
 }
 
 void VulkanDevice::_CreateImage(uint32_t width,

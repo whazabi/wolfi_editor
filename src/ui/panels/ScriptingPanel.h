@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ui/Panel.h"
-#include "ui/button/Button.h"
+#include "ui/elements/button/Button.h"
 
 #include <array>
 #include <string>

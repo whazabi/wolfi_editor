@@ -241,7 +241,7 @@ void RememberDirectory(const std::filesystem::path& file)
 // Keeps the end of `text` that fits into maxWidth, prefixed with "...".
 std::string ElideLeft(const Panel& panel, const std::string& text, float maxWidth, float size)
 {
-  if (panel.MeasureText(text, size) <= maxWidth) {
+  if (panel.MeasureTextWidth(text, size) <= maxWidth) {
     return text;
   }
   for (size_t cut = 1; cut < text.size(); ++cut) {
@@ -249,7 +249,7 @@ std::string ElideLeft(const Panel& panel, const std::string& text, float maxWidt
       continue;  // never cut inside a character
     }
     std::string candidate = "..." + text.substr(cut);
-    if (panel.MeasureText(candidate, size) <= maxWidth) {
+    if (panel.MeasureTextWidth(candidate, size) <= maxWidth) {
       return candidate;
     }
   }
@@ -294,16 +294,15 @@ void ScriptingPanel::_Layout()
   const float buttonY = top + kPad * 0.5f + 1.0f;
   for (int index = 0; index < kButtonCount; ++index) {
     Button& button = _buttons[static_cast<size_t>(index)];
-    const float textWidth = MeasureText(button.label.text, 14.0f);
-    button.width = textWidth + 16.0f + (button.label.image.empty() ? 0.0f : 18.0f);
-    button.height = kToolbarHeight - 2.0f;
-    button.y = buttonY;
+    const float textWidth = MeasureTextWidth(button.label.text, 14.0f);
+    const float buttonWidth = textWidth + 16.0f + (button.label.image.empty() ? 0.0f : 18.0f);
+    button.SetSize(buttonWidth, kToolbarHeight - 2.0f);
     if (index == kPythonEnv) {
-      button.x = std::max(x, width - kPad - button.width);
+      button.SetPosition(std::max(x, width - kPad - buttonWidth), buttonY);
     }
     else {
-      button.x = x;
-      x += button.width + (index == kSaveAs ? 14.0f : 4.0f);
+      button.SetPosition(x, buttonY);
+      x += buttonWidth + (index == kSaveAs ? 14.0f : 4.0f);
     }
   }
 
@@ -312,7 +311,7 @@ void ScriptingPanel::_Layout()
   float tabX = kPad;
   for (const auto& document : session.documents) {
     const std::string label = document->DisplayName() + (document->editor.IsModified() ? " *" : "");
-    const float tabWidth = MeasureText(label, 13.0f) + 38.0f;
+    const float tabWidth = MeasureTextWidth(label, 13.0f) + 38.0f;
     TabLayout layout;
     layout.tab = {tabX, _tabStrip.y + 2.0f, tabWidth, kTabHeight - 2.0f};
     layout.close = {tabX + tabWidth - 20.0f, _tabStrip.y + 5.0f, 16.0f, kTabHeight - 8.0f};
@@ -367,9 +366,9 @@ void ScriptingPanel::_DrawStatus()
 {
   // Python / venv status between the toolbar buttons and the "Python Env..." button.
   const scripting::PythonHost& host = scripting::PythonHost::Get();
-  const Button& lastLeft = _buttons[kRun];
+  const Bounds& lastLeft = _buttons[kRun].GetBounds();
   const float left = lastLeft.x + lastLeft.width + 12.0f;
-  const float right = _buttons[kPythonEnv].x - 8.0f;
+  const float right = _buttons[kPythonEnv].GetBounds().x - 8.0f;
   if (right - left < 40.0f) {
     return;
   }
@@ -542,9 +541,7 @@ bool ScriptingPanel::OnMouseButton(int button, int action, int mods)
   _editorFocused = false;
 
   for (Button& toolbarButton : _buttons) {
-    if (toolbarButton.x <= _localX && _localX <= toolbarButton.x + toolbarButton.width &&
-        toolbarButton.y <= _localY && _localY <= toolbarButton.y + toolbarButton.height)
-    {
+    if (toolbarButton.Contains(_localX, _localY)) {
       toolbarButton.OnMouseButton(button, action);
       return true;
     }

@@ -319,7 +319,7 @@ if(NOT WOLFI_PORTABLE)
         set(_wolfi_python_home "${WOLFI_VCPKG_ROOT}")
         set(_wolfi_python_exe "${WOLFI_VCPKG_ROOT}/tools/python3/python${WOLFI_PYTHON_VERSION}")
     endif()
-    target_compile_definitions(wolfi-editor PRIVATE
+    target_compile_definitions(wolfikano PRIVATE
         WOLFI_PYTHON_HOME="${_wolfi_python_home}"
         WOLFI_PYTHON_EXECUTABLE="${_wolfi_python_exe}"
         WOLFI_PXR_PYTHON_DIR="${WOLFI_VCPKG_ROOT}/$<$<CONFIG:Debug>:debug/>lib/python"
@@ -359,10 +359,10 @@ if(UNIX AND NOT APPLE)
     # bindings (built with PXR_PY_UNDEFINED_DYNAMIC_LOOKUP), the standard
     # library's extension modules and pip-installed packages resolve the
     # Python C API from the executable.
-    target_link_libraries(wolfi-editor PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,Python3::Python>")
-    set_target_properties(wolfi-editor PROPERTIES ENABLE_EXPORTS ON)
+    target_link_libraries(wolfikano PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,Python3::Python>")
+    set_target_properties(wolfikano PROPERTIES ENABLE_EXPORTS ON)
 else()
-    target_link_libraries(wolfi-editor PRIVATE Python3::Python)
+    target_link_libraries(wolfikano PRIVATE Python3::Python)
 endif()
 
 if((UNIX AND NOT APPLE) OR (WIN32 AND NOT WOLFI_PORTABLE AND

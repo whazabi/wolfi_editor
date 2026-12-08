@@ -154,12 +154,12 @@ Python is embedded (vcpkg `python3`, USD built with `usd[python]` from `deploy/v
 from any system installation: `PYTHONHOME`, `PYTHONPATH` and the user site directory are ignored. Packages come
 from a virtual environment:
 
-- **Default:** the editor creates `~/.local/share/wolfi-editor/python/venv-3.X` (Linux) or
-  `%APPDATA%\wolfi-editor\python\venv-3.X` (Windows) on first start, with pip. Install packages with
+- **Default:** the editor creates `~/.local/share/WolfiKano/python/venv-3.X` (Linux) or
+  `%APPDATA%\WolfiKano\python\venv-3.X` (Windows) on first start, with pip. Install packages with
   `<venv>/bin/python -m pip install ...`.
 - **Your own venv:** *Python Env...* in the panel selects another venv. It must have been created with the same
   Python major.minor version as the editor's. Takes effect after a restart; *Use Default Python Env* in the
-  panel's right-click menu switches back. The choice is stored in `~/.config/wolfi-editor/settings.json`
-  (`%APPDATA%\wolfi-editor\settings.json`).
+  panel's right-click menu switches back. The choice is stored in `~/.config/WolfiKano/settings.json`
+  (`%APPDATA%\WolfiKano\settings.json`).
 
 The bundled `pxr` always takes precedence, so a `usd-core` in a venv never replaces the editor's USD.

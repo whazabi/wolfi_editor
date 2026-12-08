@@ -1,4 +1,5 @@
 #include "app/RuntimePaths.h"
+#include "app/BuildInfo.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -103,7 +104,7 @@ std::filesystem::path UserBaseDirectory([[maybe_unused]] const char* xdgVariable
     std::error_code error;
     base = std::filesystem::temp_directory_path(error);
   }
-  return base / "wolfi-editor";
+  return base / kEditorName;
 }
 
 // Like ResolveDirectory, but for a file below the executable directory.

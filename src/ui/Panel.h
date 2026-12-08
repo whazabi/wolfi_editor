@@ -85,7 +85,12 @@ class Panel {
   // Draws a frame of the given thickness along the inside edges of bounds.
   void DrawBorder(const Bounds& bounds, float thickness, const render::Color& color);
   void DrawText(std::string_view text, float x, float y, float pixelSize, const render::Color& color);
-  [[nodiscard]] float MeasureTextWidth(std::string_view text, float pixelSize) const;
+  void DrawText(
+      std::string_view text, float x, float y, float pixelSize, const render::Color& color, render::Font font);
+  // Width of the longest line of `text` in panel-local units when drawn at pixelSize.
+  [[nodiscard]] float MeasureTextWidth(std::string_view text,
+                                       float pixelSize,
+                                       render::Font font = render::Font::Ui) const;
   // Draws an SVG or PNG file into the given rect (panel-local units, scaled like Draw/DrawText).
   // The texel color is multiplied by tint, so white SVG icons take on the tint color.
   void DrawImage(const std::filesystem::path& path,

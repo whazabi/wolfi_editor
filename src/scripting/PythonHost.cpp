@@ -4,6 +4,7 @@
 
 #include "scripting/PythonHost.h"
 
+#include "app/BuildInfo.h"
 #include "app/RuntimePaths.h"
 #include "logging/Logger.h"
 
@@ -411,7 +412,7 @@ void PythonHost::_CreateDefaultVenvAsync(const std::filesystem::path& root, bool
 
     VenvInfo info;
     if (error.empty() && InspectVenv(root, info, error) && _ActivateVenv(info, error)) {
-      std::ofstream(root / kVenvCompleteMarker) << "created by wolfi-editor\n";
+      std::ofstream(root / kVenvCompleteMarker) << "created by " << app::kEditorName << "\n";
       if (!warning.empty()) {
         logging::Logger::Warning("Python: default venv " + warning);
       }

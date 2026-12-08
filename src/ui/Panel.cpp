@@ -220,9 +220,17 @@ void Panel::DrawText(std::string_view text, float x, float y, float pixelSize, c
   _textCommands.push_back(render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color});
 }
 
-float Panel::MeasureTextWidth(std::string_view text, float pixelSize) const
+void Panel::DrawText(
+    std::string_view text, float x, float y, float pixelSize, const render::Color& color, render::Font font)
 {
-  return _device != nullptr ? _device->MeasureTextWidth(text, pixelSize) : 0.0f;
+  const float scale = std::max(GetContentScale(), 1.0f);
+  _textCommands.push_back(
+      render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color, font});
+}
+
+float Panel::MeasureTextWidth(std::string_view text, float pixelSize, render::Font font) const
+{
+  return _device != nullptr ? _device->MeasureTextWidth(text, pixelSize, font) : 0.0f;
 }
 
 void Panel::DrawImage(
