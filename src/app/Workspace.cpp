@@ -109,9 +109,10 @@ void Workspace::Render()
     panel->ResetCommands();
     panel->Draw();
   }
-  if (_helpDialog.IsOpen()) {
+  if (_IsDialogOpen()) {
     _dialogPanel.ResetCommands();
     _helpDialog.Draw(_dialogPanel);
+    _preferencesDialog.Draw(_dialogPanel);
   }
 
   _vulkanDevice.BeginRendering();
@@ -136,7 +137,7 @@ void Workspace::Render()
     _contextMenu.Draw(_contextMenuPanel);
     _RenderOverlayPanel(_contextMenuPanel);
   }
-  if (_helpDialog.IsOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
+  if (_IsDialogOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
     _RenderOverlayPanel(_dialogPanel);
   }
   _vulkanDevice.EndRendering();
@@ -149,6 +150,7 @@ void Workspace::ReleaseRenderResources()
   _CloseContextMenu();
   _contextMenuPanel.ReleaseRenderResources(_vulkanDevice);
   _helpDialog.Close();
+  _preferencesDialog.Close();
   _dialogPanel.ReleaseRenderResources(_vulkanDevice);
   _menuBar.Close();
   _menuBar.ReleaseRenderResources(_vulkanDevice);
@@ -170,9 +172,10 @@ void Workspace::OnCursorPos(double x, double y)
   _cursorX = x;
   _cursorY = y;
 
-  // A Help dialog blocks input to the rest of the window while open.
-  if (_helpDialog.IsOpen()) {
+  // A modal dialog blocks input to the rest of the window while open.
+  if (_IsDialogOpen()) {
     _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
+    _preferencesDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
     return;
   }
 
@@ -243,7 +246,7 @@ void Workspace::OnCursorPos(double x, double y)
 
 void Workspace::OnMouseButton(int button, int action, int mods)
 {
-  if (_helpDialog.OnMouseButton(button, action)) {
+  if (_helpDialog.OnMouseButton(button, action) || _preferencesDialog.OnMouseButton(button, action)) {
     return;
   }
 
@@ -298,8 +301,9 @@ void Workspace::OnMouseButton(int button, int action, int mods)
 
 void Workspace::OnScroll(double yoffset)
 {
-  if (_helpDialog.IsOpen()) {
+  if (_IsDialogOpen()) {
     _helpDialog.OnScroll(yoffset);
+    _preferencesDialog.OnScroll(yoffset);
     return;
   }
 
@@ -310,9 +314,10 @@ void Workspace::OnScroll(double yoffset)
 
 void Workspace::OnKey(int key, int action, int mods)
 {
-  if (_helpDialog.IsOpen()) {
+  if (_IsDialogOpen()) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
       _helpDialog.Close();
+      _preferencesDialog.Close();
     }
     return;
   }
@@ -377,7 +382,7 @@ void Workspace::OnKey(int key, int action, int mods)
 
 void Workspace::OnChar(unsigned int codepoint)
 {
-  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _helpDialog.IsOpen()) {
+  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _IsDialogOpen()) {
     return;
   }
 
@@ -397,15 +402,35 @@ void Workspace::_BindMenuCommands()
   _menuBar.Bind(ui::MenuCommand::Redo, [this] { Redo(); });
   _menuBar.Bind(ui::MenuCommand::Copy, [this] { _CopySelectedPrims(); });
   _menuBar.Bind(ui::MenuCommand::Paste, [this] { _PastePrims(); });
+  _menuBar.Bind(ui::MenuCommand::Preferences, [this] { _OpenPreferencesDialog(); });
   _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenHelpDialog(ui::HelpDialog::Page::Shortcuts); });
   _menuBar.Bind(ui::MenuCommand::About, [this] { _OpenHelpDialog(ui::HelpDialog::Page::About); });
 }
 
-void Workspace::_OpenHelpDialog(ui::HelpDialog::Page page)
+void Workspace::_PrepareModalDialog()
 {
   _CloseContextMenu();
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
+  _helpDialog.Close();
+  _preferencesDialog.Close();
+}
+
+bool Workspace::_IsDialogOpen() const
+{
+  return _helpDialog.IsOpen() || _preferencesDialog.IsOpen();
+}
+
+void Workspace::_OpenPreferencesDialog()
+{
+  _PrepareModalDialog();
+  _preferencesDialog.Open(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  _preferencesDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
+}
+
+void Workspace::_OpenHelpDialog(ui::HelpDialog::Page page)
+{
+  _PrepareModalDialog();
   _helpDialog.Open(page, _dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
   _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
 }
@@ -606,6 +631,9 @@ void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
   _dialogPanel.SetBounds(windowBounds);
   if (_helpDialog.IsOpen()) {
     _helpDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  }
+  if (_preferencesDialog.IsOpen()) {
+    _preferencesDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
   }
 }
 

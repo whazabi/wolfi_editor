@@ -2,6 +2,7 @@
 
 #include "app/BuildInfo.h"
 #include "render/DrawCommands.h"
+#include "ui/DialogStyle.h"
 #include "ui/Icons.h"
 #include "ui/KeyboardShortcuts.h"
 #include "ui/Panel.h"
@@ -16,23 +17,12 @@ namespace wolfi::ui {
 
 namespace {
 
+using namespace dialog_style;
+
 constexpr float kShortcutsWidth = 560.0f;
-constexpr float kMargin = 24.0f;
-constexpr float kTitleHeight = 32.0f;
 constexpr float kColumnHeaderHeight = 24.0f;
-constexpr float kSectionHeight = 26.0f;
-constexpr float kRowHeight = 22.0f;
-constexpr float kBottomPadding = 8.0f;
-constexpr float kBorder = 2.0f;
-constexpr float kTextPadding = 12.0f;
-constexpr float kRowIndent = 12.0f;
-constexpr float kTitleTextSize = 15.0f;
-constexpr float kTextSize = 14.0f;
 // Fraction of the dialog width at which the Shortcut column starts.
 constexpr float kShortcutColumn = 0.58f;
-constexpr float kCloseSize = 24.0f;
-constexpr float kScrollStep = 40.0f;
-constexpr float kScrollbarWidth = 4.0f;
 
 constexpr float kAboutWidth = 320.0f;
 constexpr float kAboutIconSize = 112.0f;
@@ -43,17 +33,6 @@ constexpr float kAboutNameTextSize = 20.0f;
 constexpr float kAboutBodyHeight = kAboutIconSize + 2.0f * (kAboutPadding + kAboutRowHeight + kAboutRowGap);
 constexpr std::string_view kCopyright = "\xC2\xA9 2026 by Whazabi";
 
-constexpr render::Color kBackdrop{0.0f, 0.0f, 0.0f, 0.45f};
-constexpr render::Color kBackground{0.13f, 0.15f, 0.20f, 1.0f};
-constexpr render::Color kTitleBackground{0.15f, 0.18f, 0.23f, 1.0f};
-constexpr render::Color kSectionBackground{0.19f, 0.23f, 0.30f, 1.0f};
-constexpr render::Color kStripeBackground{0.15f, 0.17f, 0.22f, 1.0f};
-constexpr render::Color kBorderColor{0.28f, 0.33f, 0.42f, 1.0f};
-constexpr render::Color kHover{0.24f, 0.28f, 0.36f, 1.0f};
-constexpr render::Color kTextColor{0.95f, 0.97f, 0.98f, 1.0f};
-constexpr render::Color kDimTextColor{0.62f, 0.67f, 0.75f, 1.0f};
-constexpr render::Color kScrollbarColor{0.40f, 0.46f, 0.56f, 1.0f};
-
 float ShortcutsContentHeight()
 {
   float height = 0.0f;
@@ -61,11 +40,6 @@ float ShortcutsContentHeight()
     height += kSectionHeight + kRowHeight * static_cast<float>(section.entries.size());
   }
   return height;
-}
-
-float CenteredTextY(float rowY, float rowHeight, float textSize)
-{
-  return rowY + (rowHeight - textSize) * 0.5f;
 }
 
 }  // namespace

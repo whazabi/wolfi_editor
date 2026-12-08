@@ -17,6 +17,8 @@ namespace wolfi::app {
 //   python.venv             path of a user-chosen Python venv; empty selects the editor's default venv
 //   scripting.openFiles     script files that were open in the Scripting panel
 //   scripting.lastDirectory directory of the last opened/saved script
+//   viewport.defaultRenderer Hydra renderer plugin id the Viewport starts with; empty selects the built-in fallback
+//   viewport.rendererPluginPaths folders of user-imported Hydra renderer plugins, registered at startup
 class Settings {
  public:
   // The process-wide settings, loaded from disk on first use.
@@ -29,6 +31,9 @@ class Settings {
   void SetStringList(std::string_view key, std::vector<std::string> values);
 
   [[nodiscard]] const std::filesystem::path& GetFilePath() const { return _filePath; }
+
+  // Discards the values in memory and reads the file again, e.g. after it was edited outside the editor.
+  void Reload();
 
  private:
   using Value = std::variant<std::string, std::vector<std::string>>;

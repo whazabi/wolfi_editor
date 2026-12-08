@@ -105,10 +105,18 @@ The `ninja-*` presets are portable, but on Windows they still require an initial
 
 ## Viewport renderers
 
-The viewport starts with **Storm**. To add **WOLFI** or another Hydra renderer, set
-`PXR_PLUGINPATH_NAME` before launching the editor. Use the absolute path to the
-plugin’s `plugInfo.json`. OpenUSD resolves its library and resources relative to
-the bundle, so the bundle can stay in its own build or install directory.
+Packages built with HdWolfi start the viewport with **WOLFI** and fall back to
+**Storm** if WOLFI cannot start. Other builds start with **Storm**. To start with a
+different renderer, choose it under **Edit > Preferences > Viewport > Default renderer**.
+
+To add **WOLFI** or another Hydra renderer, use **Edit > Preferences > Viewport > Import...**
+and pick the plugin folder that contains its `plugInfo.json`. The folder is stored in
+`settings.json`, stays where it is, and is registered at the next start (OpenUSD only
+looks for renderer plugins once, so a restart is required). Alternatively,
+set `PXR_PLUGINPATH_NAME` before launching the editor.
+Use the absolute path to the plugin’s `plugInfo.json`. OpenUSD resolves its library
+and resources relative to the bundle, so the bundle can stay in its own build or
+install directory.
 
 For example, from the editor checkout with a sibling HdWolfi Linux Debug build:
 
@@ -157,7 +165,7 @@ from a virtual environment:
 - **Default:** the editor creates `~/.local/share/WolfiKano/python/venv-3.X` (Linux) or
   `%APPDATA%\WolfiKano\python\venv-3.X` (Windows) on first start, with pip. Install packages with
   `<venv>/bin/python -m pip install ...`.
-- **Your own venv:** *Python Env...* in the panel selects another venv. It must have been created with the same
+- **Your own venv:** *Python Env...* in the panel (or **Edit > Preferences > Scripting**) selects another venv. It must have been created with the same
   Python major.minor version as the editor's. Takes effect after a restart; *Use Default Python Env* in the
   panel's right-click menu switches back. The choice is stored in `~/.config/WolfiKano/settings.json`
   (`%APPDATA%\WolfiKano\settings.json`).

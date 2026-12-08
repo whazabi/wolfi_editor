@@ -237,6 +237,9 @@ add_executable(wolfikano
     src/ui/KeyboardShortcuts.h
     src/ui/HelpDialog.cpp
     src/ui/HelpDialog.h
+    src/ui/DialogStyle.h
+    src/ui/PreferencesDialog.cpp
+    src/ui/PreferencesDialog.h
     src/ui/FileDialog.cpp
     src/ui/FileDialog.h
     src/ui/Icons.h

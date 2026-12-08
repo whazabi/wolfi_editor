@@ -1,14 +1,17 @@
 #include "app/PluginPathResolver.h"
 
 #include "app/RuntimePaths.h"
+#include "app/Settings.h"
 
 #include "logging/Logger.h"
 
+#include <pxr/base/js/json.h>
 #include <pxr/base/plug/registry.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -106,7 +109,104 @@ void SetEnvironmentVariableValue(const std::string& name, const std::string& val
 #endif
 }
 
+std::filesystem::path PathFromUtf8(const std::string& text)
+{
+  return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+// Reads a plugInfo.json. USD allows '#' comment lines in these files, which the JSON parser does not.
+pxr::JsValue ReadPlugInfo(const std::filesystem::path& path, std::string& error)
+{
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    error = "cannot read " + path.string();
+    return {};
+  }
+  std::string contents;
+  std::string line;
+  while (std::getline(file, line)) {
+    const size_t first = line.find_first_not_of(" \t");
+    if (first != std::string::npos && line[first] == '#') {
+      continue;
+    }
+    contents += line;
+    contents += '\n';
+  }
+  pxr::JsParseError parseError;
+  pxr::JsValue root = pxr::JsParseString(contents, &parseError);
+  if (!root.IsObject()) {
+    error = path.string() + " is not valid JSON (line " + std::to_string(parseError.line) + ": " + parseError.reason +
+            ")";
+  }
+  return root;
+}
+
+const pxr::JsValue* FindMember(const pxr::JsObject& object, const char* key)
+{
+  const auto it = object.find(key);
+  return it == object.end() ? nullptr : &it->second;
+}
+
+// Appends the names of the types in `plugInfo` that list HdRendererPlugin among their bases.
+void CollectRendererTypes(const pxr::JsValue& plugInfo, std::vector<std::string>& types)
+{
+  if (!plugInfo.IsObject()) {
+    return;
+  }
+  const pxr::JsValue* plugins = FindMember(plugInfo.GetJsObject(), "Plugins");
+  if (plugins == nullptr || !plugins->IsArray()) {
+    return;
+  }
+  for (const pxr::JsValue& plugin : plugins->GetJsArray()) {
+    if (!plugin.IsObject()) {
+      continue;
+    }
+    const pxr::JsValue* info = FindMember(plugin.GetJsObject(), "Info");
+    if (info == nullptr || !info->IsObject()) {
+      continue;
+    }
+    const pxr::JsValue* typeMap = FindMember(info->GetJsObject(), "Types");
+    if (typeMap == nullptr || !typeMap->IsObject()) {
+      continue;
+    }
+    for (const auto& [typeName, type] : typeMap->GetJsObject()) {
+      if (!type.IsObject()) {
+        continue;
+      }
+      const pxr::JsValue* bases = FindMember(type.GetJsObject(), "bases");
+      if (bases != nullptr && bases->IsArrayOf<std::string>()) {
+        const std::vector<std::string> baseNames = bases->GetArrayOf<std::string>();
+        if (std::find(baseNames.begin(), baseNames.end(), "HdRendererPlugin") != baseNames.end()) {
+          types.push_back(typeName);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
+
+std::vector<std::string> PluginPathResolver::FindRendererPluginTypes(const std::filesystem::path& directory,
+                                                                     std::string& error)
+{
+  std::vector<std::filesystem::path> plugInfoFiles;
+  if (!DirectoryContainsPlugInfo(directory, plugInfoFiles)) {
+    error = "no plugInfo.json found in " + directory.string();
+    return {};
+  }
+
+  std::vector<std::string> types;
+  std::string parseError;
+  for (const std::filesystem::path& plugInfoFile : plugInfoFiles) {
+    CollectRendererTypes(ReadPlugInfo(plugInfoFile, parseError), types);
+  }
+  if (types.empty()) {
+    error = parseError.empty() ? "no Hydra renderer plugin (a type based on HdRendererPlugin) found in " +
+                                     directory.string()
+                               : parseError;
+  }
+  return types;
+}
 
 void PluginPathResolver::Initialize()
 {
@@ -133,6 +233,22 @@ void PluginPathResolver::Initialize()
     }
     else {
       logging::Logger::Warning("USD plugin scan skipped empty path: " + ResolveExistingPath(directory).string());
+    }
+  }
+
+  for (const std::string& imported : Settings::Get().GetStringList(kRendererPluginPathsSettingKey)) {
+    const std::filesystem::path directory = PathFromUtf8(imported);
+    std::vector<std::filesystem::path> directoryPlugInfos;
+    if (DirectoryContainsPlugInfo(directory, directoryPlugInfos)) {
+      AppendUniquePath(pluginPaths, directory);
+      for (const std::filesystem::path& plugInfo : directoryPlugInfos) {
+        if (!ContainsPath(discoveredPlugInfos, plugInfo)) {
+          discoveredPlugInfos.push_back(plugInfo);
+        }
+      }
+    }
+    else {
+      logging::Logger::Warning("Imported renderer plugin folder has no plugInfo.json: " + imported);
     }
   }
 

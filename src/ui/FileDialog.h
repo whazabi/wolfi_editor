@@ -32,4 +32,8 @@ namespace wolfi::ui {
 // Native folder picker. Empty when cancelled.
 [[nodiscard]] std::string SelectDirectoryDialog(const std::string& title, const std::string& initialDirectory = {});
 
+// Opens a file or folder (UTF-8 path) with the application the operating system associates with it.
+// Returns false when nothing could be started.
+bool OpenWithSystem(const std::string& path);
+
 }  // namespace wolfi::ui

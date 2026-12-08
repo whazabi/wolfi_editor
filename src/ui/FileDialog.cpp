@@ -13,9 +13,11 @@
 #    define WIN32_LEAN_AND_MEAN
 #  endif
 #  include <Windows.h>
+#  include <shellapi.h>
 #  include <shobjidl.h>
 #elif defined(__linux__) || defined(__unix__)
 #  include <cstdio>
+#  include <cstdlib>
 #endif
 
 namespace wolfi::ui {
@@ -328,6 +330,23 @@ std::string SelectDirectoryDialog(const std::string& title, const std::string& i
   request.title = title;
   request.initialPath = initialDirectory;
   return RunDialog(request);
+}
+
+bool OpenWithSystem(const std::string& path)
+{
+#if defined(_WIN32)
+  const std::wstring widePath = Widen(path);
+  const auto result = reinterpret_cast<INT_PTR>(
+      ShellExecuteW(nullptr, L"open", widePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+  return result > 32;
+#elif defined(__linux__) || defined(__unix__)
+  // Detached, so the editor does not wait for the application to exit.
+  const std::string command = "xdg-open " + ShellQuote(path) + " >/dev/null 2>&1 &";
+  return std::system(command.c_str()) == 0;
+#else
+  (void)path;
+  return false;
+#endif
 }
 
 }  // namespace wolfi::ui

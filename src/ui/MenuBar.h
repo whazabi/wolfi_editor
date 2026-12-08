@@ -22,6 +22,7 @@ enum class MenuCommand {
   Redo,
   Copy,
   Paste,
+  Preferences,
   KeyboardShortcuts,
   About,
   Count

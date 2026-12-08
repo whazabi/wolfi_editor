@@ -47,7 +47,8 @@ MenuBar::MenuBar()
            {{"Undo    Ctrl+Z", MenuCommand::Undo},
             {"Redo    Ctrl+Shift+Z", MenuCommand::Redo},
             {"Copy    Ctrl+C", MenuCommand::Copy},
-            {"Paste    Ctrl+V", MenuCommand::Paste}}},
+            {"Paste    Ctrl+V", MenuCommand::Paste},
+            {"Preferences...", MenuCommand::Preferences}}},
           {"Help", {{"Keyboard Shortcuts", MenuCommand::KeyboardShortcuts}, {"About", MenuCommand::About}}},
       }
 {

@@ -98,7 +98,6 @@ struct ScriptSession {
   bool followOutput = true;
   float outputFraction = 0.3f;
   bool restored = false;
-  bool venvChangePending = false;
 };
 
 ScriptSession& Session()
@@ -375,7 +374,7 @@ void ScriptingPanel::_DrawStatus()
 
   std::string text;
   render::Color color = kDimText;
-  if (Session().venvChangePending) {
+  if (scripting::IsVenvChangePending()) {
     text = "Python env changed: restart the editor to use it";
     color = kWarningText;
   }
@@ -873,22 +872,17 @@ void ScriptingPanel::_ChoosePythonEnv()
     return;
   }
 
-  scripting::VenvInfo info;
   std::string error;
-  if (!scripting::InspectVenv(PathFromUtf8(chosen), info, error)) {
+  if (!scripting::ChooseVenv(chosen, error)) {
     AppendOutput(OutputKind::Stderr, "Python env not changed: " + error);
     return;
   }
-
-  app::Settings::Get().SetString(scripting::kVenvSettingKey, chosen);
-  Session().venvChangePending = true;
   AppendOutput(OutputKind::Info, "Python env set to " + chosen + ". Restart the editor to use it.");
 }
 
 void ScriptingPanel::_ResetPythonEnv()
 {
-  app::Settings::Get().SetString(scripting::kVenvSettingKey, "");
-  Session().venvChangePending = true;
+  scripting::ResetVenv();
   AppendOutput(OutputKind::Info,
                "Python env reset to the default venv (" + PathToUtf8(scripting::DefaultVenvDirectory()) +
                    "). Restart the editor to use it.");

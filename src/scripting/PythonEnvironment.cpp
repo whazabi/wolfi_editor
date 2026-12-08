@@ -12,6 +12,8 @@
 namespace wolfi::scripting {
 namespace {
 
+bool g_venvChangePending = false;
+
 std::string Trim(std::string_view text)
 {
   const auto notSpace = [](unsigned char c) { return std::isspace(c) == 0; };
@@ -64,6 +66,28 @@ std::filesystem::path ConfiguredVenvDirectory()
 {
   const std::string configured = app::Settings::Get().GetString(kVenvSettingKey);
   return configured.empty() ? DefaultVenvDirectory() : std::filesystem::path(configured);
+}
+
+bool ChooseVenv(const std::string& utf8Path, std::string& error)
+{
+  VenvInfo info;
+  if (!InspectVenv(std::filesystem::path(std::u8string(utf8Path.begin(), utf8Path.end())), info, error)) {
+    return false;
+  }
+  app::Settings::Get().SetString(kVenvSettingKey, utf8Path);
+  g_venvChangePending = true;
+  return true;
+}
+
+void ResetVenv()
+{
+  app::Settings::Get().SetString(kVenvSettingKey, "");
+  g_venvChangePending = true;
+}
+
+bool IsVenvChangePending()
+{
+  return g_venvChangePending;
 }
 
 bool IsDefaultVenvConfigured()

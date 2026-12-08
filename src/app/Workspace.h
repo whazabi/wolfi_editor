@@ -4,6 +4,7 @@
 #include "scene/StageEditing.h"
 #include "ui/ContextMenu.h"
 #include "ui/HelpDialog.h"
+#include "ui/PreferencesDialog.h"
 #include "ui/MenuBar.h"
 #include "ui/Panel.h"
 #include "ui/View.h"
@@ -89,6 +90,10 @@ class Workspace {
   void _UpdateContextMenuHover(double cursorX, double cursorY);
   bool _HandleContextMenuMouseButton(int button, int action);
   void _OpenHelpDialog(ui::HelpDialog::Page page);
+  void _OpenPreferencesDialog();
+  // Cancels pointer interaction before a modal dialog opens.
+  void _PrepareModalDialog();
+  [[nodiscard]] bool _IsDialogOpen() const;
   bool _OpenPanelContextMenu(ui::Panel& panel);
   void _ApplySplitChange(const std::function<bool()>& change);
   void _OnClipboardRestored();
@@ -103,9 +108,11 @@ class Workspace {
   // Overlay covering the whole window; the context menu is drawn into it so it lies above all panels.
   ui::Panel _contextMenuPanel;
   ui::ContextMenu _contextMenu;
-  // Full-window overlay for Help dialogs, drawn above everything else.
+  // Full-window overlay for the modal dialogs (Help, Preferences), drawn above everything else.
+  // At most one of them is open at a time.
   ui::Panel _dialogPanel;
   ui::HelpDialog _helpDialog;
+  ui::PreferencesDialog _preferencesDialog;
   // Laid out above the panel area; its bounds cover the whole window so dropdowns can overlap the panels.
   ui::MenuBar _menuBar;
   ui::Panel* _pointerPanel = nullptr;

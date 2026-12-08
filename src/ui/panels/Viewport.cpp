@@ -1,4 +1,6 @@
 #include "ui/panels/Viewport.h"
+#include "app/PluginPathResolver.h"
+#include "app/Settings.h"
 #include "logging/Logger.h"
 #include "render/VulkanDevice.h"
 #include "render/hydra/HydraEngine.h"
@@ -1680,13 +1682,34 @@ void Viewport::_EnsureEngine()
   }
 
   _PopulateRendererButton();
-  if (!_rendererPluginId.IsEmpty() && _ActivateRenderer(_rendererPluginId)) {
-    return;
+  const auto isAvailable = [this](const pxr::TfToken& id) {
+    return std::find(_rendererPluginIds.begin(), _rendererPluginIds.end(), id) != _rendererPluginIds.end();
+  };
+  // Preference order: this session's renderer, the default chosen in Edit > Preferences, the bundled renderer.
+  std::vector<pxr::TfToken> preferredRenderers;
+  if (!_rendererPluginId.IsEmpty()) {
+    preferredRenderers.push_back(_rendererPluginId);
+  }
+  if (const std::string configured = app::Settings::Get().GetString(app::kDefaultRendererSettingKey);
+      !configured.empty())
+  {
+    if (isAvailable(pxr::TfToken(configured))) {
+      preferredRenderers.emplace_back(configured);
+    }
+    else {
+      wolfi::logging::Logger::Warning("Default renderer " + configured + " is not installed; using the fallback");
+    }
+  }
+#ifdef WOLFI_BUNDLED_RENDERER_PLUGIN
+  preferredRenderers.emplace_back(WOLFI_BUNDLED_RENDERER_PLUGIN);
+#endif
+  for (const pxr::TfToken& preferredRenderer : preferredRenderers) {
+    if (_ActivateRenderer(preferredRenderer)) {
+      return;
+    }
   }
   const pxr::TfToken stormRendererPlugin("HdStormRendererPlugin");
-  const bool stormAvailable = std::find(_rendererPluginIds.begin(), _rendererPluginIds.end(), stormRendererPlugin) !=
-                              _rendererPluginIds.end();
-  _ActivateRenderer(stormAvailable ? stormRendererPlugin : pxr::TfToken());
+  _ActivateRenderer(isAvailable(stormRendererPlugin) ? stormRendererPlugin : pxr::TfToken());
 }
 
 bool Viewport::_ActivateRenderer(const pxr::TfToken& id)

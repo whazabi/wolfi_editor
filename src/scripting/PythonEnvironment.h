@@ -31,6 +31,14 @@ struct VenvInfo {
 // compiled packages would not load.
 [[nodiscard]] bool InspectVenv(const std::filesystem::path& root, VenvInfo& info, std::string& error);
 
+// Stores the venv at `utf8Path` in the settings after InspectVenv accepted it. Returns false with a readable
+// reason in `error` and leaves the settings unchanged otherwise. Takes effect after an editor restart.
+[[nodiscard]] bool ChooseVenv(const std::string& utf8Path, std::string& error);
+// Selects the default venv again. Takes effect after an editor restart.
+void ResetVenv();
+// True after ChooseVenv or ResetVenv changed the venv during this run.
+[[nodiscard]] bool IsVenvChangePending();
+
 // "3.14": the embedded Python's major.minor version.
 [[nodiscard]] std::string EmbeddedPythonVersion();
 

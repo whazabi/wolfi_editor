@@ -59,6 +59,13 @@ void Settings::SetStringList(std::string_view key, std::vector<std::string> valu
   _Save();
 }
 
+void Settings::Reload()
+{
+  std::lock_guard lock(_mutex);
+  _values.clear();
+  _Load();
+}
+
 void Settings::_Load()
 {
   std::error_code error;
