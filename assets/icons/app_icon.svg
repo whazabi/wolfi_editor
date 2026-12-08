@@ -1,25 +1,98 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
-  <title id="title">WolfiKano Slate Vent — front-facing wolf on an erupting volcano</title>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="#212633"/>
-  <circle cx="128" cy="117" r="79" fill="#262E3B" stroke="#47546B" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="137 126 750 750" role="img" aria-labelledby="title">
+  <title id="title">WolfiKano — wolf head with a volcano crown and burning eyes</title>
+  <defs>
+    <radialGradient id="eyeFire" cx="0.5" cy="0.7" r="0.6">
+      <stop offset="0" stop-color="#FFF4A8"/>
+      <stop offset="0.45" stop-color="#FFC531"/>
+      <stop offset="1" stop-color="#F26A14"/>
+    </radialGradient>
+    <radialGradient id="crater" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFE27A"/>
+      <stop offset="1" stop-color="#F58220"/>
+    </radialGradient>
+  </defs>
 
-  <!-- Broad lava fountain -->
-  <path fill="#E67F6D" d="M109 118c-4-25-20-44-44-53 24-2 43 9 54 28-2-26 8-46 28-59-9 19-9 40-6 59 12-16 29-20 50-16-23 10-39 25-43 41Z"/>
-  <path fill="#FFD093" d="M120 115c-3-15-9-26-18-35 13 5 22 17 27 30 0-23 7-35 16-43-3 15-2 30-7 49Z"/>
-  <path fill="#E67F6D" d="m86 53-10-12 15 5 4 8Zm79 8 8-13 10-2-9 12Z"/>
-
-  <!-- Slate cone with blue facets -->
-  <path fill="#47546B" d="m28 214 47-65 23-32 19-9h27l16 10 17 24 51 72a4 4 0 0 1-4 7H32a4 4 0 0 1-4-7Z"/>
-  <path fill="#334159" d="M144 108l16 10 17 24 51 72a4 4 0 0 1-4 7h-93l27-59-30-46Z"/>
-  <path fill="#5785CC" d="m38 207 44-58-19 41Zm144-49 32 48-31-26Z"/>
-  <path fill="#E67F6D" d="m98 117 19-9h27l16 10 11 14-27-13-16 18-16-17-25 12Z"/>
-  <path fill="#FFD093" d="m108 115 9-7h27l9 6-14 3-11 12-11-12Z"/>
-
-  <g transform="translate(40.96 102) scale(0.68)">
-    <path fill="#212633" d="M67 47a5 5 0 0 1 8-4l34 25h38l34-25a5 5 0 0 1 8 4v56l13 27-25 24-23 4-13 13h-26l-13-13-23-4-25-24 13-27Z"/>
-    <path fill="#CCE0FF" d="M75 52l32 24h42l32-24v53l12 24-20 18-23 4-13 12h-18l-13-12-23-4-20-18 12-24Z"/>
-    <path fill="#84A8DF" d="M82 65l25 22-25 12Zm92 0-25 22 25 12ZM63 129l27-19 21 9 17 13 17-13 21-9 27 19-20 18-23 4-13 12h-18l-13-12-23-4Z"/>
-    <path fill="#F2F7FA" d="M86 134l16-10 26 10 26-10 16 10-20 17-13 12h-18l-13-12Z"/>
-    <path fill="#212633" d="M93 107l20 8-4 6-14-4Zm70 0-20 8 4 6 14-4Zm-46 32h22l-5 8-6 4-6-4Z"/>
+  <!-- Smoke plume -->
+  <g fill="#D7D3CE">
+    <circle cx="512" cy="232" r="30"/>
+    <circle cx="490" cy="196" r="26"/>
+    <circle cx="534" cy="190" r="28"/>
+    <circle cx="508" cy="168" r="22"/>
+    <circle cx="528" cy="248" r="22"/>
+    <circle cx="497" cy="258" r="18"/>
   </g>
+  <g fill="#C4BFB9">
+    <circle cx="530" cy="236" r="16"/>
+    <circle cx="548" cy="196" r="14"/>
+  </g>
+
+  <!-- Left half -->
+    <path fill="#4A4B50" d="M512 330 L452 350 L300 204 Q284 194 276 214 L262 300 L260 428 L238 422 L262 462 L232 498 L256 504 L206 522 L176 540 L232 562 L194 594 L170 636 L234 640 L206 672 L222 690 L282 694 L300 760 L420 832 L512 868 Z"/>
+    <path fill="#3D3E42" d="M300 204 Q284 194 276 214 L262 300 L260 428 L238 422 L262 462 L232 498 L256 504 L206 522 L176 540 L232 562 L194 594 L170 636 L234 640 L206 672 L222 690 L282 694 L300 600 L330 470 Z"/>
+    <path fill="#B3A897" d="M298 236 L284 310 L286 420 L326 452 L360 392 L402 352 Z"/>
+    <path fill="#8F8678" d="M298 236 L286 420 L310 436 L300 330 Z"/>
+    <path fill="#4A4B50" d="M286 420 L314 404 L310 436 L338 420 L330 456 L360 440 L340 470 L300 470 Z"/>
+    <path fill="#A79C8B" d="M512 868 L420 832 L330 764 L258 738 L286 702 L232 628 L298 602 L314 540 L344 494 L420 470 L470 500 L490 600 L512 640 Z"/>
+    <path fill="#968B7B" d="M258 738 L286 702 L232 628 L298 602 L330 660 L360 720 L330 764 Z"/>
+    <path fill="#BDB2A1" d="M512 840 L440 806 L410 760 L430 700 L480 690 L512 700 Z"/>
+    <path fill="#C2B8A7" d="M330 548 Q340 496 410 486 Q462 486 478 528 Q440 506 400 512 Q352 520 330 548 Z"/>
+    <path fill="#3A3634" d="M342 556 Q372 524 420 532 Q458 544 472 600 Q470 626 438 628 Q384 626 342 556 Z"/>
+    <path fill="url(#eyeFire)" d="M356 560 Q380 540 418 546 Q452 556 460 600 Q458 616 436 616 Q390 612 356 560 Z"/>
+    <path fill="#F26A14" d="M368 572 Q364 520 392 494 Q384 460 408 414 Q416 452 432 470 Q446 444 440 424 Q470 470 452 520 Q462 560 446 604 Z"/>
+    <path fill="#FFA726" d="M382 578 Q380 530 404 506 Q402 480 414 456 Q422 490 436 504 Q450 540 440 600 Z"/>
+    <path fill="#FFE070" d="M396 590 Q396 550 414 528 Q424 548 430 560 Q438 584 428 606 Z"/>
+  <!-- Right half (mirror of the left; NanoSVG has no <use>) -->
+  <g transform="matrix(-1 0 0 1 1024 0)">
+    <path fill="#4A4B50" d="M512 330 L452 350 L300 204 Q284 194 276 214 L262 300 L260 428 L238 422 L262 462 L232 498 L256 504 L206 522 L176 540 L232 562 L194 594 L170 636 L234 640 L206 672 L222 690 L282 694 L300 760 L420 832 L512 868 Z"/>
+    <path fill="#3D3E42" d="M300 204 Q284 194 276 214 L262 300 L260 428 L238 422 L262 462 L232 498 L256 504 L206 522 L176 540 L232 562 L194 594 L170 636 L234 640 L206 672 L222 690 L282 694 L300 600 L330 470 Z"/>
+    <path fill="#B3A897" d="M298 236 L284 310 L286 420 L326 452 L360 392 L402 352 Z"/>
+    <path fill="#8F8678" d="M298 236 L286 420 L310 436 L300 330 Z"/>
+    <path fill="#4A4B50" d="M286 420 L314 404 L310 436 L338 420 L330 456 L360 440 L340 470 L300 470 Z"/>
+    <path fill="#A79C8B" d="M512 868 L420 832 L330 764 L258 738 L286 702 L232 628 L298 602 L314 540 L344 494 L420 470 L470 500 L490 600 L512 640 Z"/>
+    <path fill="#968B7B" d="M258 738 L286 702 L232 628 L298 602 L330 660 L360 720 L330 764 Z"/>
+    <path fill="#BDB2A1" d="M512 840 L440 806 L410 760 L430 700 L480 690 L512 700 Z"/>
+    <path fill="#C2B8A7" d="M330 548 Q340 496 410 486 Q462 486 478 528 Q440 506 400 512 Q352 520 330 548 Z"/>
+    <path fill="#3A3634" d="M342 556 Q372 524 420 532 Q458 544 472 600 Q470 626 438 628 Q384 626 342 556 Z"/>
+    <path fill="url(#eyeFire)" d="M356 560 Q380 540 418 546 Q452 556 460 600 Q458 616 436 616 Q390 612 356 560 Z"/>
+    <path fill="#F26A14" d="M368 572 Q364 520 392 494 Q384 460 408 414 Q416 452 432 470 Q446 444 440 424 Q470 470 452 520 Q462 560 446 604 Z"/>
+    <path fill="#FFA726" d="M382 578 Q380 530 404 506 Q402 480 414 456 Q422 490 436 504 Q450 540 440 600 Z"/>
+    <path fill="#FFE070" d="M396 590 Q396 550 414 528 Q424 548 430 560 Q438 584 428 606 Z"/>
+  </g>
+
+  <!-- Forehead and nose bridge -->
+  <path fill="#55565B" d="M440 352 L512 330 L584 352 L612 420 L560 500 L548 620 L556 680 L468 680 L476 620 L464 500 L412 420 Z"/>
+  <path fill="#5F6065" d="M470 380 L512 362 L554 380 L566 430 L530 500 L522 610 L502 610 L494 500 L458 430 Z"/>
+  <!-- Volcano crown -->
+  <path fill="#3A3B3F" d="M474 300 L552 298 L600 372 L560 390 L512 380 L464 390 L424 372 Z"/>
+  <path fill="#2F3034" d="M552 298 L600 372 L560 390 L530 384 Z"/>
+  <ellipse cx="513" cy="300" rx="40" ry="10" fill="url(#crater)"/>
+  <path fill="#FFB02E" d="M490 300 Q492 282 502 270 Q506 284 512 262 Q520 282 526 274 Q534 288 538 300 Z"/>
+  <!-- Lava streams -->
+  <g fill="#F26A14">
+    <path d="M478 302 L490 304 L470 340 L450 362 L446 356 L464 334 Z"/>
+    <path d="M498 304 L508 304 L500 350 L488 392 L482 390 L490 350 Z"/>
+    <path d="M520 304 L530 304 L534 346 L528 378 L522 376 L524 346 Z"/>
+    <path d="M540 302 L550 300 L566 334 L588 364 L582 368 L556 340 Z"/>
+  </g>
+  <g fill="#FFC94A">
+    <path d="M482 304 L487 304 L466 338 L462 336 Z"/>
+    <path d="M502 304 L506 304 L498 348 L494 348 Z"/>
+    <path d="M523 304 L527 304 L530 344 L526 344 Z"/>
+    <path d="M543 302 L547 302 L566 334 L562 336 Z"/>
+  </g>
+  <!-- Embers -->
+  <g fill="#F5821F">
+    <path d="M462 236 l8 -10 l2 12 Z"/>
+    <path d="M568 222 l6 -12 l4 12 Z"/>
+    <path d="M572 262 l8 -8 l0 12 Z"/>
+    <path d="M454 268 l6 -6 l2 10 Z"/>
+    <path d="M640 404 l6 -14 l4 14 l-4 10 Z"/>
+    <path d="M660 456 l4 -8 l3 8 Z"/>
+  </g>
+  <!-- Nose -->
+  <path fill="#1C1C1F" d="M512 676 Q580 672 590 700 Q596 730 560 752 Q530 770 512 772 Q494 770 464 752 Q428 730 434 700 Q444 672 512 676 Z"/>
+  <path fill="#3A3A3E" d="M480 690 Q512 680 544 690 Q530 700 512 700 Q494 700 480 690 Z"/>
+  <path fill="#0E0E10" d="M470 722 Q486 712 498 728 Q486 738 470 722 Z M554 722 Q538 712 526 728 Q538 738 554 722 Z"/>
+  <!-- Mouth -->
+  <path fill="none" stroke="#2A2624" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" d="M512 772 L512 806 M436 800 Q470 812 512 806 Q554 812 588 800"/>
 </svg>
