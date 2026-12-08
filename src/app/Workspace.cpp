@@ -7,6 +7,9 @@
 #include "scene/StageLoader.h"
 #include "scene/StageSelection.h"
 #include "ui/FileDialog.h"
+#include "ui/functions/Keys.h"
+
+#include <pxr/usd/usdUtils/stageCache.h>
 
 #include <algorithm>
 #include <cmath>
@@ -19,25 +22,14 @@
 
 namespace wolfi::app {
 
-namespace {
-
-// Matches the key that produces `letter` in the active keyboard layout (e.g. Z on QWERTZ layouts),
-// falling back to the US key position for keys without a printable name.
-bool IsLayoutKey(int key, char letter, int usKey)
-{
-  if (const char* name = glfwGetKeyName(key, 0); name != nullptr && name[0] != '\0') {
-    return name[1] == '\0' && (name[0] == letter || name[0] == letter - 'a' + 'A');
-  }
-  return key == usKey;
-}
-
-}  // namespace
+using ui::functions::IsLayoutKey;
 
 void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 {
   _window = window;
   _playbackState = std::make_shared<scene::PlaybackState>();
   _stage = scene::CreateDefaultStage();
+  _PublishStageToCache();
   _playbackState->SetStage(_stage);
   _clipboard->SetStage(_stage);
   _BindMenuCommands();
@@ -51,7 +43,7 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _lastFrameTime = glfwGetTime();
 
   _vulkanDevice.Initialize(
-      _window, ShaderDirectory(), AssetDirectory() / "fonts" / "SourceSans3-Regular.ttf", width, height);
+      _window, ShaderDirectory(), AssetDirectory() / "fonts", width, height);
   _dialogPanel.EnsureRenderResources(_vulkanDevice);
 }
 
@@ -83,6 +75,7 @@ void Workspace::Render()
 
   for (ui::Panel* panel : _activePanels) {
     if (panel != nullptr) {
+      panel->SetHasKeyboardFocus(panel == _focusedPanel);
       panel->OnTick(deltaSeconds);
     }
   }
@@ -339,7 +332,7 @@ void Workspace::OnKey(int key, int action, int mods)
     return;
   }
 
-  const bool textInputActive = _focusedPanel != nullptr && _focusedPanel->IsSearchOpen();
+  const bool textInputActive = _focusedPanel != nullptr && _focusedPanel->WantsTextInput();
 
   // Ctrl+Z undoes the last scene change, Ctrl+Shift+Z redoes it.
   if (action == GLFW_PRESS && !textInputActive && (mods & GLFW_MOD_CONTROL) != 0 && IsLayoutKey(key, 'z', GLFW_KEY_Z)) {
@@ -825,6 +818,7 @@ void Workspace::_ApplySplitChange(const std::function<bool()>& change)
 void Workspace::SetStage(pxr::UsdStageRefPtr stage)
 {
   _stage = std::move(stage);
+  _PublishStageToCache();
   if (_playbackState != nullptr) {
     _playbackState->SetStage(_stage);
   }
@@ -853,6 +847,18 @@ bool Workspace::Redo()
   }
   _OnClipboardRestored();
   return true;
+}
+
+void Workspace::_PublishStageToCache()
+{
+  pxr::UsdStageCache& cache = pxr::UsdUtilsStageCache::Get();
+  if (_cachedStageId.IsValid()) {
+    cache.Erase(_cachedStageId);
+    _cachedStageId = {};
+  }
+  if (_stage != nullptr) {
+    _cachedStageId = cache.Insert(_stage);
+  }
 }
 
 void Workspace::_OnClipboardRestored()

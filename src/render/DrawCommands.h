@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -24,12 +25,17 @@ struct RectCommand {
   float axisY = 0.0f;
 };
 
+// Fonts the device loads at startup. Ui is the proportional interface font, Mono a monospace font for code.
+enum class Font : uint8_t { Ui = 0, Mono = 1 };
+inline constexpr size_t kFontCount = 2;
+
 struct TextCommand {
   std::string text;
   float x = 0.0f;
   float y = 0.0f;
   float pixelSize = 16.0f;
   Color color{};
+  Font font = Font::Ui;
 };
 
 // Handle of a GPU image owned by VulkanDevice (see VulkanDevice::AcquireImage). 0 is invalid.

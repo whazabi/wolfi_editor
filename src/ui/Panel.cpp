@@ -220,17 +220,21 @@ void Panel::DrawText(std::string_view text, float x, float y, float pixelSize, c
   _textCommands.push_back(render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color});
 }
 
-float Panel::MeasureTextWidth(std::string_view text, float pixelSize) const
+void Panel::DrawText(
+    std::string_view text, float x, float y, float pixelSize, const render::Color& color, render::Font font)
 {
-  return _device != nullptr ? _device->MeasureTextWidth(text, pixelSize) : 0.0f;
+  const float scale = std::max(GetContentScale(), 1.0f);
+  _textCommands.push_back(
+      render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color, font});
 }
 
-void Panel::DrawImage(const std::filesystem::path& path,
-                      float x,
-                      float y,
-                      float width,
-                      float height,
-                      const render::Color& tint)
+float Panel::MeasureTextWidth(std::string_view text, float pixelSize, render::Font font) const
+{
+  return _device != nullptr ? _device->MeasureTextWidth(text, pixelSize, font) : 0.0f;
+}
+
+void Panel::DrawImage(
+    const std::filesystem::path& path, float x, float y, float width, float height, const render::Color& tint)
 {
   if (_device == nullptr || width <= 0.0f || height <= 0.0f) {
     return;
@@ -240,9 +244,8 @@ void Panel::DrawImage(const std::filesystem::path& path,
   const float scaledWidth = width * scale;
   const float scaledHeight = height * scale;
   // Rasterize vector images at the on-screen pixel size so they stay sharp at any content scale.
-  const render::ImageHandle image = _device->AcquireImage(path,
-                                                          static_cast<uint32_t>(std::ceil(scaledWidth)),
-                                                          static_cast<uint32_t>(std::ceil(scaledHeight)));
+  const render::ImageHandle image = _device->AcquireImage(
+      path, static_cast<uint32_t>(std::ceil(scaledWidth)), static_cast<uint32_t>(std::ceil(scaledHeight)));
   if (image == render::kInvalidImage) {
     return;
   }
@@ -298,8 +301,7 @@ void Panel::RenderContent(render::VulkanDevice&) {}
 
 void Panel::RecordRenderCommands(render::VulkanDevice& device)
 {
-  device.RecordPanelCommands(
-      _commandBuffer, _rectCommands, _textCommands, _imageCommands, GetViewport(), GetScissor());
+  device.RecordPanelCommands(_commandBuffer, _rectCommands, _textCommands, _imageCommands, GetViewport(), GetScissor());
 }
 
 void Panel::Draw()
@@ -461,6 +463,11 @@ void Panel::CloseSearch()
 bool Panel::IsSearchOpen() const
 {
   return _search.IsOpen();
+}
+
+bool Panel::WantsTextInput() const
+{
+  return IsSearchOpen();
 }
 
 bool Panel::SupportsSearch() const

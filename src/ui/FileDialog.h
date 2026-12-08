@@ -22,4 +22,14 @@ namespace wolfi::ui {
 // Returns the selected path, or an empty string if the dialog was cancelled or is unavailable.
 [[nodiscard]] std::string OpenMaterialXFileDialog();
 
+// Native "open file" dialog for Python scripts (.py), starting in initialDirectory if given.
+[[nodiscard]] std::string OpenPythonFileDialog(const std::string& initialDirectory = {});
+
+// Native "save file" dialog for Python scripts. initialPath proposes a directory and file name. Asks before
+// overwriting. Adds ".py" when the chosen name has no extension. Empty when cancelled.
+[[nodiscard]] std::string SavePythonFileDialog(const std::string& initialPath = {});
+
+// Native folder picker. Empty when cancelled.
+[[nodiscard]] std::string SelectDirectoryDialog(const std::string& title, const std::string& initialDirectory = {});
+
 }  // namespace wolfi::ui

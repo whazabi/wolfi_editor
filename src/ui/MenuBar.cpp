@@ -35,23 +35,21 @@ constexpr render::Color kTextColor{0.95f, 0.97f, 0.98f, 1.0f};
 }  // namespace
 
 MenuBar::MenuBar()
-  : _menus{
-        {"File",
-         {{"New", MenuCommand::New},
-          {"Open...", MenuCommand::Open},
-          {"Import...", MenuCommand::Import},
-          {"Save    Ctrl+S", MenuCommand::Save},
-          {"Save As...    Ctrl+Shift+S", MenuCommand::SaveAs},
-          {"Exit", MenuCommand::Exit}}},
-        {"Edit",
-         {{"Undo    Ctrl+Z", MenuCommand::Undo},
-          {"Redo    Ctrl+Shift+Z", MenuCommand::Redo},
-          {"Copy    Ctrl+C", MenuCommand::Copy},
-          {"Paste    Ctrl+V", MenuCommand::Paste}}},
-        {"Help",
-         {{"Keyboard Shortcuts", MenuCommand::KeyboardShortcuts},
-          {"About", MenuCommand::About}}},
-    }
+    : _menus{
+          {"File",
+           {{"New", MenuCommand::New},
+            {"Open...", MenuCommand::Open},
+            {"Import...", MenuCommand::Import},
+            {"Save    Ctrl+S", MenuCommand::Save},
+            {"Save As...    Ctrl+Shift+S", MenuCommand::SaveAs},
+            {"Exit", MenuCommand::Exit}}},
+          {"Edit",
+           {{"Undo    Ctrl+Z", MenuCommand::Undo},
+            {"Redo    Ctrl+Shift+Z", MenuCommand::Redo},
+            {"Copy    Ctrl+C", MenuCommand::Copy},
+            {"Paste    Ctrl+V", MenuCommand::Paste}}},
+          {"Help", {{"Keyboard Shortcuts", MenuCommand::KeyboardShortcuts}, {"About", MenuCommand::About}}},
+      }
 {
   _header.label = "Menu Bar";
   _LayoutHeaders();
@@ -221,7 +219,8 @@ int MenuBar::_HeaderAt(float localX, float localY) const
   for (size_t index = 0; index < _menus.size() && index < _headers.size(); ++index) {
     const Bounds& header = _headers[index];
     if (localX >= header.x && localX < header.x + header.width && localY >= header.y &&
-        localY < header.y + header.height) {
+        localY < header.y + header.height)
+    {
       return static_cast<int>(index);
     }
   }

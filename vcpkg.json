@@ -7,6 +7,7 @@
     "libpng",
     "msdfgen",
     "nanosvg",
+    "python3",
     "vulkan-memory-allocator",
     {
       "name": "usd",
@@ -14,7 +15,8 @@
       "features": [
         "imaging",
         "materialx",
-        "vulkan"
+        "vulkan",
+        "python"
       ]
     }
   ],

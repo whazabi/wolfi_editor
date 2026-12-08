@@ -4,6 +4,7 @@
 #include "ui/panels/MaterialGraphPanel.h"
 #include "ui/panels/PlaybackPanel.h"
 #include "ui/panels/PropertiesPanel.h"
+#include "ui/panels/ScriptingPanel.h"
 #include "ui/panels/StageGraphPanel.h"
 #include "ui/panels/Viewport.h"
 
@@ -19,6 +20,7 @@ const std::vector<PanelTypeOption>& GetAvailablePanelTypes()
       {PanelType::StageGraph, "Stage Graph"},
       {PanelType::MaterialGraph, "Material Graph"},
       {PanelType::Playback, "Playback"},
+      {PanelType::Scripting, "Scripting"},
   };
   return kTypes;
 }
@@ -40,6 +42,8 @@ std::unique_ptr<Panel> CreatePanel(PanelType type)
       return std::make_unique<MaterialGraphPanel>();
     case PanelType::Playback:
       return std::make_unique<PlaybackPanel>();
+    case PanelType::Scripting:
+      return std::make_unique<ScriptingPanel>();
   }
 
   return nullptr;

@@ -10,6 +10,7 @@
 #include "ui/functions/Clipboard.h"
 
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usd/stageCache.h>
 
 #include <functional>
 #include <memory>
@@ -92,6 +93,9 @@ class Workspace {
   bool _OpenPanelContextMenu(ui::Panel& panel);
   void _ApplySplitChange(const std::function<bool()>& change);
   void _OnClipboardRestored();
+  // Makes the current stage the only editor stage in UsdUtilsStageCache, where Python scripts find it
+  // (UsdUtils.StageCache.Get()).
+  void _PublishStageToCache();
   [[nodiscard]] ui::View* _FindView(double cursorX, double cursorY);
 
   std::vector<ui::Panel*> _activePanels;
@@ -118,6 +122,7 @@ class Workspace {
   double _lastFrameTime = 0.0;
 
   pxr::UsdStageRefPtr _stage;
+  pxr::UsdStageCache::Id _cachedStageId;
   // File the stage was last saved to with Save As. Empty for new stages and after Open, so that Save never
   // overwrites the opened file (the editor stage references it, so that would create a reference cycle).
   std::string _savePath;
