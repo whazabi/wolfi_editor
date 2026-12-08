@@ -1,5 +1,7 @@
 # vcpkg setup for bundling HdWolfi. Included from CMakeLists.txt before
 # project(), because vcpkg installs the editor's dependencies inside project().
+# Every deploy build includes it, even without HdWolfi, so both variants
+# resolve to the same MaterialX and USD packages and share vcpkg's binary cache.
 #
 # hdWolfi links MaterialX (incl. MaterialXGenSlang) dynamically and shares one
 # MaterialX with USD's hdMtlx, so the editor must build MaterialX from

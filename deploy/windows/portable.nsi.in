@@ -6,7 +6,18 @@ SilentInstall silent
 SetCompressor /SOLID lzma
 CRCCheck force
 
+VIProductVersion "@WOLFI_WINDOWS_VERSION@"
+VIAddVersionKey "ProductName" "@CPACK_PACKAGE_NAME@"
+VIAddVersionKey "FileDescription" "@CPACK_PACKAGE_NAME@"
+VIAddVersionKey "ProductVersion" "@CPACK_PACKAGE_VERSION@"
+VIAddVersionKey "FileVersion" "@CPACK_PACKAGE_VERSION@"
+VIAddVersionKey "CompanyName" "@CPACK_PACKAGE_VENDOR@"
+VIAddVersionKey "OriginalFilename" "@CPACK_PACKAGE_FILE_NAME@.exe"
+# NSIS warns when this field is missing.
+VIAddVersionKey "LegalCopyright" ""
+
 !include "x64.nsh"
+!include "FileFunc.nsh"
 
 Section
     ${IfNot} ${RunningX64}
@@ -37,8 +48,9 @@ Section
     # Match the usual working directory when the EXE is opened in Explorer.
     # Leaving the temporary directory also allows NSIS to remove it on exit.
     SetOutPath "$EXEDIR"
+    ${GetParameters} $1
     ClearErrors
-    ExecWait '"$PLUGINSDIR\bin\@PROJECT_NAME@.exe"' $0
+    ExecWait '"$PLUGINSDIR\bin\@PROJECT_NAME@.exe" $1' $0
     IfErrors launchFailed
     ${If} $0 != 0
         MessageBox MB_OK|MB_ICONSTOP "@PROJECT_NAME@ exited with code $0."

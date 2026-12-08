@@ -149,12 +149,15 @@ set(_wolfi_stdlib_excludes
     PATTERN "*.a" EXCLUDE)
 if(WIN32)
     set(_wolfi_python_tools "${WOLFI_DEPS_ROOT}/tools/python3")
-    install(DIRECTORY "${_wolfi_python_tools}/Lib" "${_wolfi_python_tools}/DLLs"
-        DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python" ${_wolfi_stdlib_excludes})
-    install(PROGRAMS "${_wolfi_python_tools}/python.exe" DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python")
-    # python.exe loads python3X.dll from its own directory; the editor's copy sits in bin/.
-    file(GLOB _wolfi_python_dlls "${WOLFI_DEPS_ROOT}/bin/python3*.dll")
-    install(FILES ${_wolfi_python_dlls} DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python")
+    # Keep vcpkg's interpreter and its app-local DLLs together for standalone use.
+    install(DIRECTORY "${_wolfi_python_tools}/"
+        DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python" ${_wolfi_stdlib_excludes}
+        PATTERN "*.pdb" EXCLUDE
+        PATTERN "_freeze_module.exe" EXCLUDE)
+    # Extension modules using Python's stable ABI need python3.dll as well.
+    file(GLOB _wolfi_python_stable_abi "${WOLFI_DEPS_ROOT}/bin/python3.dll")
+    install(FILES ${_wolfi_python_stable_abi} ${_wolfi_crt_dlls}
+        DESTINATION "${WOLFI_INSTALL_BIN_DIR}/python")
 else()
     if(NOT IS_DIRECTORY "${WOLFI_DEPS_ROOT}/lib/python${_wolfi_python_version}")
         message(FATAL_ERROR "Deploy: Python standard library not found in ${WOLFI_DEPS_ROOT}/lib/python${_wolfi_python_version}")
@@ -222,8 +225,8 @@ if(WOLFI_WITH_HDWOLFI)
 endif()
 
 if(WIN32)
-    # Scan runtime-loaded plugins as well as the EXE. Their link dependencies
-    # are not necessarily part of the editor's vcpkg manifest.
+    # Scan the editor and its plugins for dependencies. The standalone Python
+    # runtime already has app-local DLLs, which would conflict with copies in bin/.
     set(_wolfi_windows_deps [[
         set(_bin "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@WOLFI_INSTALL_BIN_DIR@")
         set(_search_dirs "${_bin}")
@@ -233,10 +236,11 @@ if(WIN32)
         endif()
         set(_pre_excludes [==[@WOLFI_SYSTEM_LIB_PRE_EXCLUDES@]==])
         set(_post_excludes [==[@WOLFI_SYSTEM_LIB_POST_EXCLUDES@]==])
-        file(GLOB_RECURSE _libraries "${_bin}/*.dll")
+        file(GLOB _libraries "${_bin}/*.dll")
+        file(GLOB_RECURSE _plugin_libraries "${_bin}/usd/*.dll" "${_bin}/plugins/*.dll")
         file(GET_RUNTIME_DEPENDENCIES
             EXECUTABLES "${_bin}/@PROJECT_NAME@.exe"
-            LIBRARIES ${_libraries}
+            LIBRARIES ${_libraries} ${_plugin_libraries}
             DIRECTORIES ${_search_dirs}
             PRE_EXCLUDE_REGEXES ${_pre_excludes}
             POST_EXCLUDE_REGEXES ${_post_excludes}
@@ -340,6 +344,15 @@ set(CPACK_THREADS 0)
 
 if(WIN32)
     set(CPACK_GENERATOR "ZIP")
+    # Windows version resources require four numeric components.
+    set(WOLFI_WINDOWS_VERSION "${PROJECT_VERSION_MAJOR}")
+    foreach(component IN ITEMS MINOR PATCH TWEAK)
+        if(PROJECT_VERSION_${component} STREQUAL "")
+            string(APPEND WOLFI_WINDOWS_VERSION ".0")
+        else()
+            string(APPEND WOLFI_WINDOWS_VERSION ".${PROJECT_VERSION_${component}}")
+        endif()
+    endforeach()
     configure_file(deploy/windows/portable.nsi.in portable.nsi @ONLY)
 else()
     set(CPACK_GENERATOR "AppImage")

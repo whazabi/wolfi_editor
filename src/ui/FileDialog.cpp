@@ -198,7 +198,6 @@ std::string RunDialog(const DialogRequest& request)
   }
   return result;
 }
-}
 #elif defined(__linux__) || defined(__unix__)
 // Single-quotes `text` for /bin/sh.
 std::string ShellQuote(std::string_view text)
