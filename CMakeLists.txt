@@ -140,9 +140,9 @@ foreach(SHADER_SOURCE IN LISTS WOLFI_SHADER_SOURCES)
     list(APPEND WOLFI_SHADER_OUTPUTS "${SHADER_OUTPUT}")
 endforeach()
 
-add_custom_target(wolfi-editor-shaders ALL DEPENDS ${WOLFI_SHADER_OUTPUTS})
+add_custom_target(wolfikano-shaders ALL DEPENDS ${WOLFI_SHADER_OUTPUTS})
 
-add_executable(wolfi-editor
+add_executable(wolfikano
     src/main.cpp
     src/app/EditorApplication.cpp
     src/app/Workspace.cpp
@@ -199,8 +199,8 @@ add_executable(wolfi-editor
     src/ui/ContextMenu.h
     src/ui/KeyboardShortcuts.cpp
     src/ui/KeyboardShortcuts.h
-    src/ui/ShortcutsDialog.cpp
-    src/ui/ShortcutsDialog.h
+    src/ui/HelpDialog.cpp
+    src/ui/HelpDialog.h
     src/ui/FileDialog.cpp
     src/ui/FileDialog.h
     src/ui/Icons.h
@@ -242,9 +242,9 @@ add_executable(wolfi-editor
     src/logging/Logger.h
 )
 
-add_dependencies(wolfi-editor wolfi-editor-shaders)
+add_dependencies(wolfikano wolfikano-shaders)
 
-target_compile_definitions(wolfi-editor PRIVATE
+target_compile_definitions(wolfikano PRIVATE
     NOMINMAX
     WOLFIHYDRA_EXPORTS
 )
@@ -252,20 +252,20 @@ target_compile_definitions(wolfi-editor PRIVATE
 # Dev builds fall back to the source/build trees for assets and shaders.
 # Portable builds resolve them next to the executable only (src/app/RuntimePaths.cpp).
 if(NOT WOLFI_PORTABLE)
-    target_compile_definitions(wolfi-editor PRIVATE
+    target_compile_definitions(wolfikano PRIVATE
         WOLFI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
         WOLFI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
     )
 endif()
 
 if(WIN32)
-    target_compile_definitions(wolfi-editor PRIVATE
+    target_compile_definitions(wolfikano PRIVATE
         VK_USE_PLATFORM_WIN32_KHR
         WIN32_LEAN_AND_MEAN
     )
 endif()
 
-target_link_libraries(wolfi-editor PRIVATE
+target_link_libraries(wolfikano PRIVATE
     Vulkan::Vulkan
     glfw
     glm::glm
@@ -284,20 +284,20 @@ target_link_libraries(wolfi-editor PRIVATE
 
 if((UNIX AND NOT APPLE) OR (WIN32 AND NOT WOLFI_PORTABLE AND
     (EXISTS "${pxr_DIR}/../../lib/usd" OR EXISTS "${pxr_DIR}/../../debug/lib/usd")))
-    add_custom_command(TARGET wolfi-editor POST_BUILD
+    add_custom_command(TARGET wolfikano POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib/usd"
-            "$<TARGET_FILE_DIR:wolfi-editor>/usd"
+            "$<TARGET_FILE_DIR:wolfikano>/usd"
         COMMENT "Copying USD plugin data to output directory"
     )
 endif()
 
 if(((WIN32 AND NOT WOLFI_PORTABLE) OR (UNIX AND NOT APPLE)) AND
     (EXISTS "${pxr_DIR}/../../plugin/usd" OR EXISTS "${pxr_DIR}/../../debug/plugin/usd"))
-    add_custom_command(TARGET wolfi-editor POST_BUILD
+    add_custom_command(TARGET wolfikano POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>plugin/usd"
-            "$<TARGET_FILE_DIR:wolfi-editor>/usd"
+            "$<TARGET_FILE_DIR:wolfikano>/usd"
         COMMENT "Copying USD renderer plugin data to output directory"
     )
 endif()
@@ -314,10 +314,10 @@ if(UNIX AND NOT APPLE)
         "  execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink \"\${_lib}\" \"\${OUT_DIR}/\${_name}\")\n"
         "endforeach()\n"
     )
-    add_custom_command(TARGET wolfi-editor POST_BUILD
+    add_custom_command(TARGET wolfikano POST_BUILD
         COMMAND ${CMAKE_COMMAND}
             "-DUSD_LIB_DIR=${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>lib"
-            "-DOUT_DIR=$<TARGET_FILE_DIR:wolfi-editor>"
+            "-DOUT_DIR=$<TARGET_FILE_DIR:wolfikano>"
             -P "${CMAKE_BINARY_DIR}/cmake/link_usd_libs.cmake"
         COMMENT "Creating USD shared library symlinks in output directory"
     )
@@ -327,10 +327,10 @@ endif()
 # Skip the copy when the directory is absent to avoid a post-build error.
 if(NOT (WIN32 AND WOLFI_PORTABLE) AND
     (EXISTS "${pxr_DIR}/../../bin" OR EXISTS "${pxr_DIR}/../../debug/bin"))
-    add_custom_command(TARGET wolfi-editor POST_BUILD
+    add_custom_command(TARGET wolfikano POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${pxr_DIR}/../../$<$<CONFIG:Debug>:debug/>bin"
-            "$<TARGET_FILE_DIR:wolfi-editor>"
+            "$<TARGET_FILE_DIR:wolfikano>"
         COMMENT "Copying USD runtime DLLs to output directory"
     )
 endif()
@@ -347,12 +347,12 @@ if(UNIX AND NOT APPLE)
     )
 endif()
 
-target_include_directories(wolfi-editor PRIVATE
+target_include_directories(wolfikano PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 
-set_target_properties(wolfi-editor PROPERTIES
+set_target_properties(wolfikano PROPERTIES
     OUTPUT_NAME "${PROJECT_NAME}"
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )

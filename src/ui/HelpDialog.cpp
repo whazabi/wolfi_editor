@@ -1,18 +1,22 @@
-#include "ui/ShortcutsDialog.h"
+#include "ui/HelpDialog.h"
 
+#include "app/BuildInfo.h"
 #include "render/DrawCommands.h"
+#include "ui/Icons.h"
 #include "ui/KeyboardShortcuts.h"
 #include "ui/Panel.h"
 
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <string>
+#include <string_view>
 
 namespace wolfi::ui {
 
 namespace {
 
-constexpr float kMaxWidth = 560.0f;
+constexpr float kShortcutsWidth = 560.0f;
 constexpr float kMargin = 24.0f;
 constexpr float kTitleHeight = 32.0f;
 constexpr float kColumnHeaderHeight = 24.0f;
@@ -30,6 +34,15 @@ constexpr float kCloseSize = 24.0f;
 constexpr float kScrollStep = 40.0f;
 constexpr float kScrollbarWidth = 4.0f;
 
+constexpr float kAboutWidth = 320.0f;
+constexpr float kAboutIconSize = 112.0f;
+constexpr float kAboutPadding = 20.0f;
+constexpr float kAboutRowHeight = 24.0f;
+constexpr float kAboutRowGap = 8.0f;
+constexpr float kAboutNameTextSize = 20.0f;
+constexpr float kAboutBodyHeight = kAboutIconSize + 2.0f * (kAboutPadding + kAboutRowHeight + kAboutRowGap);
+constexpr std::string_view kCopyright = "\xC2\xA9 2026 by Whazabi";
+
 constexpr render::Color kBackdrop{0.0f, 0.0f, 0.0f, 0.45f};
 constexpr render::Color kBackground{0.13f, 0.15f, 0.20f, 1.0f};
 constexpr render::Color kTitleBackground{0.15f, 0.18f, 0.23f, 1.0f};
@@ -41,7 +54,7 @@ constexpr render::Color kTextColor{0.95f, 0.97f, 0.98f, 1.0f};
 constexpr render::Color kDimTextColor{0.62f, 0.67f, 0.75f, 1.0f};
 constexpr render::Color kScrollbarColor{0.40f, 0.46f, 0.56f, 1.0f};
 
-float ContentHeight()
+float ShortcutsContentHeight()
 {
   float height = 0.0f;
   for (const ShortcutSection& section : GetKeyboardShortcuts()) {
@@ -57,51 +70,61 @@ float CenteredTextY(float rowY, float rowHeight, float textSize)
 
 }  // namespace
 
-void ShortcutsDialog::Open(float boundsWidth, float boundsHeight)
+void HelpDialog::Open(Page page, float boundsWidth, float boundsHeight)
 {
+  _page = page;
   _open = true;
   _scroll = 0.0f;
   _closeHovered = false;
   SetBounds(boundsWidth, boundsHeight);
 }
 
-void ShortcutsDialog::Close()
+void HelpDialog::Close()
 {
   _open = false;
   _closeHovered = false;
 }
 
-bool ShortcutsDialog::IsOpen() const
+bool HelpDialog::IsOpen() const
 {
   return _open;
 }
 
-void ShortcutsDialog::SetBounds(float boundsWidth, float boundsHeight)
+void HelpDialog::SetBounds(float boundsWidth, float boundsHeight)
 {
   _boundsWidth = boundsWidth;
   _boundsHeight = boundsHeight;
 
-  const float fullHeight = kTitleHeight + kColumnHeaderHeight + ContentHeight() + kBottomPadding;
-  _width = std::max(0.0f, std::min(kMaxWidth, boundsWidth - kMargin * 2.0f));
+  const bool about = _page == Page::About;
+  const float bodyHeight = about ? kAboutBodyHeight : kColumnHeaderHeight + ShortcutsContentHeight() + kBottomPadding;
+  const float fullHeight = kTitleHeight + bodyHeight;
+  const float fullWidth = about ? kAboutWidth : kShortcutsWidth;
+  _width = std::max(0.0f, std::min(fullWidth, boundsWidth - kMargin * 2.0f));
   _height = std::max(0.0f, std::min(fullHeight, boundsHeight - kMargin * 2.0f));
   _x = std::max(0.0f, (boundsWidth - _width) * 0.5f);
   _y = std::max(0.0f, (boundsHeight - _height) * 0.5f);
-  _scroll = std::clamp(_scroll, 0.0f, _MaxScroll());
+  if (!about) {
+    _scroll = std::clamp(_scroll, 0.0f, _MaxScroll());
+  }
+  _closeHovered = _open && _OverCloseButton(_cursorX, _cursorY);
 }
 
-void ShortcutsDialog::Draw(Panel& panel) const
+void HelpDialog::Draw(Panel& panel) const
 {
   if (!_open) {
     return;
   }
 
   panel.Draw(0.0f, 0.0f, _boundsWidth, _boundsHeight, kBackdrop);
+  if (_width < kCloseSize + kTextPadding || _height < kTitleHeight) {
+    return;
+  }
   const Bounds dialog = _Bounds();
   panel.Draw(dialog, kBackground);
 
   // Title bar with close button.
   panel.Draw(_x, _y, _width, kTitleHeight, kTitleBackground);
-  panel.DrawText("Keyboard Shortcuts",
+  panel.DrawText(_page == Page::About ? "About" : "Keyboard Shortcuts",
                  _x + kTextPadding,
                  CenteredTextY(_y, kTitleHeight, kTitleTextSize),
                  kTitleTextSize,
@@ -112,6 +135,50 @@ void ShortcutsDialog::Draw(Panel& panel) const
   }
   panel.DrawText("X", close.x + 8.0f, CenteredTextY(close.y, close.height, kTextSize), kTextSize, kTextColor);
 
+  if (_page == Page::About) {
+    _DrawAbout(panel);
+  }
+  else {
+    _DrawShortcuts(panel);
+  }
+  panel.DrawBorder(dialog, kBorder, kBorderColor);
+}
+
+void HelpDialog::_DrawAbout(Panel& panel) const
+{
+  static const std::string nameAndVersion = std::string(app::kEditorName) + ' ' + app::kEditorVersion;
+  static const auto iconPath = IconPath("app_icon.svg");
+  const float contentWidth = _width - 2.0f * kTextPadding;
+  const float bodyHeight = _height - kTitleHeight;
+  const float scale = std::min({1.0f, contentWidth / kAboutIconSize, bodyHeight / kAboutBodyHeight});
+  if (scale <= 0.0f) {
+    return;
+  }
+
+  const float centerX = _x + _width * 0.5f;
+  const float contentY = _y + kTitleHeight + (bodyHeight - kAboutBodyHeight * scale) * 0.5f;
+  const float iconY = contentY + kAboutPadding * scale;
+  const float iconSize = kAboutIconSize * scale;
+  panel.DrawImage(iconPath, centerX - iconSize * 0.5f, iconY, iconSize, iconSize);
+
+  const auto drawCentered = [&](std::string_view text, float rowY, float textSize, const render::Color& color) {
+    const float rowHeight = kAboutRowHeight * scale;
+    textSize *= scale;
+    float width = panel.MeasureTextWidth(text, textSize);
+    if (width > contentWidth) {
+      textSize *= contentWidth / width;
+      width = contentWidth;
+    }
+    panel.DrawText(text, centerX - width * 0.5f, CenteredTextY(rowY, rowHeight, textSize), textSize, color);
+  };
+  const float nameY = iconY + iconSize + kAboutRowGap * scale;
+  drawCentered(nameAndVersion, nameY, kAboutNameTextSize, kTextColor);
+  const float copyrightY = nameY + (kAboutRowHeight + kAboutRowGap) * scale;
+  drawCentered(kCopyright, copyrightY, kTextSize, kDimTextColor);
+}
+
+void HelpDialog::_DrawShortcuts(Panel& panel) const
+{
   // Column headers.
   const float actionX = _x + kTextPadding;
   const float shortcutX = _x + _width * kShortcutColumn;
@@ -156,18 +223,16 @@ void ShortcutsDialog::Draw(Panel& panel) const
     const float thumbY = bodyTop + (bodyHeight - thumbHeight) * (_scroll / maxScroll);
     panel.Draw(_x + _width - kBorder - kScrollbarWidth - 2.0f, thumbY, kScrollbarWidth, thumbHeight, kScrollbarColor);
   }
-
-  panel.DrawBorder(dialog, kBorder, kBorderColor);
 }
 
-void ShortcutsDialog::OnCursorPos(float cursorX, float cursorY)
+void HelpDialog::OnCursorPos(float cursorX, float cursorY)
 {
   _cursorX = cursorX;
   _cursorY = cursorY;
   _closeHovered = _open && _OverCloseButton(cursorX, cursorY);
 }
 
-bool ShortcutsDialog::OnMouseButton(int button, int action)
+bool HelpDialog::OnMouseButton(int button, int action)
 {
   if (!_open) {
     return false;
@@ -181,45 +246,45 @@ bool ShortcutsDialog::OnMouseButton(int button, int action)
   return true;
 }
 
-void ShortcutsDialog::OnScroll(double yoffset)
+void HelpDialog::OnScroll(double yoffset)
 {
-  if (!_open) {
+  if (!_open || _page != Page::Shortcuts) {
     return;
   }
   _scroll = std::clamp(_scroll - static_cast<float>(yoffset) * kScrollStep, 0.0f, _MaxScroll());
 }
 
-float ShortcutsDialog::_BodyTop() const
+float HelpDialog::_BodyTop() const
 {
   return _y + kTitleHeight + kColumnHeaderHeight;
 }
 
-float ShortcutsDialog::_BodyHeight() const
+float HelpDialog::_BodyHeight() const
 {
   return std::max(0.0f, _height - kTitleHeight - kColumnHeaderHeight - kBottomPadding);
 }
 
-float ShortcutsDialog::_MaxScroll() const
+float HelpDialog::_MaxScroll() const
 {
-  return std::max(0.0f, ContentHeight() - _BodyHeight());
+  return std::max(0.0f, ShortcutsContentHeight() - _BodyHeight());
 }
 
-bool ShortcutsDialog::_Contains(float cursorX, float cursorY) const
+bool HelpDialog::_Contains(float cursorX, float cursorY) const
 {
   return _Bounds().Contains(cursorX, cursorY);
 }
 
-bool ShortcutsDialog::_OverCloseButton(float cursorX, float cursorY) const
+bool HelpDialog::_OverCloseButton(float cursorX, float cursorY) const
 {
   return _CloseBounds().Contains(cursorX, cursorY);
 }
 
-Bounds ShortcutsDialog::_Bounds() const
+Bounds HelpDialog::_Bounds() const
 {
   return {_x, _y, _width, _height};
 }
 
-Bounds ShortcutsDialog::_CloseBounds() const
+Bounds HelpDialog::_CloseBounds() const
 {
   const float inset = (kTitleHeight - kCloseSize) * 0.5f;
   return {_x + _width - kCloseSize - inset, _y + inset, kCloseSize, kCloseSize};

@@ -51,7 +51,7 @@ function Show-Help {
     Write-Host "Deploy options (requires Ninja and NSIS 3)"
     Write-Host "  -DeployBuildDir <dir> (default: build-deploy/windows-x64)"
     Write-Host "  -DeployDistDir <dir>  (default: dist)"
-    Write-Host "  -HdWolfi             Bundle HdWolfi from the external/wolfkano submodule"
+    Write-Host "  -HdWolfi             Bundle HdWolfi from the external/wolfikano_renderer submodule"
     Write-Host ""
     Write-Host "Generator: Ninja (preferred) or Visual Studio Build Tools 2026 (fallback)"
     Write-Host ""
@@ -409,7 +409,7 @@ function Invoke-Deploy {
             throw "Deploy configuration failed."
         }
 
-        & cmake --build $buildPath --parallel $deployJobs --target wolfi-editor
+        & cmake --build $buildPath --parallel $deployJobs --target wolfikano
         if ($LASTEXITCODE -ne 0) {
             throw "Deploy build failed."
         }

@@ -6,12 +6,14 @@ namespace wolfi::ui {
 
 class Panel;
 
-// Modal dialog listing the keyboard shortcuts (see KeyboardShortcuts.h) as an Action | Shortcut table.
+// The Help menu's modal dialog.
 // Coordinates are content units of the full-window overlay panel it is drawn into.
-class ShortcutsDialog {
+class HelpDialog {
  public:
+  enum class Page { Shortcuts, About };
+
   // Opens centered in a boundsWidth x boundsHeight area.
-  void Open(float boundsWidth, float boundsHeight);
+  void Open(Page page, float boundsWidth, float boundsHeight);
   void Close();
   [[nodiscard]] bool IsOpen() const;
   // Re-centers and re-clamps the dialog after the overlay area changed size.
@@ -25,6 +27,8 @@ class ShortcutsDialog {
   void OnScroll(double yoffset);
 
  private:
+  void _DrawShortcuts(Panel& panel) const;
+  void _DrawAbout(Panel& panel) const;
   [[nodiscard]] float _BodyTop() const;
   [[nodiscard]] float _BodyHeight() const;
   [[nodiscard]] float _MaxScroll() const;
@@ -44,6 +48,7 @@ class ShortcutsDialog {
   float _cursorY = -1.0f;
   bool _closeHovered = false;
   bool _open = false;
+  Page _page = Page::Shortcuts;
 };
 
 }  // namespace wolfi::ui

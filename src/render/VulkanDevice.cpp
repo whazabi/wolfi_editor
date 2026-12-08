@@ -3,6 +3,7 @@
 #include "logging/Logger.h"
 #include "render/ImageLoader.h"
 
+#include <pxr/base/tf/unicodeUtils.h>
 #include <pxr/imaging/hgiVulkan/commandQueue.h>
 #include <pxr/imaging/hgiVulkan/device.h>
 #include <pxr/imaging/hgiVulkan/instance.h>
@@ -407,6 +408,22 @@ void VulkanDevice::EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) cons
 void VulkanDevice::ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const
 {
   vkCmdExecuteCommands(_commandBuffer, 1, &commandBuffer);
+}
+
+float VulkanDevice::MeasureTextWidth(std::string_view text, float pixelSize) const
+{
+  float width = 0.0f;
+  float lineWidth = 0.0f;
+  for (const auto codepoint : pxr::TfUtf8CodePointView{text}) {
+    if (codepoint.AsUInt32() == '\n') {
+      width = std::max(width, lineWidth);
+      lineWidth = 0.0f;
+    }
+    else {
+      lineWidth += _ResolveGlyph(codepoint.AsUInt32()).advance * pixelSize;
+    }
+  }
+  return std::max(width, lineWidth);
 }
 
 ImageHandle VulkanDevice::AcquireImage(const std::filesystem::path& path, uint32_t pixelWidth, uint32_t pixelHeight)
@@ -1114,9 +1131,10 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
   constexpr double glyphPadding = 6.0;
   constexpr double glyphUvInset = 0.5;
   constexpr int columns = 16;
-  constexpr int firstGlyph = 32;
-  constexpr int lastGlyph = 126;
-  const int glyphCount = lastGlyph - firstGlyph + 1;
+  constexpr int firstAsciiGlyph = 32;
+  constexpr int asciiGlyphCount = 126 - firstAsciiGlyph + 1;
+  constexpr int glyphCount = asciiGlyphCount + 1;
+  constexpr uint32_t copyrightGlyph = 0x00A9;
   const int rows = static_cast<int>(std::ceil(static_cast<float>(glyphCount) / static_cast<float>(columns)));
 
   _fontAtlas.width = static_cast<uint32_t>(columns * glyphCellSize);
@@ -1124,8 +1142,8 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
 
   std::vector<unsigned char> atlasPixels(static_cast<size_t>(_fontAtlas.width) * _fontAtlas.height * 4, 0);
 
-  for (int characterCode = firstGlyph; characterCode <= lastGlyph; ++characterCode) {
-    const int glyphIndex = characterCode - firstGlyph;
+  for (int glyphIndex = 0; glyphIndex < glyphCount; ++glyphIndex) {
+    const uint32_t characterCode = glyphIndex < asciiGlyphCount ? firstAsciiGlyph + glyphIndex : copyrightGlyph;
     const int cellX = (glyphIndex % columns) * glyphCellSize;
     const int cellY = (glyphIndex / columns) * glyphCellSize;
 
@@ -1191,7 +1209,7 @@ void VulkanDevice::_LoadFontAtlas(const std::filesystem::path& fontPath)
       }
     }
 
-    _fontAtlas.glyphs.emplace(static_cast<char>(characterCode), glyphInfo);
+    _fontAtlas.glyphs.emplace(characterCode, glyphInfo);
   }
 
   destroyFont(font);
@@ -1433,7 +1451,7 @@ VkPresentModeKHR VulkanDevice::_ChoosePresentMode(const std::vector<VkPresentMod
   return VK_PRESENT_MODE_FIFO_KHR;
 }
 
-VulkanDevice::GlyphInfo VulkanDevice::_ResolveGlyph(char codepoint) const
+VulkanDevice::GlyphInfo VulkanDevice::_ResolveGlyph(uint32_t codepoint) const
 {
   if (const auto iterator = _fontAtlas.glyphs.find(codepoint); iterator != _fontAtlas.glyphs.end()) {
     return iterator->second;
@@ -1710,7 +1728,8 @@ void VulkanDevice::_RecordTextDraw(VkCommandBuffer commandBuffer,
   float penX = command.x;
   float penY = command.y + command.pixelSize * _fontAtlas.ascender;
 
-  for (char character : command.text) {
+  for (const auto codepoint : pxr::TfUtf8CodePointView{command.text}) {
+    const uint32_t character = codepoint.AsUInt32();
     if (character == '\n') {
       penX = command.x;
       penY += command.pixelSize * _fontAtlas.lineHeight;

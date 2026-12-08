@@ -21,7 +21,7 @@
   "builtin-baseline": "e6d62cc9ce8f8d9687df14521118f2ec3c10ee6a",
   "features": {
     "hdwolfi": {
-      "description": "MaterialX as bundled HdWolfi needs it (Slang generator, from wolfkano's overlay port); enabled by WOLFI_WITH_HDWOLFI",
+      "description": "MaterialX as bundled HdWolfi needs it (Slang generator, from wolfikano_renderer's overlay port); enabled by WOLFI_WITH_HDWOLFI",
       "dependencies": [
         {
           "name": "materialx",

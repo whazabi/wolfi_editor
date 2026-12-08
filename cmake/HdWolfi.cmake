@@ -1,11 +1,11 @@
-# Builds the HdWolfi Hydra render plugin from the wolfkano submodule
-# (external/wolfkano, pinned to a release tag) and installs it into the deploy
+# Builds the HdWolfi Hydra render plugin from the wolfikano_renderer submodule
+# (external/wolfikano_renderer, pinned to a release tag) and installs it into the deploy
 # tree (bin/plugins/hdWolfi + its Slang runtime).
 #
 # Included from cmake/Deploy.cmake when WOLFI_WITH_HDWOLFI is ON.
 # Outputs: WOLFI_HDWOLFI_RESOLVED_TAG
 #
-# To bundle another release: cd external/wolfkano && git checkout <tag>, then
+# To bundle another release: cd external/wolfikano_renderer && git checkout <tag>, then
 # commit the submodule pointer.
 
 include_guard(GLOBAL)
@@ -26,7 +26,7 @@ execute_process(
 if(NOT WOLFI_HDWOLFI_RESOLVED_TAG)
     set(WOLFI_HDWOLFI_RESOLVED_TAG "unknown")
 endif()
-message(STATUS "HdWolfi: bundling ${WOLFI_HDWOLFI_REPO}@${WOLFI_HDWOLFI_RESOLVED_TAG} (external/wolfkano)")
+message(STATUS "HdWolfi: bundling ${WOLFI_HDWOLFI_REPO}@${WOLFI_HDWOLFI_RESOLVED_TAG} (external/wolfikano_renderer)")
 # Re-run configure (version line, manifest) when the submodule moves.
 execute_process(
     COMMAND "${GIT_EXECUTABLE}" rev-parse --absolute-git-dir
@@ -58,7 +58,7 @@ if(WIN32)
 endif()
 set(WOLFI_HDWOLFI_STAGE "${WOLFI_HDWOLFI_PREFIX}/stage")
 
-# wolfkano's manifest is aligned with the editor's in a copy, so the submodule
+# wolfikano_renderer's manifest is aligned with the editor's in a copy, so the submodule
 # stays untouched; vcpkg reads it through VCPKG_MANIFEST_DIR.
 set(WOLFI_HDWOLFI_MANIFEST_DIR "${WOLFI_HDWOLFI_PREFIX}/manifest")
 execute_process(
@@ -76,7 +76,7 @@ endif()
 # HdWolfiVcpkg.cmake), so MaterialX/USD resolve to the editor's packages.
 # They go into a vcpkg-configuration.json next to the manifest copy rather
 # than onto the command line: ExternalProject would split multi-path lists.
-# wolfkano's own overlay triplets are left out on purpose: a different
+# wolfikano_renderer's own overlay triplets are left out on purpose: a different
 # host-triplet file changes every package's ABI hash, rebuilding USD.
 set(_hdwolfi_config "{}")
 foreach(_overlay_kind ports triplets)
@@ -135,7 +135,7 @@ ExternalProject_Add(hdwolfi_external
     SOURCE_DIR "${WOLFI_HDWOLFI_SOURCE_DIR}"
     PREFIX "${WOLFI_HDWOLFI_PREFIX}"
     ${_hdwolfi_project_dirs}
-    # wolfkano's top-level CMakeLists (v0.1) expands $ENV{XDG_SESSION_TYPE}
+    # wolfikano_renderer's top-level CMakeLists (v0.1) expands $ENV{XDG_SESSION_TYPE}
     # unquoted inside if(), which is a syntax error when the variable is unset
     # (containers, CI). It only selects the examples' window system; hdWolfi
     # itself is unaffected.

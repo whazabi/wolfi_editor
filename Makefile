@@ -44,7 +44,7 @@ DEPLOY_FORMAT ?= AppImage
 DEPLOY_BUILD_DIR ?= build-deploy
 DEPLOY_DIST_DIR ?= dist
 DEPLOY_CACHE ?= $(HOME)/.cache/wolfi-deploy
-DEPLOY_IMAGE ?= wolfi-editor-deploy
+DEPLOY_IMAGE ?= wolfikano-deploy
 DEPLOY_TRIPLET ?= x64-linux-deploy
 # OpenUSD translation units need ~2-3 GB each with GCC, so one job per core
 # runs out of memory on typical workstations. Unless JOBS / -j is given, deploy
@@ -88,7 +88,7 @@ help:
 	@echo "  VCPKG_ROOT=/path/to/vcpkg"
 	@echo ""
 	@echo "Deploy variables:"
-	@echo "  HDWOLFI=0|1              - bundle the HdWolfi render plugin (external/wolfkano submodule)"
+	@echo "  HDWOLFI=0|1              - bundle the HdWolfi render plugin (external/wolfikano_renderer submodule)"
 	@echo "  DEPLOY_FORMAT=AppImage|TXZ"
 	@echo "  DEPLOY_CACHE=<dir>       - persistent vcpkg cache for container builds"
 	@echo "  DEPLOY_GB_PER_JOB=<n>    - RAM budget per compile job when JOBS is not set (default 5)"

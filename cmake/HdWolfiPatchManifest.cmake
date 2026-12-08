@@ -1,8 +1,8 @@
-# cmake -DMANIFEST=<wolfkano>/vcpkg.json -DBASELINE=<sha> [-DOUTPUT=<file>] -P HdWolfiPatchManifest.cmake
+# cmake -DMANIFEST=<wolfikano_renderer>/vcpkg.json -DBASELINE=<sha> [-DOUTPUT=<file>] -P HdWolfiPatchManifest.cmake
 #
 # Writes to OUTPUT (default: MANIFEST in place), only when the content changes.
 #
-# Aligns wolfkano's vcpkg manifest with the editor's so OpenUSD resolves to the
+# Aligns wolfikano_renderer's vcpkg manifest with the editor's so OpenUSD resolves to the
 # identical package (same port version and same vcpkg ABI hash):
 #   * builtin-baseline := editor baseline
 #   * vulkan-loader gets the same WSI features the editor's "deploy" feature

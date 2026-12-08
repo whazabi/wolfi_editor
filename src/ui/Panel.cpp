@@ -220,6 +220,11 @@ void Panel::DrawText(std::string_view text, float x, float y, float pixelSize, c
   _textCommands.push_back(render::TextCommand{std::string(text), x * scale, y * scale, pixelSize * scale, color});
 }
 
+float Panel::MeasureTextWidth(std::string_view text, float pixelSize) const
+{
+  return _device != nullptr ? _device->MeasureTextWidth(text, pixelSize) : 0.0f;
+}
+
 void Panel::DrawImage(const std::filesystem::path& path,
                       float x,
                       float y,

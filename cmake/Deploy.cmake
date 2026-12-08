@@ -23,14 +23,14 @@ set(WOLFI_INSTALL_BIN_DIR "bin")
 # Root of the vcpkg installed tree for the active triplet (pxr_DIR = <root>/share/pxr).
 get_filename_component(WOLFI_DEPS_ROOT "${pxr_DIR}/../.." ABSOLUTE)
 
-set_target_properties(wolfi-editor PROPERTIES
+set_target_properties(wolfikano PROPERTIES
     INSTALL_RPATH "$ORIGIN"
 )
 
 if(UNIX AND NOT APPLE)
     # pxr's interface links pull in GL/EGL/GLES the editor never calls; drop
     # unused DT_NEEDED entries so the host needs fewer system libraries.
-    target_link_options(wolfi-editor PRIVATE "LINKER:--as-needed")
+    target_link_options(wolfikano PRIVATE "LINKER:--as-needed")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -60,9 +60,9 @@ if(WIN32)
     if(NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
         message(FATAL_ERROR "Windows deploy requires the x64 MSVC compiler.")
     endif()
-    install(TARGETS wolfi-editor RUNTIME DESTINATION "${WOLFI_INSTALL_BIN_DIR}")
+    install(TARGETS wolfikano RUNTIME DESTINATION "${WOLFI_INSTALL_BIN_DIR}")
 else()
-    install(TARGETS wolfi-editor
+    install(TARGETS wolfikano
         RUNTIME_DEPENDENCY_SET wolfi_runtime_deps
         RUNTIME DESTINATION "${WOLFI_INSTALL_BIN_DIR}"
     )

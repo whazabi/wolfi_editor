@@ -12,7 +12,7 @@ namespace wolfi::ui {
 namespace {
 
 constexpr float kTextSize = 14.0f;
-// No text measuring API is available; approximate the glyph advance of the UI font.
+// Header layout begins before the UI font is loaded.
 constexpr float kApproxCharWidth = 7.5f;
 constexpr float kHeaderPadding = 10.0f;
 constexpr float kHeaderStartX = 4.0f;

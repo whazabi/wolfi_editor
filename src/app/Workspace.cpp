@@ -52,6 +52,7 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 
   _vulkanDevice.Initialize(
       _window, ShaderDirectory(), AssetDirectory() / "fonts" / "SourceSans3-Regular.ttf", width, height);
+  _dialogPanel.EnsureRenderResources(_vulkanDevice);
 }
 
 void Workspace::Resize(uint32_t width, uint32_t height)
@@ -95,10 +96,6 @@ void Workspace::Render()
   if (_contextMenu.IsOpen()) {
     _contextMenuPanel.EnsureRenderResources(_vulkanDevice);
   }
-  if (_shortcutsDialog.IsOpen()) {
-    _dialogPanel.EnsureRenderResources(_vulkanDevice);
-  }
-
   // Render off-screen content (e.g. Hydra) before acquiring the swapchain image,
   // to avoid conflicts with Storm's internal Vulkan submissions.
   for (ui::Panel* panel : _activePanels) {
@@ -119,6 +116,10 @@ void Workspace::Render()
 
     panel->ResetCommands();
     panel->Draw();
+  }
+  if (_helpDialog.IsOpen()) {
+    _dialogPanel.ResetCommands();
+    _helpDialog.Draw(_dialogPanel);
   }
 
   _vulkanDevice.BeginRendering();
@@ -143,9 +144,7 @@ void Workspace::Render()
     _contextMenu.Draw(_contextMenuPanel);
     _RenderOverlayPanel(_contextMenuPanel);
   }
-  if (_shortcutsDialog.IsOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
-    _dialogPanel.ResetCommands();
-    _shortcutsDialog.Draw(_dialogPanel);
+  if (_helpDialog.IsOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
     _RenderOverlayPanel(_dialogPanel);
   }
   _vulkanDevice.EndRendering();
@@ -157,7 +156,7 @@ void Workspace::ReleaseRenderResources()
   _ReleaseCursorCapture();
   _CloseContextMenu();
   _contextMenuPanel.ReleaseRenderResources(_vulkanDevice);
-  _shortcutsDialog.Close();
+  _helpDialog.Close();
   _dialogPanel.ReleaseRenderResources(_vulkanDevice);
   _menuBar.Close();
   _menuBar.ReleaseRenderResources(_vulkanDevice);
@@ -179,9 +178,9 @@ void Workspace::OnCursorPos(double x, double y)
   _cursorX = x;
   _cursorY = y;
 
-  // The modal shortcuts dialog blocks all input to the rest of the window while it is open.
-  if (_shortcutsDialog.IsOpen()) {
-    _shortcutsDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
+  // A Help dialog blocks input to the rest of the window while open.
+  if (_helpDialog.IsOpen()) {
+    _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
     return;
   }
 
@@ -252,7 +251,7 @@ void Workspace::OnCursorPos(double x, double y)
 
 void Workspace::OnMouseButton(int button, int action, int mods)
 {
-  if (_shortcutsDialog.OnMouseButton(button, action)) {
+  if (_helpDialog.OnMouseButton(button, action)) {
     return;
   }
 
@@ -307,8 +306,8 @@ void Workspace::OnMouseButton(int button, int action, int mods)
 
 void Workspace::OnScroll(double yoffset)
 {
-  if (_shortcutsDialog.IsOpen()) {
-    _shortcutsDialog.OnScroll(yoffset);
+  if (_helpDialog.IsOpen()) {
+    _helpDialog.OnScroll(yoffset);
     return;
   }
 
@@ -319,9 +318,9 @@ void Workspace::OnScroll(double yoffset)
 
 void Workspace::OnKey(int key, int action, int mods)
 {
-  if (_shortcutsDialog.IsOpen()) {
+  if (_helpDialog.IsOpen()) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-      _shortcutsDialog.Close();
+      _helpDialog.Close();
     }
     return;
   }
@@ -386,7 +385,7 @@ void Workspace::OnKey(int key, int action, int mods)
 
 void Workspace::OnChar(unsigned int codepoint)
 {
-  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _shortcutsDialog.IsOpen()) {
+  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _helpDialog.IsOpen()) {
     return;
   }
 
@@ -406,16 +405,17 @@ void Workspace::_BindMenuCommands()
   _menuBar.Bind(ui::MenuCommand::Redo, [this] { Redo(); });
   _menuBar.Bind(ui::MenuCommand::Copy, [this] { _CopySelectedPrims(); });
   _menuBar.Bind(ui::MenuCommand::Paste, [this] { _PastePrims(); });
-  _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenShortcutsDialog(); });
+  _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenHelpDialog(ui::HelpDialog::Page::Shortcuts); });
+  _menuBar.Bind(ui::MenuCommand::About, [this] { _OpenHelpDialog(ui::HelpDialog::Page::About); });
 }
 
-void Workspace::_OpenShortcutsDialog()
+void Workspace::_OpenHelpDialog(ui::HelpDialog::Page page)
 {
   _CloseContextMenu();
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
-  _shortcutsDialog.Open(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
-  _shortcutsDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
+  _helpDialog.Open(page, _dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
 }
 
 std::string Workspace::_PickUsdFile(std::string_view action) const
@@ -612,8 +612,8 @@ void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
   // The context menu draws at window-space cursor positions, so it keeps the full window.
   _contextMenuPanel.SetBounds(windowBounds);
   _dialogPanel.SetBounds(windowBounds);
-  if (_shortcutsDialog.IsOpen()) {
-    _shortcutsDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  if (_helpDialog.IsOpen()) {
+    _helpDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
   }
 }
 

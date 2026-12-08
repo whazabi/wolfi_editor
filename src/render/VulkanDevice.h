@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -104,6 +105,8 @@ class VulkanDevice {
                            const VkRect2D& scissor) const;
   void EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
   void ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
+  // Width of the longest line, using the same glyph advances as text rendering.
+  [[nodiscard]] float MeasureTextWidth(std::string_view text, float pixelSize) const;
   // Returns a cached GPU image for an SVG or PNG file, loading and uploading it on first use.
   // SVGs are rasterized at pixelWidth x pixelHeight; PNGs keep their native size and are cached per path.
   // Returns kInvalidImage if the file cannot be loaded (the failure is cached and logged once).
@@ -178,7 +181,7 @@ class VulkanDevice {
     float lineHeight = 1.0f;
     float ascender = 0.8f;
     float pxRange = 4.0f;
-    std::unordered_map<char, GlyphInfo> glyphs;
+    std::unordered_map<uint32_t, GlyphInfo> glyphs;
   };
 
   struct RectPushConstants {
@@ -265,7 +268,7 @@ class VulkanDevice {
                                                   const VkSurfaceCapabilitiesKHR& capabilities) const;
   [[nodiscard]] VkSurfaceFormatKHR _ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& formats) const;
   [[nodiscard]] VkPresentModeKHR _ChoosePresentMode(const std::vector<VkPresentModeKHR>& presentModes) const;
-  [[nodiscard]] GlyphInfo _ResolveGlyph(char codepoint) const;
+  [[nodiscard]] GlyphInfo _ResolveGlyph(uint32_t codepoint) const;
 
   void _CreateImage(uint32_t width,
                     uint32_t height,

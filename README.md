@@ -34,7 +34,7 @@ installation, add the directory containing `makensis.exe` to `PATH`.
 
 ```powershell
 .\make.ps1 deploy                          # dist/WolfiKano-<ver>-windows-x86_64.exe
-.\make.ps1 deploy -HdWolfi                 # + HdWolfi from external/wolfkano (…-hdwolfi.exe)
+.\make.ps1 deploy -HdWolfi                 # + HdWolfi from external/wolfikano_renderer (…-hdwolfi.exe)
 .\make.ps1 deploy -Jobs 4 -DeployDistDir artifacts
 ```
 
@@ -50,7 +50,7 @@ On Linux, use GNU Make.
 
 ```bash
 make deploy                 # dist/WolfiKano-<ver>-linux-x86_64.AppImage
-make deploy HDWOLFI=1       # + HdWolfi from external/wolfkano (…-hdwolfi.AppImage)
+make deploy HDWOLFI=1       # + HdWolfi from external/wolfikano_renderer (…-hdwolfi.AppImage)
 make deploy DEPLOY_FORMAT=TXZ            # .tar.xz instead (for hosts without FUSE)
 ```
 
@@ -76,14 +76,14 @@ FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./WolfiKa
   when the vcpkg baseline moves to a newer Slang.
 - `make deploy-native` runs the same CMake/CPack steps on the Linux host.
   The output runs on systems with the host's glibc or newer.
-- HdWolfi is built from the `external/wolfkano` submodule, pinned to a wolfkano
+- HdWolfi is built from the `external/wolfikano_renderer` submodule, pinned to a wolfikano_renderer
   release tag. The deploy build initializes it if needed; to do it by hand, skip
   the ~1 GB of LFS test scenes the plugin doesn't need:
-  `GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfkano`.
+  `GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfikano_renderer`.
   To update to the tip of Wolfkano's `release` branch on Linux or Windows, run
-  `cmake -E env GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --remote -- external/wolfkano`.
-  For a specific release, run `git -C external/wolfkano checkout <tag>`.
-  Stage the resulting pointer with `git add external/wolfkano` and commit it.
+  `cmake -E env GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --remote -- external/wolfikano_renderer`.
+  For a specific release, run `git -C external/wolfikano_renderer checkout <tag>`.
+  Stage the resulting pointer with `git add external/wolfikano_renderer` and commit it.
   The build copies the submodule's vcpkg manifest and pins the copy to the
   editor's baseline. The build fails if the OpenUSD versions differ.
 
