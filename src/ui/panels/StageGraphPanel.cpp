@@ -2,12 +2,10 @@
 
 #include "render/graph/GraphLayout.h"
 #include "scene/StageSelection.h"
+#include "ui/panels/UsdNodeGraphLayout.h"
 
-#include <pxr/base/gf/vec2f.h>
-#include <pxr/base/gf/vec3f.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/stage.h>
-#include <pxr/usd/usdUI/nodeGraphNodeAPI.h>
 
 #include <algorithm>
 #include <string>
@@ -18,16 +16,7 @@ namespace {
 constexpr float kDefaultNodeWidth = 180.0f;
 constexpr float kDefaultNodeHeight = 72.0f;
 constexpr render::Color kDefaultNodeColor{0.20f, 0.25f, 0.34f, 1.0f};
-
-render::Color ToColor(const pxr::GfVec3f& color)
-{
-  return render::Color{
-      std::clamp(color[0], 0.0f, 1.0f),
-      std::clamp(color[1], 0.0f, 1.0f),
-      std::clamp(color[2], 0.0f, 1.0f),
-      1.0f,
-  };
-}
+constexpr UsdNodeGraphSizes kNodeSizes{{kDefaultNodeWidth, kDefaultNodeHeight}, {48.0f, 32.0f}};
 
 }  // namespace
 
@@ -89,35 +78,7 @@ void StageGraphPanel::_AppendPrim(render::graph::GraphModel& model, const pxr::U
   node.size = render::graph::GraphSize{kDefaultNodeWidth, kDefaultNodeHeight};
   node.color = kDefaultNodeColor;
 
-  if (prim.HasAPI<pxr::UsdUINodeGraphNodeAPI>()) {
-    const pxr::UsdUINodeGraphNodeAPI nodeApi(prim);
-    pxr::GfVec2f authoredPosition;
-    if (nodeApi.GetPosAttr().Get(&authoredPosition)) {
-      node.position = render::graph::GraphPoint{
-          authoredPosition[0] * kDefaultNodeWidth,
-          authoredPosition[1] * kDefaultNodeHeight,
-      };
-      node.hasAuthoredPosition = true;
-    }
-
-    pxr::GfVec2f authoredSize;
-    if (nodeApi.GetSizeAttr().Get(&authoredSize)) {
-      node.size = render::graph::GraphSize{
-          std::max(48.0f, authoredSize[0] * kDefaultNodeWidth),
-          std::max(32.0f, authoredSize[1] * kDefaultNodeHeight),
-      };
-    }
-
-    pxr::GfVec3f authoredColor;
-    if (nodeApi.GetDisplayColorAttr().Get(&authoredColor)) {
-      node.color = ToColor(authoredColor);
-    }
-
-    int authoredStackingOrder = 0;
-    if (nodeApi.GetStackingOrderAttr().Get(&authoredStackingOrder)) {
-      node.stackingOrder = authoredStackingOrder;
-    }
-  }
+  ApplyUsdNodeGraphLayout(node, prim, kNodeSizes);
 
   model.nodes.push_back(std::move(node));
 

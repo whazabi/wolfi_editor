@@ -102,13 +102,12 @@ void GraphPanel::OnCursorPos(double x, double y)
 {
   Panel::OnCursorPos(x, y);
 
-  const render::graph::GraphPoint localPoint = _LocalPointFromScreen(x, y);
+  const render::graph::GraphPoint localPoint = _CursorPoint();
   if (_panning) {
     _interaction.Pan(localPoint.x - _lastPanPoint.x, localPoint.y - _lastPanPoint.y);
     _lastPanPoint = localPoint;
   }
 
-  _lastLocalPoint = localPoint;
   _UpdateGraphContentRect();
   if (_dragMode != DragMode::None) {
     _UpdateDrag();
@@ -126,9 +125,9 @@ bool GraphPanel::OnMouseButton(int button, int action, int mods)
   _RebuildGraphIfNeeded();
 
   // Right-click is reserved for the context menu, so only the middle button pans.
-  if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && _LocalPointInContent(_lastLocalPoint)) {
+  if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && _LocalPointInContent(_CursorPoint())) {
     _panning = true;
-    _lastPanPoint = _lastLocalPoint;
+    _lastPanPoint = _CursorPoint();
     return true;
   }
 
@@ -146,17 +145,17 @@ bool GraphPanel::OnMouseButton(int button, int action, int mods)
     return true;
   }
 
-  if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS || !_LocalPointInContent(_lastLocalPoint)) {
+  if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS || !_LocalPointInContent(_CursorPoint())) {
     return false;
   }
 
-  _dragStartLocal = _lastLocalPoint;
+  _dragStartLocal = _CursorPoint();
   _dragMoved = false;
 
   // A press on a port marker starts a link; anywhere else on a node selects (and drags) the node.
   if (CanEditConnections()) {
     if (const std::optional<render::graph::GraphPortRef> port =
-            _interaction.HitTestPort(_graphModel, _lastLocalPoint, false);
+            _interaction.HitTestPort(_graphModel, _CursorPoint(), false);
         port.has_value())
     {
       _dragMode = DragMode::Link;
@@ -166,16 +165,14 @@ bool GraphPanel::OnMouseButton(int button, int action, int mods)
     }
   }
 
-  const std::optional<std::string> hitNode = _interaction.HitTestNode(_graphModel, _lastLocalPoint);
+  const std::optional<std::string> hitNode = _interaction.HitTestNode(_graphModel, _CursorPoint());
 
   // The header toggle cycles the node's expansion state without selecting or dragging it.
   if (hitNode.has_value() && CanChangeNodeExpansion()) {
     if (const render::graph::GraphNode* node = _graphModel.FindNode(*hitNode); node != nullptr) {
-      const render::graph::GraphRect toggle = render::graph::GetExpansionToggleRect(*node);
-      const render::graph::GraphPoint graphPoint = _interaction.LocalToGraph(_lastLocalPoint);
-      if (graphPoint.x >= toggle.x && graphPoint.x <= toggle.x + toggle.width && graphPoint.y >= toggle.y &&
-          graphPoint.y <= toggle.y + toggle.height)
-      {
+      const Bounds toggle = render::graph::GetExpansionToggleRect(*node);
+      const render::graph::GraphPoint graphPoint = _interaction.LocalToGraph(_CursorPoint());
+      if (toggle.Contains(graphPoint.x, graphPoint.y)) {
         if (SetNodeExpansion(*hitNode, render::graph::NextExpansion(node->expansion))) {
           _OnGraphEdited();
         }
@@ -202,12 +199,12 @@ bool GraphPanel::OnMouseButton(int button, int action, int mods)
 void GraphPanel::OnScroll(double yoffset)
 {
   _UpdateGraphContentRect();
-  if (!_LocalPointInContent(_lastLocalPoint)) {
+  if (!_LocalPointInContent(_CursorPoint())) {
     return;
   }
 
   const float factor = yoffset > 0.0 ? kWheelZoomIn : kWheelZoomOut;
-  _interaction.ZoomAt(factor, _lastLocalPoint);
+  _interaction.ZoomAt(factor, _CursorPoint());
   _UpdateHover();
 }
 
@@ -325,7 +322,7 @@ bool GraphPanel::_FrameNode(const std::string& nodeId)
   }
 
   _interaction.FrameRect(
-      render::graph::GraphRect{
+      Bounds{
           node->position.x,
           node->position.y,
           node->size.width,
@@ -335,17 +332,15 @@ bool GraphPanel::_FrameNode(const std::string& nodeId)
   return true;
 }
 
-render::graph::GraphPoint GraphPanel::_LocalPointFromScreen(double x, double y) const
+render::graph::GraphPoint GraphPanel::_CursorPoint() const
 {
-  const float scale = std::max(GetContentScale(), 1.0f);
-  return render::graph::GraphPoint{(static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale,
-                                   (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale};
+  return render::graph::GraphPoint{GetCursorLocalX(), GetCursorLocalY()};
 }
 
 void GraphPanel::_UpdateGraphContentRect()
 {
   const float y = GetContentTop() + kContentTopPadding;
-  _interaction.SetContentRect(render::graph::GraphRect{
+  _interaction.SetContentRect(Bounds{
       0.0f,
       y,
       std::max(0.0f, GetContentWidth()),
@@ -366,26 +361,24 @@ void GraphPanel::_RebuildGraphIfNeeded()
 
 void GraphPanel::_UpdateHover()
 {
-  if (!_LocalPointInContent(_lastLocalPoint)) {
+  if (!_LocalPointInContent(_CursorPoint())) {
     _hoveredNodeId.clear();
     return;
   }
 
-  const std::optional<std::string> hitNode = _interaction.HitTestNode(_graphModel, _lastLocalPoint);
+  const std::optional<std::string> hitNode = _interaction.HitTestNode(_graphModel, _CursorPoint());
   _hoveredNodeId = hitNode.value_or(std::string());
 }
 
 bool GraphPanel::_LocalPointInContent(const render::graph::GraphPoint& point) const
 {
-  const render::graph::GraphRect content = _interaction.GetViewport().contentRect;
-  return point.x >= content.x && point.x <= content.x + content.width && point.y >= content.y &&
-         point.y <= content.y + content.height;
+  return _interaction.GetViewport().contentRect.Contains(point.x, point.y);
 }
 
 void GraphPanel::_UpdateDrag()
 {
-  const float deltaX = _lastLocalPoint.x - _dragStartLocal.x;
-  const float deltaY = _lastLocalPoint.y - _dragStartLocal.y;
+  const float deltaX = _CursorPoint().x - _dragStartLocal.x;
+  const float deltaY = _CursorPoint().y - _dragStartLocal.y;
   if (!_dragMoved && std::hypot(deltaX, deltaY) < kDragThreshold) {
     return;
   }
@@ -421,7 +414,7 @@ void GraphPanel::_FinishDrag()
     return;
   }
 
-  const std::optional<render::graph::GraphPortRef> target = _interaction.HitTestPort(_graphModel, _lastLocalPoint, true);
+  const std::optional<render::graph::GraphPortRef> target = _interaction.HitTestPort(_graphModel, _CursorPoint(), true);
   if (target.has_value()) {
     if (*target != _dragLinkStart && ConnectPorts(_dragLinkStart, *target)) {
       _OnGraphEdited();
@@ -430,7 +423,7 @@ void GraphPanel::_FinishDrag()
   }
 
   // Dropped on empty canvas (not on a node or outside the content): pull the link off its port.
-  if (_LocalPointInContent(_lastLocalPoint) && !_interaction.HitTestNode(_graphModel, _lastLocalPoint).has_value() &&
+  if (_LocalPointInContent(_CursorPoint()) && !_interaction.HitTestNode(_graphModel, _CursorPoint()).has_value() &&
       DisconnectPort(_dragLinkStart))
   {
     _OnGraphEdited();
@@ -483,9 +476,9 @@ std::optional<render::graph::GraphLinkPreview> GraphPanel::_CurrentLinkPreview()
       socketSide(*startNode, startNode->ports[*startPort], _dragStartLocal);
   render::graph::GraphLinkPreview preview;
   preview.start = _interaction.GraphToLocal(render::graph::GetPortAnchor(*startNode, *startPort, startSide));
-  preview.end = _lastLocalPoint;
+  preview.end = _CursorPoint();
 
-  const std::optional<render::graph::GraphPortRef> target = _interaction.HitTestPort(_graphModel, _lastLocalPoint, true);
+  const std::optional<render::graph::GraphPortRef> target = _interaction.HitTestPort(_graphModel, _CursorPoint(), true);
   if (target.has_value() && *target != _dragLinkStart) {
     preview.hasTarget = true;
     // Ask the panel only when the hovered port changes; the answer may need stage queries.
@@ -498,7 +491,7 @@ std::optional<render::graph::GraphLinkPreview> GraphPanel::_CurrentLinkPreview()
     const render::graph::GraphNode* targetNode = _graphModel.FindNode(target->nodeId);
     if (targetNode != nullptr) {
       if (const std::optional<size_t> index = targetNode->FindPortIndex(target->portId); index.has_value()) {
-        const render::graph::GraphPortSide side = socketSide(*targetNode, targetNode->ports[*index], _lastLocalPoint);
+        const render::graph::GraphPortSide side = socketSide(*targetNode, targetNode->ports[*index], _CursorPoint());
         preview.end = _interaction.GraphToLocal(render::graph::GetPortAnchor(*targetNode, *index, side));
       }
     }

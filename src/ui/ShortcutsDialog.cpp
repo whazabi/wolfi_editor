@@ -96,7 +96,8 @@ void ShortcutsDialog::Draw(Panel& panel) const
   }
 
   panel.Draw(0.0f, 0.0f, _boundsWidth, _boundsHeight, kBackdrop);
-  panel.Draw(_x, _y, _width, _height, kBackground);
+  const Bounds dialog = _Bounds();
+  panel.Draw(dialog, kBackground);
 
   // Title bar with close button.
   panel.Draw(_x, _y, _width, kTitleHeight, kTitleBackground);
@@ -105,12 +106,11 @@ void ShortcutsDialog::Draw(Panel& panel) const
                  CenteredTextY(_y, kTitleHeight, kTitleTextSize),
                  kTitleTextSize,
                  kTextColor);
-  const float closeX = _x + _width - kCloseSize - (kTitleHeight - kCloseSize) * 0.5f;
-  const float closeY = _y + (kTitleHeight - kCloseSize) * 0.5f;
+  const Bounds close = _CloseBounds();
   if (_closeHovered) {
-    panel.Draw(closeX, closeY, kCloseSize, kCloseSize, kHover);
+    panel.Draw(close, kHover);
   }
-  panel.DrawText("X", closeX + 8.0f, CenteredTextY(closeY, kCloseSize, kTextSize), kTextSize, kTextColor);
+  panel.DrawText("X", close.x + 8.0f, CenteredTextY(close.y, close.height, kTextSize), kTextSize, kTextColor);
 
   // Column headers.
   const float actionX = _x + kTextPadding;
@@ -157,10 +157,7 @@ void ShortcutsDialog::Draw(Panel& panel) const
     panel.Draw(_x + _width - kBorder - kScrollbarWidth - 2.0f, thumbY, kScrollbarWidth, thumbHeight, kScrollbarColor);
   }
 
-  panel.Draw(_x, _y, _width, kBorder, kBorderColor);
-  panel.Draw(_x, _y + _height - kBorder, _width, kBorder, kBorderColor);
-  panel.Draw(_x, _y, kBorder, _height, kBorderColor);
-  panel.Draw(_x + _width - kBorder, _y, kBorder, _height, kBorderColor);
+  panel.DrawBorder(dialog, kBorder, kBorderColor);
 }
 
 void ShortcutsDialog::OnCursorPos(float cursorX, float cursorY)
@@ -209,14 +206,23 @@ float ShortcutsDialog::_MaxScroll() const
 
 bool ShortcutsDialog::_Contains(float cursorX, float cursorY) const
 {
-  return cursorX >= _x && cursorX <= _x + _width && cursorY >= _y && cursorY <= _y + _height;
+  return _Bounds().Contains(cursorX, cursorY);
 }
 
 bool ShortcutsDialog::_OverCloseButton(float cursorX, float cursorY) const
 {
-  const float closeX = _x + _width - kCloseSize - (kTitleHeight - kCloseSize) * 0.5f;
-  const float closeY = _y + (kTitleHeight - kCloseSize) * 0.5f;
-  return cursorX >= closeX && cursorX <= closeX + kCloseSize && cursorY >= closeY && cursorY <= closeY + kCloseSize;
+  return _CloseBounds().Contains(cursorX, cursorY);
+}
+
+Bounds ShortcutsDialog::_Bounds() const
+{
+  return {_x, _y, _width, _height};
+}
+
+Bounds ShortcutsDialog::_CloseBounds() const
+{
+  const float inset = (kTitleHeight - kCloseSize) * 0.5f;
+  return {_x + _width - kCloseSize - inset, _y + inset, kCloseSize, kCloseSize};
 }
 
 }  // namespace wolfi::ui

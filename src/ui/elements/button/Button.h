@@ -1,14 +1,13 @@
 #pragma once
 
 #include "render/DrawCommands.h"
+#include "ui/elements/BaseElement.h"
 
 #include <filesystem>
 #include <functional>
 #include <string>
 
 namespace wolfi::ui {
-
-class Panel;
 
 struct ButtonLabel {
   std::string icon;            // text glyph(s) drawn in the icon slot (ASCII only)
@@ -17,22 +16,17 @@ struct ButtonLabel {
   std::string text;
 };
 
-class Button {
+class Button : public BaseElement {
  public:
-  float x = 0.0f;
-  float y = 0.0f;
-  float width = 80.0f;
-  float height = 28.0f;
+  Button();
 
   ButtonLabel label;
   std::function<void()> onClick;
 
-  void Draw(Panel& panel) const;
-  void OnCursorPos(float cursorX, float cursorY);
-  void OnMouseButton(int button, int action);
+  void Draw(Panel& panel) const override;
 
  private:
-  bool _hovered = false;
+  void _OnLeftPress() override;
 };
 
 }  // namespace wolfi::ui

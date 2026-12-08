@@ -2,7 +2,7 @@
 
 #include "logging/Logger.h"
 #include "scene/StageSelection.h"
-#include "ui/button/Checkbox.h"
+#include "ui/elements/button/Checkbox.h"
 
 #include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/usd/prim.h>
@@ -53,10 +53,13 @@ float PrimToggleX(int depth, float labelRight)
 Checkbox MakeEnableCheckbox(float panelWidth, float rowY, bool active)
 {
   Checkbox checkbox;
-  checkbox.width = Checkbox::kBoxSize;
-  checkbox.height = Checkbox::kBoxSize;
-  checkbox.x = (EnableColumnStart(panelWidth) + panelWidth - checkbox.width) * 0.5f;
-  checkbox.y = rowY + (kRowHeight - checkbox.height) * 0.5f;
+  const Bounds box = checkbox.GetBoxBounds();
+  checkbox.SetBounds({
+      (EnableColumnStart(panelWidth) + panelWidth - box.width) * 0.5f,
+      rowY + (kRowHeight - box.height) * 0.5f,
+      box.width,
+      box.height,
+  });
   checkbox.checked = active;
   return checkbox;
 }
@@ -275,14 +278,16 @@ void PropertiesPanel::Draw()
     DrawText(msg, kLeftPad, contentStart + 8.0f, kTextSize, kDimText);
   }
   else {
-    const int hoveredRow = _RowAt(_hoverY);
+    const int hoveredRow = _RowAt(GetCursorLocalY());
     const int rowCount = static_cast<int>(_visibleRows.size());
 
-    for (int i = 0; i < rowCount; ++i) {
+    // Start at the first row that reaches into the content area, so large trees skip the rows above it.
+    const int firstRow = std::min(static_cast<int>(std::max(0.0f, _scrollY) / kRowHeight), rowCount);
+    for (int i = firstRow; i < rowCount; ++i) {
       const PrimRow& row = _visibleRows[static_cast<size_t>(i)];
       const float rowY = _RowTop(i);
 
-      // Skip rows that are entirely above the content area.
+      // Guards against rounding at the first row.
       if (rowY + kRowHeight <= contentStart)
         continue;
       // Stop once we're below the panel.
@@ -308,10 +313,10 @@ void PropertiesPanel::Draw()
         Draw(0.0f, rowY, contentWidth, kRowHeight, kHoverColor);
       }
 
-      if (contentWidth >= Checkbox::kBoxSize) {
-        Checkbox checkbox = MakeEnableCheckbox(contentWidth, rowY, row.active);
+      Checkbox checkbox = MakeEnableCheckbox(contentWidth, rowY, row.active);
+      if (checkbox.GetBounds().x >= 0.0f) {
         if (i == hoveredRow) {
-          checkbox.OnCursorPos(_hoverX, _hoverY);
+          checkbox.OnCursorPos(GetCursorLocalX(), GetCursorLocalY());
         }
         checkbox.Draw(*this);
       }
@@ -361,13 +366,6 @@ void PropertiesPanel::Draw()
 // ---------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------
-
-void PropertiesPanel::OnCursorPos(double x, double y)
-{
-  Panel::OnCursorPos(x, y);
-  _hoverX = ToLocalX(x);
-  _hoverY = ToLocalY(y);
-}
 
 void PropertiesPanel::_TogglePrimActive(const pxr::SdfPath& path)
 {
@@ -420,14 +418,15 @@ bool PropertiesPanel::OnMouseButton(int button, int action, int mods)
     return false;
 
   const float width = GetContentWidth();
-  const int idx = _RowAt(_hoverY);
-  if (idx < 0 || _hoverX < 0.0f || _hoverX >= width)
+  const int idx = _RowAt(GetCursorLocalY());
+  if (idx < 0 || GetCursorLocalX() < 0.0f || GetCursorLocalX() >= width)
     return false;
 
   const PrimRow& row = _visibleRows[static_cast<size_t>(idx)];
   const float columnX = EnableColumnStart(width);
-  if (_hoverX >= columnX) {
-    if (width >= Checkbox::kBoxSize && MakeEnableCheckbox(width, _RowTop(idx), row.active).Contains(_hoverX, _hoverY)) {
+  if (GetCursorLocalX() >= columnX) {
+    const Checkbox checkbox = MakeEnableCheckbox(width, _RowTop(idx), row.active);
+    if (checkbox.GetBounds().x >= 0.0f && checkbox.Contains(GetCursorLocalX(), GetCursorLocalY())) {
       _TogglePrimActive(row.path);
     }
     return true;
@@ -437,7 +436,7 @@ bool PropertiesPanel::OnMouseButton(int button, int action, int mods)
   const float toggleX = PrimToggleX(row.depth, labelRight);
   const float textY = _RowTop(idx) + (kRowHeight - kTextSize) * 0.5f;
   const bool onToggle = row.hasChildren && textY >= _ContentStart() && toggleX + kTextSize <= labelRight &&
-                        _hoverX >= toggleX && _hoverX <= toggleX + kToggleW + kToggleGap;
+                        GetCursorLocalX() >= toggleX && GetCursorLocalX() <= toggleX + kToggleW + kToggleGap;
   if (onToggle) {
     const std::string& pathStr = row.path.GetString();
     const auto it = _expandedPaths.find(pathStr);

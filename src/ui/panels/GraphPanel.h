@@ -59,7 +59,7 @@ class GraphPanel : public Panel {
 
  private:
   bool _FrameNode(const std::string& nodeId);
-  [[nodiscard]] render::graph::GraphPoint _LocalPointFromScreen(double x, double y) const;
+  [[nodiscard]] render::graph::GraphPoint _CursorPoint() const;
   void _UpdateGraphContentRect();
   void _RebuildGraphIfNeeded();
   void _UpdateHover();
@@ -78,7 +78,6 @@ class GraphPanel : public Panel {
   render::graph::GraphRenderer _renderer;
   std::string _selectedNodeId;
   std::string _hoveredNodeId;
-  render::graph::GraphPoint _lastLocalPoint{-1.0f, -1.0f};
   render::graph::GraphPoint _lastPanPoint{-1.0f, -1.0f};
   bool _graphDirty = true;
   bool _panning = false;

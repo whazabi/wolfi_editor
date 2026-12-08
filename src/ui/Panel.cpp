@@ -1,12 +1,7 @@
 #include "ui/Panel.h"
 
 #include "render/VulkanDevice.h"
-#include "ui/panels/LogPanel.h"
-#include "ui/panels/MaterialGraphPanel.h"
-#include "ui/panels/PlaybackPanel.h"
-#include "ui/panels/PropertiesPanel.h"
-#include "ui/panels/StageGraphPanel.h"
-#include "ui/panels/Viewport.h"
+#include "ui/PanelFactory.h"
 
 #include <GLFW/glfw3.h>
 
@@ -133,6 +128,18 @@ void Panel::NotifyStageEdited()
   _stageEdited = true;
 }
 
+void Panel::SetCursorCaptureCallback(std::function<void(bool captured)> callback)
+{
+  _cursorCaptureCallback = std::move(callback);
+}
+
+void Panel::NotifyCursorCaptureChanged(bool captured)
+{
+  if (_cursorCaptureCallback) {
+    _cursorCaptureCallback(captured);
+  }
+}
+
 std::unique_ptr<Panel> Panel::TakeRequestedPanelReplacement()
 {
   if (!_requestedPanelType.has_value()) {
@@ -146,7 +153,7 @@ std::unique_ptr<Panel> Panel::TakeRequestedPanelReplacement()
     return nullptr;
   }
 
-  std::unique_ptr<Panel> panel = _CreatePanel(requestedType);
+  std::unique_ptr<Panel> panel = CreatePanel(requestedType);
   if (panel == nullptr) {
     return nullptr;
   }
@@ -192,6 +199,19 @@ void Panel::Draw(float x, float y, float width, float height, const render::Colo
 void Panel::Draw(const render::RectCommand& command)
 {
   _rectCommands.push_back(command);
+}
+
+void Panel::Draw(const Bounds& bounds, const render::Color& color)
+{
+  Draw(bounds.x, bounds.y, bounds.width, bounds.height, color);
+}
+
+void Panel::DrawBorder(const Bounds& bounds, float thickness, const render::Color& color)
+{
+  Draw(bounds.x, bounds.y, bounds.width, thickness, color);
+  Draw(bounds.x, bounds.y + bounds.height - thickness, bounds.width, thickness, color);
+  Draw(bounds.x, bounds.y, thickness, bounds.height, color);
+  Draw(bounds.x + bounds.width - thickness, bounds.y, thickness, bounds.height, color);
 }
 
 void Panel::DrawText(std::string_view text, float x, float y, float pixelSize, const render::Color& color)
@@ -320,9 +340,8 @@ void Panel::DrawHeaderDropdown()
 
 void Panel::UpdateHeaderDropdownHover(double x, double y)
 {
-  const float scale = std::max(GetContentScale(), 1.0f);
-  _lastLocalX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
-  _lastLocalY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
+  _lastLocalX = ToLocalX(x);
+  _lastLocalY = ToLocalY(y);
 
   _LayoutHeaderDropdown();
   _headerDropdown.OnCursorPos(_lastLocalX, _lastLocalY);
@@ -332,7 +351,7 @@ bool Panel::HandleHeaderMouseButton(int button, int action, int /*mods*/)
 {
   _LayoutHeaderDropdown();
 
-  const bool capturesClick = _HeaderDropdownHasPointer() || _headerDropdown.IsOpen();
+  const bool capturesClick = _headerDropdown.Contains(_lastLocalX, _lastLocalY) || _headerDropdown.IsOpen();
   _headerDropdown.OnMouseButton(button, action);
   return capturesClick;
 }
@@ -507,6 +526,16 @@ float Panel::ToLocalX(double x) const
   return (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / std::max(GetContentScale(), 1.0f);
 }
 
+float Panel::GetCursorLocalX() const
+{
+  return _lastLocalX;
+}
+
+float Panel::GetCursorLocalY() const
+{
+  return _lastLocalY;
+}
+
 float Panel::ToLocalY(double y) const
 {
   return (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / std::max(GetContentScale(), 1.0f);
@@ -535,12 +564,12 @@ void Panel::OnTick(double) {}
 void Panel::_ConfigureHeaderDropdown()
 {
   _headerDropdown.options.clear();
-  for (const PanelTypeOption& option : _AvailablePanelTypes()) {
+  for (const PanelTypeOption& option : GetAvailablePanelTypes()) {
     _headerDropdown.options.emplace_back(option.label);
   }
 
   _headerDropdown.onSelect = [this](int index) {
-    const auto& options = _AvailablePanelTypes();
+    const auto& options = GetAvailablePanelTypes();
     if (index < 0 || index >= static_cast<int>(options.size())) {
       return;
     }
@@ -555,69 +584,13 @@ void Panel::_ConfigureHeaderDropdown()
 void Panel::_LayoutHeaderDropdown()
 {
   const float panelWidth = GetContentWidth();
-  _headerDropdown.x = 8.0f;
-  _headerDropdown.y = 3.0f;
-  _headerDropdown.width = std::max(80.0f, std::min(160.0f, panelWidth - 16.0f));
-  _headerDropdown.height = std::max(20.0f, _header.size - 6.0f);
+  _headerDropdown.SetBounds({
+      8.0f,
+      3.0f,
+      std::clamp(panelWidth - 16.0f, 80.0f, 160.0f),
+      std::max(20.0f, _header.size - 6.0f),
+  });
   _headerDropdown.label.text = _header.label;
-}
-
-bool Panel::_HeaderDropdownHasPointer() const
-{
-  if (_lastLocalX < 0.0f || _lastLocalY < 0.0f) {
-    return false;
-  }
-
-  const bool overButton = _lastLocalX >= _headerDropdown.x && _lastLocalX <= _headerDropdown.x + _headerDropdown.width &&
-                          _lastLocalY >= _headerDropdown.y && _lastLocalY <= _headerDropdown.y + _headerDropdown.height;
-  if (overButton) {
-    return true;
-  }
-
-  if (!_headerDropdown.IsOpen()) {
-    return false;
-  }
-
-  const float popupY = _headerDropdown.y + _headerDropdown.height;
-  const float popupHeight = _headerDropdown.height * static_cast<float>(_headerDropdown.options.size());
-  return _lastLocalX >= _headerDropdown.x && _lastLocalX <= _headerDropdown.x + _headerDropdown.width &&
-         _lastLocalY >= popupY && _lastLocalY <= popupY + popupHeight;
-}
-
-const std::vector<Panel::PanelTypeOption>& Panel::_AvailablePanelTypes()
-{
-  static const std::vector<PanelTypeOption> kTypes = {
-      {PanelType::Base, "Panel"},
-      {PanelType::Viewport, "Viewport"},
-      {PanelType::Log, "Log"},
-      {PanelType::Properties, "Properties"},
-      {PanelType::StageGraph, "Stage Graph"},
-      {PanelType::MaterialGraph, "Material Graph"},
-      {PanelType::Playback, "Playback"},
-  };
-  return kTypes;
-}
-
-std::unique_ptr<Panel> Panel::_CreatePanel(PanelType type)
-{
-  switch (type) {
-    case PanelType::Base:
-      return std::make_unique<Panel>();
-    case PanelType::Viewport:
-      return std::make_unique<Viewport>();
-    case PanelType::Log:
-      return std::make_unique<LogPanel>();
-    case PanelType::Properties:
-      return std::make_unique<PropertiesPanel>();
-    case PanelType::StageGraph:
-      return std::make_unique<StageGraphPanel>();
-    case PanelType::MaterialGraph:
-      return std::make_unique<MaterialGraphPanel>();
-    case PanelType::Playback:
-      return std::make_unique<PlaybackPanel>();
-  }
-
-  return nullptr;
 }
 
 }  // namespace wolfi::ui

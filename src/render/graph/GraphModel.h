@@ -1,5 +1,6 @@
 #pragma once
 
+#include "geometry/Bounds.h"
 #include "render/DrawCommands.h"
 
 #include <optional>
@@ -19,13 +20,6 @@ struct GraphPoint {
 };
 
 struct GraphSize {
-  float width = 0.0f;
-  float height = 0.0f;
-};
-
-struct GraphRect {
-  float x = 0.0f;
-  float y = 0.0f;
   float width = 0.0f;
   float height = 0.0f;
 };
@@ -95,14 +89,14 @@ struct GraphPortRef {
 class GraphModel;
 
 // Clickable button at the right end of the node header that cycles the expansion state.
-[[nodiscard]] GraphRect GetExpansionToggleRect(const GraphNode& node);
+[[nodiscard]] Bounds GetExpansionToggleRect(const GraphNode& node);
 [[nodiscard]] GraphNodeExpansion NextExpansion(GraphNodeExpansion expansion);
 
 // Removes the ports each node's expansion state hides. Call after all edges were added.
 void ApplyNodeExpansion(GraphModel& model);
 
 // Rect of the port's row, or nullopt if the row does not fit into the node and is not drawn.
-[[nodiscard]] std::optional<GraphRect> GetPortRowRect(const GraphNode& node, size_t portIndex);
+[[nodiscard]] std::optional<Bounds> GetPortRowRect(const GraphNode& node, size_t portIndex);
 // Centre of the port marker on the given side of the node.
 [[nodiscard]] GraphPoint GetPortAnchor(const GraphNode& node, size_t portIndex, GraphPortSide side);
 
@@ -122,7 +116,7 @@ class GraphModel {
   [[nodiscard]] bool Empty() const;
   [[nodiscard]] GraphNode* FindNode(const std::string& id);
   [[nodiscard]] const GraphNode* FindNode(const std::string& id) const;
-  [[nodiscard]] std::optional<GraphRect> GetBounds() const;
+  [[nodiscard]] std::optional<Bounds> GetBounds() const;
 
   std::vector<GraphNode> nodes;
   std::vector<GraphEdge> edges;

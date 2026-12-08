@@ -36,11 +36,6 @@ constexpr Color kLinkInvalidColor{0.92f, 0.42f, 0.38f, 1.0f};
 constexpr Color kConnectedPortOutline{0.94f, 0.96f, 0.98f, 1.0f};
 constexpr float kBorderWidth = 2.0f;
 
-bool Intersects(const GraphRect& a, const GraphRect& b)
-{
-  return a.x <= b.x + b.width && a.x + a.width >= b.x && a.y <= b.y + b.height && a.y + a.height >= b.y;
-}
-
 std::string FitText(std::string text, float maxWidth, float pixelSize)
 {
   const float estimatedCharWidth = pixelSize * 0.52f;
@@ -182,7 +177,7 @@ void GraphRenderer::Draw(GraphDrawList& drawList,
                          const GraphInteraction& interaction,
                          const GraphRenderState& state) const
 {
-  const GraphRect content = interaction.GetViewport().contentRect;
+  const Bounds content = interaction.GetViewport().contentRect;
   drawList.Rect(content.x, content.y, content.width, content.height, kContentBackground);
   _DrawGrid(drawList, interaction);
 
@@ -275,7 +270,7 @@ void GraphRenderer::_DrawLinkPreview(GraphDrawList& drawList,
 void GraphRenderer::_DrawGrid(GraphDrawList& drawList, const GraphInteraction& interaction) const
 {
   const GraphViewport& viewport = interaction.GetViewport();
-  const GraphRect content = viewport.contentRect;
+  const Bounds content = viewport.contentRect;
   constexpr float kGridStep = 48.0f;
   const float step = kGridStep * viewport.zoom;
   if (step < 8.0f) {
@@ -334,7 +329,7 @@ void GraphRenderer::_DrawEdge(GraphDrawList& drawList,
                               const Color& color) const
 {
   const float zoom = interaction.GetViewport().zoom;
-  const GraphRect content = interaction.GetViewport().contentRect;
+  const Bounds content = interaction.GetViewport().contentRect;
 
   // Skip edges whose curve (inside the hull of its control points) cannot reach the view.
   const float reach = std::max(160.0f * zoom, std::abs(ends.end.x - ends.start.x));
@@ -342,7 +337,8 @@ void GraphRenderer::_DrawEdge(GraphDrawList& drawList,
   const float maxX = std::max(ends.start.x, ends.end.x) + reach;
   const float minY = std::min(ends.start.y, ends.end.y) - thickness;
   const float maxY = std::max(ends.start.y, ends.end.y) + thickness;
-  if (!Intersects(GraphRect{minX, minY, maxX - minX, maxY - minY}, content)) {
+  const Bounds edgeBounds{minX, minY, maxX - minX, maxY - minY};
+  if (!edgeBounds.Intersects(content)) {
     return;
   }
 
@@ -368,8 +364,8 @@ void GraphRenderer::_DrawNode(GraphDrawList& drawList,
   const float zoom = interaction.GetViewport().zoom;
   const float width = node.size.width * zoom;
   const float height = node.size.height * zoom;
-  const GraphRect localRect{local.x, local.y, width, height};
-  if (!Intersects(localRect, interaction.GetViewport().contentRect)) {
+  const Bounds localRect{local.x, local.y, width, height};
+  if (!localRect.Intersects(interaction.GetViewport().contentRect)) {
     return;
   }
 
@@ -408,7 +404,7 @@ void GraphRenderer::_DrawNode(GraphDrawList& drawList,
 
   if (state.showExpansionToggles) {
     // Glyph shows the current state: '-' open, '=' minimized, '+' closed. A click cycles to the next one.
-    const GraphRect toggle = GetExpansionToggleRect(node);
+    const Bounds toggle = GetExpansionToggleRect(node);
     const GraphPoint toggleLocal = interaction.GraphToLocal(GraphPoint{toggle.x, toggle.y});
     const float toggleSize = toggle.width * zoom;
     drawList.Rect(toggleLocal.x, toggleLocal.y, toggleSize, toggleSize, kToggleColor);
