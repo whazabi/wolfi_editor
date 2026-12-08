@@ -6,7 +6,7 @@
 
 namespace wolfi::scene {
 
-// Creates the editor's start-up stage: a Y-up in-memory stage with /World and a unit sphere.
+// Creates the editor's Y-up in-memory start-up stage with the bundled mesh under /World.
 [[nodiscard]] pxr::UsdStageRefPtr CreateDefaultStage();
 
 // Creates a new in-memory editor stage that references the USD file at `path` under /World/Content.

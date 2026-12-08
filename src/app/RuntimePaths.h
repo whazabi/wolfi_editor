@@ -11,7 +11,7 @@ namespace wolfi::app {
 // to the build-tree directory baked in via WOLFI_SHADER_DIR for dev builds.
 [[nodiscard]] const std::filesystem::path& ShaderDirectory();
 
-// Fonts and icons. Prefers <exe>/assets (deployed layout), falls back to the
+// Editor assets. Prefers <exe>/assets (deployed layout), falls back to the
 // source-tree directory baked in via WOLFI_ASSET_DIR for dev builds.
 [[nodiscard]] const std::filesystem::path& AssetDirectory();
 

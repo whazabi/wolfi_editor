@@ -1,10 +1,10 @@
 #include "scene/StageLoader.h"
 
+#include "app/RuntimePaths.h"
 #include "scene/StageReferencing.h"
 
 #include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/usdGeom/metrics.h>
-#include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xform.h>
 #include <pxr/usd/usdGeom/xformOp.h>
@@ -54,10 +54,18 @@ void CopyTimelineMetadata(const pxr::UsdStageRefPtr& sourceStage, const pxr::Usd
 pxr::UsdStageRefPtr CreateDefaultStage()
 {
   pxr::UsdStageRefPtr stage = pxr::UsdStage::CreateInMemory();
+  if (!stage) {
+    return nullptr;
+  }
+
   pxr::UsdGeomSetStageUpAxis(stage, pxr::UsdGeomTokens->y);
   pxr::UsdGeomXform::Define(stage, kWorldPath);
-  pxr::UsdGeomSphere sphere = pxr::UsdGeomSphere::Define(stage, kWorldPath.AppendChild(pxr::TfToken("Sphere")));
-  sphere.GetRadiusAttr().Set(1.0);
+
+  const std::string meshPath = MakeReferenceIdentifier((app::AssetDirectory() / "default_mesh.usdc").generic_string());
+  if (const pxr::UsdStageRefPtr meshStage = pxr::UsdStage::Open(meshPath)) {
+    pxr::UsdGeomSetStageMetersPerUnit(stage, pxr::UsdGeomGetStageMetersPerUnit(meshStage));
+    ReferenceStageContent(meshStage, stage, kWorldPath, pxr::TfToken("DefaultMesh"), meshPath);
+  }
   return stage;
 }
 
