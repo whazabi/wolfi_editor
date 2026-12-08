@@ -5,6 +5,8 @@ Vulkan based desktop UI for WolfKano - a Hydra-based renderer- for previewing US
 
 The editor requires OpenUSD 26.08 or newer with imaging and Vulkan support. CMake also needs to find GLFW and GLM.
 
+Set the editor release version in `vcpkg.json` under `version`. Rebuilding updates the window title, `wolfi-editor --version`, package filenames, and the packaged `VERSIONS.txt`.
+
 ### Convenience wrappers
 
 This repo includes a `make.ps1` and GNU `Makefile` inspired by the build structure in `whazabi_renderer`.

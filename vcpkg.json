@@ -1,5 +1,5 @@
 {
-  "name": "wolfi-editor",
+  "name": "WolfiKano",
   "version": "0.3.0",
   "dependencies": [
     "glfw3",

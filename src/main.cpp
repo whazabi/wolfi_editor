@@ -1,14 +1,22 @@
+#include "app/BuildVersion.h"
 #include "app/EditorApplication.h"
 #include "logging/Logger.h"
 
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <string>
+#include <string_view>
 
-int main()
+int main(int argc, char* argv[])
 {
+  if (argc == 2 && std::string_view(argv[1]) == "--version") {
+    std::cout << "wolfi-editor " << wolfi::app::kEditorVersion << '\n';
+    return EXIT_SUCCESS;
+  }
+
   try {
-    wolfi::logging::Logger::Log("===== WolfiKano startup =====");
+    wolfi::logging::Logger::Log(std::string("===== WolfiKano ") + wolfi::app::kEditorVersion + " startup =====");
     wolfi::app::EditorApplication app;
     return app.Run();
   }

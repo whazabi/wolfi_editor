@@ -11,7 +11,14 @@ if(WOLFI_WITH_HDWOLFI)
     include(cmake/HdWolfiVcpkg.cmake)
 endif()
 
-project(wolfi-editor VERSION 0.2.0 LANGUAGES CXX)
+set(WOLFI_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WOLFI_MANIFEST}")
+file(READ "${WOLFI_MANIFEST}" WOLFI_MANIFEST_JSON)
+string(JSON WOLFI_EDITOR_VERSION GET "${WOLFI_MANIFEST_JSON}" version)
+
+project(wolfi-editor VERSION "${WOLFI_EDITOR_VERSION}" LANGUAGES CXX)
+
+configure_file(src/app/BuildVersion.h.in generated/app/BuildVersion.h @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -341,6 +348,7 @@ endif()
 
 target_include_directories(wolfi-editor PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 
 set_target_properties(wolfi-editor PROPERTIES

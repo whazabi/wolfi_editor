@@ -1,4 +1,5 @@
 #include "EditorApplication.h"
+#include "app/BuildVersion.h"
 #include "app/PluginPathResolver.h"
 #include "app/RuntimePaths.h"
 #include "logging/Logger.h"
@@ -145,12 +146,13 @@ void EditorApplication::_InitializeWindow()
   const int width = videoMode != nullptr ? videoMode->width : 1600;
   const int height = videoMode != nullptr ? videoMode->height : 900;
   const int aspectRatio = width / height;
+  const std::string windowTitle = std::string("WolfiKano ") + kEditorVersion;
 
   if (aspectRatio > 16 / 9) {
-    _window = glfwCreateWindow(4 / 3 * height, 0.75f * height, "WolfiKano", nullptr, nullptr);
+    _window = glfwCreateWindow(4 / 3 * height, 0.75f * height, windowTitle.c_str(), nullptr, nullptr);
   }
   else {
-    _window = glfwCreateWindow(0.75f * width, 0.75f * height, "WolfiKano", nullptr, nullptr);
+    _window = glfwCreateWindow(0.75f * width, 0.75f * height, windowTitle.c_str(), nullptr, nullptr);
   }
   if (_window == nullptr) {
     glfwTerminate();
