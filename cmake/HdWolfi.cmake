@@ -49,7 +49,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WOLFI_HDWOLFI_
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" _wolfi_manifest)
 string(JSON WOLFI_VCPKG_BASELINE GET "${_wolfi_manifest}" builtin-baseline)
 
-set(WOLFI_HDWOLFI_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/hdwolfi")
+set(WOLFI_HDWOLFI_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/hdwolfi-patched")
 if(WIN32)
     # The upstream install step can leave old Slang files when switching tags.
     string(SHA256 _hdwolfi_tag_key "${WOLFI_HDWOLFI_RESOLVED_TAG}")
@@ -57,6 +57,21 @@ if(WIN32)
     string(APPEND WOLFI_HDWOLFI_PREFIX "-${_hdwolfi_tag_key}")
 endif()
 set(WOLFI_HDWOLFI_STAGE "${WOLFI_HDWOLFI_PREFIX}/stage")
+
+# Apply the fixes for the bundled release to a build-tree copy of its sources.
+# Track source edits so local renderer changes still reach the external build.
+set(_hdwolfi_build_source "${WOLFI_HDWOLFI_PREFIX}/source")
+set(_hdwolfi_shader_patch "${CMAKE_CURRENT_LIST_DIR}/HdWolfiShaderWarnings.patch")
+file(GLOB_RECURSE _hdwolfi_source_files CONFIGURE_DEPENDS "${WOLFI_HDWOLFI_SOURCE_DIR}/src/*")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${_hdwolfi_shader_patch}" "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt" ${_hdwolfi_source_files})
+file(REMOVE_RECURSE "${_hdwolfi_build_source}")
+file(COPY "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt" "${WOLFI_HDWOLFI_SOURCE_DIR}/src"
+    DESTINATION "${_hdwolfi_build_source}")
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" --work-tree=. apply --ignore-space-change "${_hdwolfi_shader_patch}"
+    WORKING_DIRECTORY "${_hdwolfi_build_source}"
+    COMMAND_ERROR_IS_FATAL ANY)
 
 # wolfikano_renderer's manifest is aligned with the editor's in a copy, so the submodule
 # stays untouched; vcpkg reads it through VCPKG_MANIFEST_DIR.
@@ -132,7 +147,7 @@ foreach(forwarded_var
 endforeach()
 
 ExternalProject_Add(hdwolfi_external
-    SOURCE_DIR "${WOLFI_HDWOLFI_SOURCE_DIR}"
+    SOURCE_DIR "${_hdwolfi_build_source}"
     PREFIX "${WOLFI_HDWOLFI_PREFIX}"
     ${_hdwolfi_project_dirs}
     # wolfikano_renderer's top-level CMakeLists (v0.1) expands $ENV{XDG_SESSION_TYPE}
@@ -143,8 +158,7 @@ ExternalProject_Add(hdwolfi_external
     CMAKE_CACHE_ARGS ${_hdwolfi_cache_args}
     BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config Release --target hdWolfi
     INSTALL_COMMAND "${CMAKE_COMMAND}" --install <BINARY_DIR> --config Release --component HdWolfiPlugin
-    # The source lives in the submodule, so let the inner build decide what is
-    # out of date (e.g. after checking out another tag).
+    # Let the inner build decide what is out of date in the staged sources.
     BUILD_ALWAYS ON
     USES_TERMINAL_CONFIGURE ON
     USES_TERMINAL_BUILD ON

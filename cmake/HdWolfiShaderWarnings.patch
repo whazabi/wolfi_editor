@@ -1,0 +1,49 @@
+diff --git a/src/core/ShaderCompiler.cpp b/src/core/ShaderCompiler.cpp
+index ef7b1ed..a56fb96 100644
+--- a/src/core/ShaderCompiler.cpp
++++ b/src/core/ShaderCompiler.cpp
+@@ -48,6 +48,10 @@ Slang::ComPtr<slang::ISession> createSlangSession(
+   target.profile = global.findProfile("spirv_1_3");
+   target.flags = SLANG_TARGET_FLAG_GENERATE_SPIRV_DIRECTLY;
+   const slang::CompilerOptionEntry options[] = {
++      // Slang's SM 5.1 capability includes the texture operations and non-uniform
++      // indexing used by the G-buffer shaders. The output target is still SPIR-V 1.3.
++      {slang::CompilerOptionName::Capability,
++       {slang::CompilerOptionValueKind::Int, global.findCapability("sm_5_1")}},
+       {slang::CompilerOptionName::VulkanUseEntryPointName,
+        {slang::CompilerOptionValueKind::Int, 1}},
+       {slang::CompilerOptionName::Optimization,
+diff --git a/src/engine/material/MaterialGenerator.cpp b/src/engine/material/MaterialGenerator.cpp
+index 1a625d9..8bf08cb 100644
+--- a/src/engine/material/MaterialGenerator.cpp
++++ b/src/engine/material/MaterialGenerator.cpp
+@@ -109,6 +109,20 @@ mx::NodePtr SurfaceShader(const mx::ElementPtr& element) {
+   return node;
+ }
+ 
++// OpenUSD (GfColorSpaceNames) and MaterialX name the same color spaces
++// differently. Names MaterialX lacks pass through and keep their warning.
++const std::string& MaterialXColorSpace(const std::string& name) {
++  static const std::map<std::string, std::string, std::less<>> kNames = {
++      {"lin_rec709_scene", "lin_rec709"},      {"srgb_rec709_scene", "srgb_texture"},
++      {"g22_rec709_scene", "g22_rec709"},      {"g18_rec709_scene", "g18_rec709"},
++      {"lin_ap1_scene", "acescg"},             {"g22_ap1_scene", "g22_ap1"},
++      {"lin_adobergb_scene", "lin_adobergb"},  {"g22_adobergb_scene", "adobergb"},
++      {"lin_p3d65_scene", "lin_displayp3"},    {"srgb_p3d65_scene", "srgb_displayp3"},
++  };
++  const auto it = kNames.find(name);
++  return it == kNames.end() ? name : it->second;
++}
++
+ class Normalizer {
+  public:
+   explicit Normalizer(mx::DocumentPtr document) : _document(std::move(document)) {}
+@@ -235,7 +249,7 @@ class Normalizer {
+                              : source.value->getValueString());
+       if (type == "color3" || type == "color4" || type == mx::FILENAME_TYPE_STRING) {
+         const std::string& colorspace = source.value->getActiveColorSpace();
+-        if (!colorspace.empty()) in->setColorSpace(colorspace);
++        if (!colorspace.empty()) in->setColorSpace(MaterialXColorSpace(colorspace));
+       }
+       if (source.value->hasUnit()) in->setUnit(source.value->getUnit());
+       if (source.value->hasUnitType()) in->setUnitType(source.value->getUnitType());
