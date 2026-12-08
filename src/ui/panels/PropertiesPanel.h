@@ -38,10 +38,13 @@ class PropertiesPanel : public Panel {
     std::string typeName;
     int depth = 0;
     bool hasChildren = false;
+    bool active = false;
   };
 
   void _AppendPrimRows(const pxr::UsdPrim& prim, int depth);
   void _RebuildVisibleRows();
+  void _TogglePrimActive(const pxr::SdfPath& path);
+  [[nodiscard]] float _RowTop(int index) const;
   [[nodiscard]] int _RowAt(float localY) const;
   [[nodiscard]] float _MaxScroll() const;
   void _SyncSelectedPrimFromStage();

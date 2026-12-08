@@ -9,6 +9,8 @@ class Panel;
 
 class Checkbox {
  public:
+  static constexpr float kBoxSize = 14.0f;
+
   float x = 0.0f;
   float y = 0.0f;
   float width = 60.0f;

@@ -8,7 +8,6 @@ namespace wolfi::ui {
 
 void Checkbox::Draw(Panel& panel) const
 {
-  constexpr float kBoxSize = 14.0f;
   constexpr float kBorder = 2.0f;
   constexpr float kTextSize = 14.0f;
   constexpr float kTextGap = 6.0f;
