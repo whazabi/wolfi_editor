@@ -59,6 +59,13 @@ class Workspace {
   void _BindMenuCommands();
   void _OpenStageFromDialog();
   void _ImportStageFromDialog();
+  // Writes the stage to the current save path, or asks for one (Save As) if there is none yet.
+  void _SaveStage();
+  // Asks for a file to save the stage to and makes it the current save path on success.
+  void _SaveStageAsFromDialog();
+  // Exports the stage's root layer (not the session layer) to `path`. Returns false on failure.
+  bool _WriteStage(const std::string& path);
+  void _Exit();
   // Shows the USD file dialog; returns an empty string if cancelled or the file type is unsupported.
   [[nodiscard]] std::string _PickUsdFile(std::string_view action) const;
   // Records `change` as an undoable step and notifies the panels if it modified the stage.
@@ -106,6 +113,9 @@ class Workspace {
   double _lastFrameTime = 0.0;
 
   pxr::UsdStageRefPtr _stage;
+  // File the stage was last saved to with Save As. Empty for new stages and after Open, so that Save never
+  // overwrites the opened file (the editor stage references it, so that would create a reference cycle).
+  std::string _savePath;
   std::shared_ptr<scene::PlaybackState> _playbackState;
   std::shared_ptr<ui::functions::Clipboard> _clipboard = std::make_shared<ui::functions::Clipboard>();
   GLFWwindow* _window = nullptr;

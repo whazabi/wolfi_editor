@@ -11,6 +11,10 @@ namespace wolfi::ui {
 // Returns the selected path, or an empty string if the dialog was cancelled or is unavailable.
 [[nodiscard]] std::string OpenUsdFileDialog();
 
+// Shows a native "save file" dialog filtered to the supported USD files (.usda by default).
+// Returns the chosen path, or an empty string if the dialog was cancelled or is unavailable.
+[[nodiscard]] std::string SaveUsdFileDialog();
+
 // True for MaterialX documents (.mtlx, case-insensitive).
 [[nodiscard]] bool IsMaterialXFile(const std::string& path);
 

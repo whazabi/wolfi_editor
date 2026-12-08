@@ -353,6 +353,17 @@ void Workspace::OnKey(int key, int action, int mods)
     return;
   }
 
+  // Ctrl+S saves the stage, Ctrl+Shift+S saves it under a new name.
+  if (action == GLFW_PRESS && !textInputActive && (mods & GLFW_MOD_CONTROL) != 0 && IsLayoutKey(key, 's', GLFW_KEY_S)) {
+    if ((mods & GLFW_MOD_SHIFT) != 0) {
+      _SaveStageAsFromDialog();
+    }
+    else {
+      _SaveStage();
+    }
+    return;
+  }
+
   // Delete removes the selected prims, unless a panel's search field is consuming text input.
   if (key == GLFW_KEY_DELETE && action == GLFW_PRESS && !textInputActive && _DeleteSelectedPrims()) {
     return;
@@ -378,6 +389,9 @@ void Workspace::_BindMenuCommands()
 {
   _menuBar.Bind(ui::MenuCommand::Open, [this] { _OpenStageFromDialog(); });
   _menuBar.Bind(ui::MenuCommand::Import, [this] { _ImportStageFromDialog(); });
+  _menuBar.Bind(ui::MenuCommand::Save, [this] { _SaveStage(); });
+  _menuBar.Bind(ui::MenuCommand::SaveAs, [this] { _SaveStageAsFromDialog(); });
+  _menuBar.Bind(ui::MenuCommand::Exit, [this] { _Exit(); });
   _menuBar.Bind(ui::MenuCommand::Undo, [this] { Undo(); });
   _menuBar.Bind(ui::MenuCommand::Redo, [this] { Redo(); });
   _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenShortcutsDialog(); });
@@ -396,8 +410,8 @@ std::string Workspace::_PickUsdFile(std::string_view action) const
 {
   std::string path = ui::OpenUsdFileDialog();
   if (!path.empty() && !ui::IsSupportedUsdFile(path)) {
-    logging::Logger::Warning(std::string(action) + ": unsupported file type (only .usd, .usda and .usdc are supported): " +
-                         path);
+    logging::Logger::Warning(std::string(action) +
+                             ": unsupported file type (only .usd, .usda and .usdc are supported): " + path);
     return {};
   }
   return path;
@@ -426,7 +440,77 @@ void Workspace::_OpenStageFromDialog()
   }
 
   logging::Logger::Log("Open: loaded " + path);
+  _savePath.clear();
   SetStage(std::move(stage));
+}
+
+void Workspace::_SaveStage()
+{
+  if (_savePath.empty()) {
+    _SaveStageAsFromDialog();
+    return;
+  }
+  _WriteStage(_savePath);
+}
+
+void Workspace::_SaveStageAsFromDialog()
+{
+  if (_stage == nullptr) {
+    return;
+  }
+
+  std::string path = ui::SaveUsdFileDialog();
+  if (path.empty()) {
+    return;
+  }
+  if (std::filesystem::path(path).extension().empty()) {
+    path += ".usda";
+  }
+  if (!ui::IsSupportedUsdFile(path)) {
+    logging::Logger::Warning("Save: unsupported file type (only .usd, .usda and .usdc are supported): " + path);
+    return;
+  }
+
+  // The stage references the files it was opened or imported from; overwriting one of them with the
+  // stage itself would make it reference itself.
+  std::error_code error;
+  const std::filesystem::path target = std::filesystem::weakly_canonical(path, error);
+  if (!error) {
+    for (const pxr::SdfLayerHandle& layer : _stage->GetUsedLayers()) {
+      const std::string& realPath = layer->GetRealPath();
+      if (realPath.empty()) {
+        continue;
+      }
+      std::error_code layerError;
+      const std::filesystem::path layerPath = std::filesystem::weakly_canonical(realPath, layerError);
+      if (!layerError && layerPath == target) {
+        logging::Logger::Error("Save: cannot overwrite " + path +
+                               ": the stage references this file, so saving over it would create a reference cycle");
+        return;
+      }
+    }
+  }
+
+  if (_WriteStage(path)) {
+    _savePath = std::move(path);
+  }
+}
+
+bool Workspace::_WriteStage(const std::string& path)
+{
+  if (_stage == nullptr || !_stage->GetRootLayer()->Export(path)) {
+    logging::Logger::Error("Save: failed to write " + path);
+    return false;
+  }
+  logging::Logger::Log("Save: wrote " + path);
+  return true;
+}
+
+void Workspace::_Exit()
+{
+  if (_window != nullptr) {
+    glfwSetWindowShouldClose(_window, GLFW_TRUE);
+  }
 }
 
 void Workspace::_ImportStageFromDialog()
