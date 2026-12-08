@@ -28,8 +28,7 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
 {
   _window = window;
   _playbackState = std::make_shared<scene::PlaybackState>();
-  _stage = scene::CreateDefaultStage();
-  _PublishStageToCache();
+  _SetStageAndUpdateCache(scene::CreateDefaultStage());
   _playbackState->SetStage(_stage);
   _clipboard->SetStage(_stage);
   _BindMenuCommands();
@@ -817,8 +816,7 @@ void Workspace::_ApplySplitChange(const std::function<bool()>& change)
 
 void Workspace::SetStage(pxr::UsdStageRefPtr stage)
 {
-  _stage = std::move(stage);
-  _PublishStageToCache();
+  _SetStageAndUpdateCache(std::move(stage));
   if (_playbackState != nullptr) {
     _playbackState->SetStage(_stage);
   }
@@ -849,15 +847,15 @@ bool Workspace::Redo()
   return true;
 }
 
-void Workspace::_PublishStageToCache()
+void Workspace::_SetStageAndUpdateCache(pxr::UsdStageRefPtr stage)
 {
   pxr::UsdStageCache& cache = pxr::UsdUtilsStageCache::Get();
-  if (_cachedStageId.IsValid()) {
-    cache.Erase(_cachedStageId);
-    _cachedStageId = {};
+  if (_stage != nullptr && _stage != stage) {
+    cache.Erase(_stage);
   }
+  _stage = std::move(stage);
   if (_stage != nullptr) {
-    _cachedStageId = cache.Insert(_stage);
+    cache.Insert(_stage);
   }
 }
 
