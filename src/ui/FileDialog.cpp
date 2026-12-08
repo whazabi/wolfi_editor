@@ -1,11 +1,18 @@
 #include "ui/FileDialog.h"
 
+#include "logging/Logger.h"
+
+#include <GLFW/glfw3.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <filesystem>
-#include <initializer_list>
+#include <optional>
 #include <string_view>
 #include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -16,12 +23,66 @@
 #  include <shellapi.h>
 #  include <shobjidl.h>
 #elif defined(__linux__) || defined(__unix__)
+#  include <csignal>
 #  include <cstdio>
 #  include <cstdlib>
+#  include <sys/types.h>
+#  include <sys/wait.h>
 #endif
 
 namespace wolfi::ui {
 namespace {
+
+// State of one dialog, shared by the main thread and the worker thread that shows the dialog.
+struct DialogJob {
+  std::atomic<bool> done{false};
+  std::atomic<bool> cancelled{false};
+  // Process id of the running zenity/kdialog (Linux), 0 when none runs; lets CancelFileDialogs close it.
+  std::atomic<long> pid{0};
+  // Written by the worker before `done` is set; read by the main thread after.
+  std::string result;
+};
+
+// The job of the dialog the current worker thread shows; nullptr on other threads.
+thread_local DialogJob* t_job = nullptr;
+
+// Main thread only.
+struct PendingDialog {
+  std::shared_ptr<DialogJob> job;
+  std::weak_ptr<const void> owner;
+  FileDialogCallback callback;
+};
+
+std::optional<PendingDialog>& Pending()
+{
+  static std::optional<PendingDialog> pending;
+  return pending;
+}
+
+// Shows a dialog by running `show` on a worker thread; see FileDialog.h.
+void StartDialog(const FileDialogOwner& owner, FileDialogCallback onChosen, std::function<std::string()> show)
+{
+  if (Pending().has_value()) {
+    logging::Logger::Warning("A file dialog is already open");
+    return;
+  }
+
+  auto job = std::make_shared<DialogJob>();
+  // Detached: at shutdown the process must not wait for a dialog the user left open. The worker touches
+  // nothing but its job, which it co-owns.
+  std::thread([job, show = std::move(show)] {
+    t_job = job.get();
+    std::string result = show();
+    t_job = nullptr;
+    job->result = std::move(result);
+    job->done.store(true, std::memory_order_release);
+    if (!job->cancelled.load()) {
+      // Wakes the main loop should it be waiting for events (e.g. while minimized).
+      glfwPostEmptyEvent();
+    }
+  }).detach();
+  Pending() = PendingDialog{std::move(job), owner.Token(), std::move(onChosen)};
+}
 
 std::string LowercaseExtension(const std::string& path)
 {
@@ -155,18 +216,46 @@ std::string ShellQuote(std::string_view text)
   return quoted;
 }
 
-std::string RunCommand(const std::string& command)
+// Exit status reported when the command was not run at all (cancelled, or popen failed).
+constexpr int kNotRun = -1;
+// Exit status of /bin/sh when the command does not exist.
+constexpr int kCommandNotFound = 127;
+
+// Runs `command` through /bin/sh and returns its standard output without the final newline.
+// `exitStatus` receives the command's exit status. While it runs, its process id is kept in the worker's job,
+// so CancelFileDialogs can end it.
+std::string RunCommand(const std::string& command, int& exitStatus)
 {
-  FILE* pipe = popen(command.c_str(), "r");
+  exitStatus = kNotRun;
+  if (t_job != nullptr && t_job->cancelled.load()) {
+    return {};
+  }
+  // The shell prints its process id and then becomes the command, which so keeps that id.
+  FILE* pipe = popen(("echo $$; exec " + command).c_str(), "r");
   if (!pipe) {
     return {};
   }
-  std::string result;
   char buf[4096];
+  // The first line, the process id, arrives at once; the dialog's output only when it closes.
+  if (fgets(buf, sizeof(buf), pipe) != nullptr && t_job != nullptr) {
+    const long pid = std::strtol(buf, nullptr, 10);
+    t_job->pid.store(pid);
+    // CancelFileDialogs may have run before the id was known.
+    if (pid > 0 && t_job->cancelled.load()) {
+      kill(static_cast<pid_t>(pid), SIGTERM);
+    }
+  }
+  std::string result;
   while (fgets(buf, sizeof(buf), pipe) != nullptr) {
     result += buf;
   }
-  if (pclose(pipe) != 0) {
+  // Forget the id before the process is reaped, so it is never used once the system may reuse it.
+  if (t_job != nullptr) {
+    t_job->pid.store(0);
+  }
+  const int status = pclose(pipe);
+  exitStatus = (status != -1 && WIFEXITED(status)) ? WEXITSTATUS(status) : kNotRun;
+  if (exitStatus != 0) {
     return {};
   }
   if (!result.empty() && result.back() == '\n') {
@@ -208,7 +297,10 @@ std::string RunDialog(const DialogRequest& request)
     zenity += " --file-filter=" + ShellQuote(request.filterName + " | " + patterns);
   }
   zenity += " 2>/dev/null";
-  if (std::string path = RunCommand(zenity); !path.empty()) {
+  int exitStatus = kNotRun;
+  std::string path = RunCommand(zenity, exitStatus);
+  // Fall back to kdialog only when zenity is not installed, not when the user cancelled it.
+  if (exitStatus != kCommandNotFound) {
     return path;
   }
 
@@ -228,7 +320,8 @@ std::string RunDialog(const DialogRequest& request)
       break;
   }
   kdialog += " --title " + ShellQuote(request.title) + " 2>/dev/null";
-  return RunCommand(kdialog);
+  path = RunCommand(kdialog, exitStatus);
+  return path;
 }
 #else
 std::string RunDialog(const DialogRequest&)
@@ -237,36 +330,24 @@ std::string RunDialog(const DialogRequest&)
 }
 #endif
 
-// Shows a native "open file" dialog that only offers files with the given extensions (without the dot).
-// Returns the selected path, or an empty string if the dialog was cancelled or is unavailable.
-std::string OpenFileDialog(const std::string& title,
-                           const std::string& filterName,
-                           std::initializer_list<std::string_view> extensions)
+DialogRequest MakeRequest(DialogKind kind,
+                          std::string title,
+                          std::string filterName,
+                          std::vector<std::string> extensions,
+                          std::string initialPath = {})
 {
   DialogRequest request;
-  request.kind = DialogKind::Open;
-  request.title = title;
-  request.filterName = filterName;
-  for (const std::string_view extension : extensions) {
-    request.extensions.emplace_back(extension);
-  }
-  return RunDialog(request);
+  request.kind = kind;
+  request.title = std::move(title);
+  request.filterName = std::move(filterName);
+  request.extensions = std::move(extensions);
+  request.initialPath = std::move(initialPath);
+  return request;
 }
 
-// Shows a native "save file" dialog offering the given extensions (without the dot); the first one is the
-// default. Returns the chosen path, or an empty string if the dialog was cancelled or is unavailable.
-std::string SaveFileDialog(const std::string& title,
-                           const std::string& filterName,
-                           std::initializer_list<std::string_view> extensions)
+void StartDialog(const FileDialogOwner& owner, FileDialogCallback onChosen, DialogRequest request)
 {
-  DialogRequest request;
-  request.kind = DialogKind::Save;
-  request.title = title;
-  request.filterName = filterName;
-  for (const std::string_view extension : extensions) {
-    request.extensions.emplace_back(extension);
-  }
-  return RunDialog(request);
+  StartDialog(owner, std::move(onChosen), [request = std::move(request)] { return RunDialog(request); });
 }
 
 }  // namespace
@@ -277,14 +358,16 @@ bool IsSupportedUsdFile(const std::string& path)
   return extension == ".usd" || extension == ".usda" || extension == ".usdc";
 }
 
-std::string OpenUsdFileDialog()
+void OpenUsdFileDialog(const FileDialogOwner& owner, FileDialogCallback onChosen)
 {
-  return OpenFileDialog("Open USD File", "USD Files", {"usd", "usda", "usdc"});
+  StartDialog(
+      owner, std::move(onChosen), MakeRequest(DialogKind::Open, "Open USD File", "USD Files", {"usd", "usda", "usdc"}));
 }
 
-std::string SaveUsdFileDialog()
+void SaveUsdFileDialog(const FileDialogOwner& owner, FileDialogCallback onChosen)
 {
-  return SaveFileDialog("Save USD File", "USD Files", {"usda", "usdc", "usd"});
+  StartDialog(
+      owner, std::move(onChosen), MakeRequest(DialogKind::Save, "Save USD File", "USD Files", {"usda", "usdc", "usd"}));
 }
 
 bool IsMaterialXFile(const std::string& path)
@@ -292,44 +375,74 @@ bool IsMaterialXFile(const std::string& path)
   return LowercaseExtension(path) == ".mtlx";
 }
 
-std::string OpenMaterialXFileDialog()
+void OpenMaterialXFileDialog(const FileDialogOwner& owner, FileDialogCallback onChosen)
 {
-  return OpenFileDialog("Import MaterialX File", "MaterialX Files", {"mtlx"});
+  StartDialog(
+      owner, std::move(onChosen), MakeRequest(DialogKind::Open, "Import MaterialX File", "MaterialX Files", {"mtlx"}));
 }
 
-std::string OpenPythonFileDialog(const std::string& initialDirectory)
+void OpenPythonFileDialog(const FileDialogOwner& owner,
+                          const std::string& initialDirectory,
+                          FileDialogCallback onChosen)
 {
-  DialogRequest request;
-  request.kind = DialogKind::Open;
-  request.title = "Open Python Script";
-  request.filterName = "Python Scripts";
-  request.extensions = {"py"};
-  request.initialPath = initialDirectory;
-  return RunDialog(request);
+  StartDialog(owner,
+              std::move(onChosen),
+              MakeRequest(DialogKind::Open, "Open Python Script", "Python Scripts", {"py"}, initialDirectory));
 }
 
-std::string SavePythonFileDialog(const std::string& initialPath)
+void SavePythonFileDialog(const FileDialogOwner& owner, const std::string& initialPath, FileDialogCallback onChosen)
 {
-  DialogRequest request;
-  request.kind = DialogKind::Save;
-  request.title = "Save Python Script";
-  request.filterName = "Python Scripts";
-  request.extensions = {"py"};
-  request.initialPath = initialPath;
-  std::string path = RunDialog(request);
-  if (!path.empty() && std::filesystem::path(path).extension().empty()) {
-    path += ".py";
+  DialogRequest request = MakeRequest(DialogKind::Save, "Save Python Script", "Python Scripts", {"py"}, initialPath);
+  StartDialog(owner, std::move(onChosen), [request = std::move(request)] {
+    std::string path = RunDialog(request);
+    if (!path.empty() && std::filesystem::path(path).extension().empty()) {
+      path += ".py";
+    }
+    return path;
+  });
+}
+
+void SelectDirectoryDialog(const FileDialogOwner& owner,
+                           const std::string& title,
+                           const std::string& initialDirectory,
+                           FileDialogCallback onChosen)
+{
+  StartDialog(owner, std::move(onChosen), MakeRequest(DialogKind::Folder, title, {}, {}, initialDirectory));
+}
+
+bool IsFileDialogOpen()
+{
+  return Pending().has_value();
+}
+
+void PollFileDialogs()
+{
+  std::optional<PendingDialog>& pending = Pending();
+  if (!pending.has_value() || !pending->job->done.load(std::memory_order_acquire)) {
+    return;
   }
-  return path;
+  // Clear first: the callback may open the next dialog.
+  PendingDialog finished = std::move(*pending);
+  pending.reset();
+  if (!finished.job->result.empty() && !finished.owner.expired() && finished.callback) {
+    finished.callback(finished.job->result);
+  }
 }
 
-std::string SelectDirectoryDialog(const std::string& title, const std::string& initialDirectory)
+void CancelFileDialogs()
 {
-  DialogRequest request;
-  request.kind = DialogKind::Folder;
-  request.title = title;
-  request.initialPath = initialDirectory;
-  return RunDialog(request);
+  std::optional<PendingDialog>& pending = Pending();
+  if (!pending.has_value()) {
+    return;
+  }
+  pending->job->cancelled.store(true);
+#if defined(__linux__) || defined(__unix__)
+  if (const long pid = pending->job->pid.load(); pid > 0) {
+    kill(static_cast<pid_t>(pid), SIGTERM);
+  }
+#endif
+  // The Windows dialog belongs to the worker thread and ends with the process.
+  pending.reset();
 }
 
 bool OpenWithSystem(const std::string& path)

@@ -3,6 +3,7 @@
 #include "render/VulkanDevice.h"
 #include "scene/StageEditing.h"
 #include "ui/ContextMenu.h"
+#include "ui/FileDialog.h"
 #include "ui/HelpDialog.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/MenuBar.h"
@@ -69,7 +70,11 @@ class Workspace {
   bool _WriteStage(const std::string& path);
   void _Exit();
   // Shows the USD file dialog; returns an empty string if cancelled or the file type is unsupported.
-  [[nodiscard]] std::string _PickUsdFile(std::string_view action) const;
+  // Shows the native USD file dialog; calls onPicked with a supported file the user chose.
+  void _PickUsdFile(std::string action, std::function<void(const std::string&)> onPicked);
+  void _OpenStage(const std::string& path);
+  void _ImportStage(const std::string& path);
+  void _SaveStageAs(std::string path);
   // Records `change` as an undoable step and notifies the panels if it modified the stage.
   bool _RecordStageEdit(std::string label, const std::function<bool()>& change);
   bool _DeleteSelectedPrims();
@@ -89,11 +94,10 @@ class Workspace {
   void _CloseContextMenu();
   void _UpdateContextMenuHover(double cursorX, double cursorY);
   bool _HandleContextMenuMouseButton(int button, int action);
-  void _OpenHelpDialog(ui::HelpDialog::Page page);
-  void _OpenPreferencesDialog();
-  // Cancels pointer interaction before a modal dialog opens.
-  void _PrepareModalDialog();
-  [[nodiscard]] bool _IsDialogOpen() const;
+  // Closes any open dialog, cancels pointer interaction and opens `dialog`.
+  void _OpenDialog(ui::ModalDialog& dialog);
+  // The open modal dialog, or nullptr.
+  [[nodiscard]] ui::ModalDialog* _OpenModalDialog() const;
   bool _OpenPanelContextMenu(ui::Panel& panel);
   void _ApplySplitChange(const std::function<bool()>& change);
   void _OnClipboardRestored();
@@ -109,10 +113,12 @@ class Workspace {
   ui::Panel _contextMenuPanel;
   ui::ContextMenu _contextMenu;
   // Full-window overlay for the modal dialogs (Help, Preferences), drawn above everything else.
-  // At most one of them is open at a time.
+  // At most one of them is open at a time: _activeDialog, the one opened last.
   ui::Panel _dialogPanel;
-  ui::HelpDialog _helpDialog;
+  ui::ShortcutsDialog _shortcutsDialog;
+  ui::AboutDialog _aboutDialog;
   ui::PreferencesDialog _preferencesDialog;
+  ui::ModalDialog* _activeDialog = nullptr;
   // Laid out above the panel area; its bounds cover the whole window so dropdowns can overlap the panels.
   ui::MenuBar _menuBar;
   ui::Panel* _pointerPanel = nullptr;
@@ -135,5 +141,7 @@ class Workspace {
   std::shared_ptr<scene::PlaybackState> _playbackState;
   std::shared_ptr<ui::functions::Clipboard> _clipboard = std::make_shared<ui::functions::Clipboard>();
   GLFWwindow* _window = nullptr;
+  // Drops the callbacks of a file dialog still open when this object is destroyed.
+  ui::FileDialogOwner _fileDialogs;
 };
 }  // namespace wolfi::app

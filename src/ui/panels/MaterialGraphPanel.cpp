@@ -355,8 +355,16 @@ void MaterialGraphPanel::_ImportMaterialX()
     return;
   }
 
-  const std::string path = OpenMaterialXFileDialog();
-  if (path.empty()) {
+  OpenMaterialXFileDialog(_fileDialogs, [this, meshPath](const std::string& path) { _ImportMaterialXFile(meshPath, path); });
+}
+
+void MaterialGraphPanel::_ImportMaterialXFile(const pxr::SdfPath& meshPath, const std::string& path)
+{
+  constexpr std::string_view kAction = "Import MaterialX: ";
+  // The stage or the mesh may have changed while the dialog was open.
+  const pxr::UsdPrim meshPrim = _stage ? _stage->GetPrimAtPath(meshPath) : pxr::UsdPrim();
+  if (!meshPrim.IsValid() || !meshPrim.IsA<pxr::UsdGeomMesh>()) {
+    logging::Logger::Warning(std::string(kAction) + meshPath.GetString() + " is no longer a mesh in the stage");
     return;
   }
   if (!IsMaterialXFile(path)) {

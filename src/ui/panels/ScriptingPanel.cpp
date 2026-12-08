@@ -255,6 +255,50 @@ std::string ElideLeft(const Panel& panel, const std::string& text, float maxWidt
   return {};
 }
 
+// Writes `document` to `path` and makes it the document's file. Reports failures in the output pane.
+bool WriteDocument(ScriptDocument& document, const std::filesystem::path& path)
+{
+  std::string text = document.editor.GetText();
+  if (!text.empty() && text.back() != '\n') {
+    text += '\n';
+  }
+  if (document.crlf) {
+    std::string converted;
+    converted.reserve(text.size() + text.size() / 32);
+    for (const char c : text) {
+      if (c == '\n') {
+        converted += '\r';
+      }
+      converted += c;
+    }
+    text = std::move(converted);
+  }
+
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  if (!file || !(file << text) || !file.flush()) {
+    const std::string message = "Cannot write " + PathToUtf8(path);
+    AppendOutput(OutputKind::Stderr, message);
+    logging::Logger::Error(message);
+    return false;
+  }
+
+  document.path = path;
+  document.editor.MarkSaved();
+  RememberDirectory(path);
+  PersistOpenFiles();
+  AppendOutput(OutputKind::Info, "Saved " + PathToUtf8(path));
+  return true;
+}
+
+// True while `document` is still open; a file dialog may outlive the document it was opened for.
+bool IsDocumentOpen(const ScriptDocument* document)
+{
+  const auto& documents = Session().documents;
+  return std::any_of(documents.begin(), documents.end(), [document](const auto& open) {
+    return open.get() == document;
+  });
+}
+
 }  // namespace
 
 ScriptingPanel::ScriptingPanel()
@@ -682,10 +726,7 @@ void ScriptingPanel::_NewScript()
 
 void ScriptingPanel::_OpenScript()
 {
-  const std::string path = OpenPythonFileDialog(LastDirectory());
-  if (!path.empty()) {
-    _OpenFile(path);
-  }
+  OpenPythonFileDialog(_fileDialogs, LastDirectory(), [this](const std::string& path) { _OpenFile(path); });
 }
 
 void ScriptingPanel::_OpenFile(const std::string& pathText)
@@ -723,59 +764,31 @@ void ScriptingPanel::_OpenFile(const std::string& pathText)
   PersistOpenFiles();
 }
 
-bool ScriptingPanel::_SaveScript(bool saveAs)
+void ScriptingPanel::_SaveScript(bool saveAs)
 {
   ScriptDocument* document = ActiveDocument();
   if (document == nullptr) {
-    return false;
+    return;
+  }
+  if (!saveAs && !document->path.empty()) {
+    WriteDocument(*document, document->path);
+    return;
   }
 
-  std::filesystem::path path = document->path;
-  if (saveAs || path.empty()) {
-    std::filesystem::path proposal = PathFromUtf8(LastDirectory());
-    std::string name = document->path.empty() ? document->untitledName : document->DisplayName();
-    std::replace(name.begin(), name.end(), ' ', '_');
-    if (std::filesystem::path(name).extension() != ".py") {
-      name += ".py";
+  std::filesystem::path proposal = PathFromUtf8(LastDirectory());
+  std::string name = document->path.empty() ? document->untitledName : document->DisplayName();
+  std::replace(name.begin(), name.end(), ' ', '_');
+  if (std::filesystem::path(name).extension() != ".py") {
+    name += ".py";
+  }
+  proposal = proposal.empty() ? std::filesystem::path(name) : proposal / name;
+  SavePythonFileDialog(_fileDialogs, PathToUtf8(proposal), [document](const std::string& chosen) {
+    if (!IsDocumentOpen(document)) {
+      AppendOutput(OutputKind::Stderr, "Not saved: the script was closed while the dialog was open");
+      return;
     }
-    proposal = proposal.empty() ? std::filesystem::path(name) : proposal / name;
-    const std::string chosen = SavePythonFileDialog(PathToUtf8(proposal));
-    if (chosen.empty()) {
-      return false;
-    }
-    path = PathFromUtf8(chosen);
-  }
-
-  std::string text = document->editor.GetText();
-  if (!text.empty() && text.back() != '\n') {
-    text += '\n';
-  }
-  if (document->crlf) {
-    std::string converted;
-    converted.reserve(text.size() + text.size() / 32);
-    for (const char c : text) {
-      if (c == '\n') {
-        converted += '\r';
-      }
-      converted += c;
-    }
-    text = std::move(converted);
-  }
-
-  std::ofstream file(path, std::ios::binary | std::ios::trunc);
-  if (!file || !(file << text) || !file.flush()) {
-    const std::string message = "Cannot write " + PathToUtf8(path);
-    AppendOutput(OutputKind::Stderr, message);
-    logging::Logger::Error(message);
-    return false;
-  }
-
-  document->path = path;
-  document->editor.MarkSaved();
-  RememberDirectory(path);
-  PersistOpenFiles();
-  AppendOutput(OutputKind::Info, "Saved " + PathToUtf8(path));
-  return true;
+    WriteDocument(*document, PathFromUtf8(chosen));
+  });
 }
 
 void ScriptingPanel::_CloseScript(int index)
@@ -866,18 +879,18 @@ void ScriptingPanel::_RunScript()
 void ScriptingPanel::_ChoosePythonEnv()
 {
   const std::filesystem::path current = scripting::ConfiguredVenvDirectory();
-  const std::string chosen =
-      SelectDirectoryDialog("Choose a Python " + scripting::EmbeddedPythonVersion() + " venv", PathToUtf8(current));
-  if (chosen.empty()) {
-    return;
-  }
-
-  std::string error;
-  if (!scripting::ChooseVenv(chosen, error)) {
-    AppendOutput(OutputKind::Stderr, "Python env not changed: " + error);
-    return;
-  }
-  AppendOutput(OutputKind::Info, "Python env set to " + chosen + ". Restart the editor to use it.");
+  SelectDirectoryDialog(_fileDialogs,
+                        "Choose a Python " + scripting::EmbeddedPythonVersion() + " venv",
+                        PathToUtf8(current),
+                        [](const std::string& chosen) {
+                          std::string error;
+                          if (!scripting::ChooseVenv(chosen, error)) {
+                            AppendOutput(OutputKind::Stderr, "Python env not changed: " + error);
+                            return;
+                          }
+                          AppendOutput(OutputKind::Info,
+                                       "Python env set to " + chosen + ". Restart the editor to use it.");
+                        });
 }
 
 void ScriptingPanel::_ResetPythonEnv()

@@ -238,6 +238,8 @@ add_executable(wolfikano
     src/ui/HelpDialog.cpp
     src/ui/HelpDialog.h
     src/ui/DialogStyle.h
+    src/ui/ModalDialog.cpp
+    src/ui/ModalDialog.h
     src/ui/PreferencesDialog.cpp
     src/ui/PreferencesDialog.h
     src/ui/FileDialog.cpp

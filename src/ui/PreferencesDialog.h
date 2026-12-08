@@ -1,34 +1,30 @@
 #pragma once
 
-#include "geometry/Bounds.h"
 #include "render/DrawCommands.h"
+#include "ui/FileDialog.h"
+#include "ui/ModalDialog.h"
 
 #include <array>
+#include <cstddef>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace wolfi::ui {
 
-class Panel;
-
 // The Edit > Preferences modal dialog: edits the user settings (settings.json) in one section per area,
-// starting with General. Coordinates are content units of the full-window overlay panel it is drawn into.
-class PreferencesDialog {
- public:
-  // Opens centered in a boundsWidth x boundsHeight area and reads the current settings.
-  void Open(float boundsWidth, float boundsHeight);
-  void Close();
-  [[nodiscard]] bool IsOpen() const;
-  // Re-centers and re-clamps the dialog after the overlay area changed size.
-  void SetBounds(float boundsWidth, float boundsHeight);
-
-  void Draw(Panel& panel) const;
-  void OnCursorPos(float cursorX, float cursorY);
-  // A left press on a button or a selectable row runs it; on the close button or outside the dialog it closes
-  // the dialog. Returns true while the dialog consumes the event (always, if it was open).
-  bool OnMouseButton(int button, int action);
-  void OnScroll(double yoffset);
+// starting with General.
+class PreferencesDialog final : public ModalDialog {
+ protected:
+  [[nodiscard]] std::string_view _Title() const override;
+  [[nodiscard]] float _PreferredWidth() const override;
+  [[nodiscard]] float _ContentHeight() const override;
+  void _DrawBody(Panel& panel) const override;
+  // Runs the button or selectable row under the cursor.
+  void _OnClick(float cursorX, float cursorY) override;
+  // Clears the status lines and reads the current settings.
+  void _OnOpen() override;
 
  private:
   enum class SectionId { General, Viewport, Scripting, Count };
@@ -56,6 +52,11 @@ class PreferencesDialog {
     std::size_t button;
   };
 
+  struct Status {
+    std::string text;
+    bool warning = false;
+  };
+
   // Reads the settings again and rebuilds every row.
   void _Rebuild();
   void _BuildGeneral();
@@ -67,43 +68,25 @@ class PreferencesDialog {
   void _OpenSettingsFile();
   void _ReloadSettings();
   void _ImportRenderer();
+  void _ImportRendererFolder(const std::string& folder);
   void _RemoveImportedRenderer(const std::string& path);
   void _SetDefaultRenderer(const std::string& id);
   void _ChooseVenv();
+  void _ApplyVenv(const std::string& folder);
   void _ResetVenv();
 
-  void _DrawRows(Panel& panel) const;
-  [[nodiscard]] float _RowHeight(const Row& row) const;
-  [[nodiscard]] float _ContentHeight() const;
+  [[nodiscard]] static float _RowHeight(const Row& row);
   // Calls visit(index, rowY) for every row lying fully inside the body; returns early when visit returns true.
   void _ForEachVisibleRow(const std::function<bool(std::size_t, float)>& visit) const;
   [[nodiscard]] Bounds _ButtonBounds(std::size_t rowIndex, std::size_t buttonIndex, float rowY) const;
   [[nodiscard]] bool _ButtonAt(float cursorX, float cursorY, HitButton& hit) const;
   [[nodiscard]] int _SelectableRowAt(float cursorX, float cursorY) const;
-  [[nodiscard]] float _BodyTop() const;
-  [[nodiscard]] float _BodyHeight() const;
-  [[nodiscard]] float _MaxScroll() const;
   [[nodiscard]] float _ValueX() const;
-  [[nodiscard]] Bounds _Bounds() const;
-  [[nodiscard]] Bounds _CloseBounds() const;
 
   std::vector<Row> _rows;
-  struct Status {
-    std::string text;
-    bool warning = false;
-  };
   std::array<Status, static_cast<std::size_t>(SectionId::Count)> _statuses;
-
-  float _boundsWidth = 0.0f;
-  float _boundsHeight = 0.0f;
-  float _x = 0.0f;
-  float _y = 0.0f;
-  float _width = 0.0f;
-  float _height = 0.0f;
-  float _scroll = 0.0f;
-  float _cursorX = -1.0f;
-  float _cursorY = -1.0f;
-  bool _open = false;
+  // Drops the callbacks of a file dialog still open when this object is destroyed.
+  FileDialogOwner _fileDialogs;
 };
 
 }  // namespace wolfi::ui

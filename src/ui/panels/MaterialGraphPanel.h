@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/graph/GraphModel.h"
+#include "ui/FileDialog.h"
 #include "ui/elements/button/Button.h"
 #include "ui/panels/GraphPanel.h"
 
@@ -87,6 +88,8 @@ class MaterialGraphPanel : public GraphPanel {
   // Header "Import" button: asks for a MaterialX file, references it into the stage and binds its material
   // to the selected mesh.
   void _ImportMaterialX();
+  // Imports the MaterialX file at `path` and binds it to the mesh at `meshPath`.
+  void _ImportMaterialXFile(const pxr::SdfPath& meshPath, const std::string& path);
   // Places the import button at the right end of the header. Returns false when the panel is too narrow
   // to show it next to the panel-type dropdown.
   bool _LayoutImportButton();
@@ -112,6 +115,8 @@ class MaterialGraphPanel : public GraphPanel {
   std::unordered_map<std::string, render::graph::GraphPoint> _sessionPositions;
   std::string _emptyMessage = "No selected object";
   Button _importButton;
+  // Drops the callbacks of a file dialog still open when this object is destroyed.
+  FileDialogOwner _fileDialogs;
 };
 
 }  // namespace wolfi::ui

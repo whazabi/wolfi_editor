@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/FileDialog.h"
 #include "ui/Panel.h"
 #include "ui/elements/button/Button.h"
 
@@ -63,7 +64,8 @@ class ScriptingPanel : public Panel {
   void _NewScript();
   void _OpenScript();
   void _OpenFile(const std::string& path);
-  bool _SaveScript(bool saveAs);
+  // Saves the active script; asks for a file with a dialog for Save As and for untitled scripts.
+  void _SaveScript(bool saveAs);
   void _CloseScript(int index);
   void _RunScript();
   void _ChoosePythonEnv();
@@ -90,6 +92,8 @@ class ScriptingPanel : public Panel {
   bool _editorFocused = false;
   // Tab whose close button was clicked once while it had unsaved changes; a second click discards them.
   int _confirmCloseTab = -1;
+  // Drops the callbacks of a file dialog still open when this object is destroyed.
+  FileDialogOwner _fileDialogs;
 };
 
 }  // namespace wolfi::ui

@@ -5,6 +5,7 @@
 #include "logging/Logger.h"
 #include "render/ImageLoader.h"
 #include "scripting/PythonHost.h"
+#include "ui/FileDialog.h"
 
 #include <pxr/usd/usdUtils/stageCache.h>
 
@@ -103,6 +104,8 @@ int EditorApplication::Run()
 
   while (!glfwWindowShouldClose(_window)) {
     glfwPollEvents();
+    // Results of native file dialogs, which run on worker threads, are handled here on the main thread.
+    ui::PollFileDialogs();
     glfwGetFramebufferSize(_window, &framebufferWidth, &framebufferHeight);
 
     if (framebufferWidth == 0 || framebufferHeight == 0) {
@@ -119,6 +122,7 @@ int EditorApplication::Run()
     _workspace.Render();
   }
 
+  ui::CancelFileDialogs();
   _workspace.ReleaseRenderResources();
   // Stages are released with the workspace, not at static destruction after the renderer is gone.
   pxr::UsdUtilsStageCache::Get().Clear();

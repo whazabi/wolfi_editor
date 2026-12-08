@@ -8,8 +8,6 @@
 #include "ui/FileDialog.h"
 #include "ui/Panel.h"
 
-#include <GLFW/glfw3.h>
-
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -20,9 +18,9 @@
 
 namespace wolfi::ui {
 
-namespace {
-
 using namespace dialog_style;
+
+namespace {
 
 constexpr float kDialogWidth = 680.0f;
 constexpr float kItemHeight = 28.0f;
@@ -102,36 +100,20 @@ float ButtonWidth(const std::string& text)
 
 }  // namespace
 
-void PreferencesDialog::Open(float boundsWidth, float boundsHeight)
+std::string_view PreferencesDialog::_Title() const
 {
-  _open = true;
-  _scroll = 0.0f;
+  return "Preferences";
+}
+
+float PreferencesDialog::_PreferredWidth() const
+{
+  return kDialogWidth;
+}
+
+void PreferencesDialog::_OnOpen()
+{
   _statuses = {};
   _Rebuild();
-  SetBounds(boundsWidth, boundsHeight);
-}
-
-void PreferencesDialog::Close()
-{
-  _open = false;
-}
-
-bool PreferencesDialog::IsOpen() const
-{
-  return _open;
-}
-
-void PreferencesDialog::SetBounds(float boundsWidth, float boundsHeight)
-{
-  _boundsWidth = boundsWidth;
-  _boundsHeight = boundsHeight;
-
-  const float fullHeight = kTitleHeight + _ContentHeight() + kBottomPadding;
-  _width = std::max(0.0f, std::min(kDialogWidth, boundsWidth - kMargin * 2.0f));
-  _height = std::max(0.0f, std::min(fullHeight, boundsHeight - kMargin * 2.0f));
-  _x = std::max(0.0f, (boundsWidth - _width) * 0.5f);
-  _y = std::max(0.0f, (boundsHeight - _height) * 0.5f);
-  _scroll = std::clamp(_scroll, 0.0f, _MaxScroll());
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -143,9 +125,7 @@ void PreferencesDialog::_Rebuild()
   _BuildGeneral();
   _BuildViewport();
   _BuildScripting();
-  if (_open) {
-    SetBounds(_boundsWidth, _boundsHeight);
-  }
+  _Relayout();
 }
 
 void PreferencesDialog::_AddStatus(SectionId section)
@@ -310,10 +290,13 @@ void PreferencesDialog::_ReloadSettings()
 
 void PreferencesDialog::_ImportRenderer()
 {
-  const std::string chosen = SelectDirectoryDialog("Import Hydra renderer plugin");
-  if (chosen.empty()) {
-    return;
-  }
+  SelectDirectoryDialog(_fileDialogs, "Import Hydra renderer plugin", {}, [this](const std::string& folder) {
+    _ImportRendererFolder(folder);
+  });
+}
+
+void PreferencesDialog::_ImportRendererFolder(const std::string& chosen)
+{
 
   std::string error;
   const std::vector<std::string> types = app::PluginPathResolver::FindRendererPluginTypes(PathFromUtf8(chosen), error);
@@ -357,11 +340,14 @@ void PreferencesDialog::_SetDefaultRenderer(const std::string& id)
 
 void PreferencesDialog::_ChooseVenv()
 {
-  const std::string chosen = SelectDirectoryDialog("Choose a Python " + scripting::EmbeddedPythonVersion() + " venv",
-                                                   PathToUtf8(scripting::ConfiguredVenvDirectory()));
-  if (chosen.empty()) {
-    return;
-  }
+  SelectDirectoryDialog(_fileDialogs,
+                        "Choose a Python " + scripting::EmbeddedPythonVersion() + " venv",
+                        PathToUtf8(scripting::ConfiguredVenvDirectory()),
+                        [this](const std::string& folder) { _ApplyVenv(folder); });
+}
+
+void PreferencesDialog::_ApplyVenv(const std::string& chosen)
+{
   std::string error;
   if (scripting::ChooseVenv(chosen, error)) {
     _SetStatus(SectionId::Scripting, "Python env set. Restart the editor to use it.");
@@ -382,50 +368,14 @@ void PreferencesDialog::_ResetVenv()
 // ---------------------------------------------------------------------------------------------------------------
 // Drawing and input
 
-void PreferencesDialog::Draw(Panel& panel) const
+void PreferencesDialog::_DrawBody(Panel& panel) const
 {
-  if (!_open) {
-    return;
-  }
-
-  panel.Draw(0.0f, 0.0f, _boundsWidth, _boundsHeight, kBackdrop);
-  if (_width < kCloseSize + kTextPadding || _height < kTitleHeight) {
-    return;
-  }
-  const Bounds dialog = _Bounds();
-  panel.Draw(dialog, kBackground);
-
-  // Title bar with close button.
-  panel.Draw(_x, _y, _width, kTitleHeight, kTitleBackground);
-  panel.DrawText(
-      "Preferences", _x + kTextPadding, CenteredTextY(_y, kTitleHeight, kTitleTextSize), kTitleTextSize, kTextColor);
-  const Bounds close = _CloseBounds();
-  if (close.Contains(_cursorX, _cursorY)) {
-    panel.Draw(close, kHover);
-  }
-  panel.DrawText("X", close.x + 8.0f, CenteredTextY(close.y, close.height, kTextSize), kTextSize, kTextColor);
-
-  _DrawRows(panel);
-
-  // Scrollbar, only when the content does not fit.
-  if (const float maxScroll = _MaxScroll(); maxScroll > 0.0f) {
-    const float bodyTop = _BodyTop();
-    const float bodyHeight = _BodyHeight();
-    const float contentHeight = bodyHeight + maxScroll;
-    const float thumbHeight = std::max(16.0f, bodyHeight * bodyHeight / contentHeight);
-    const float thumbY = bodyTop + (bodyHeight - thumbHeight) * (_scroll / maxScroll);
-    panel.Draw(_x + _width - kBorder - kScrollbarWidth - 2.0f, thumbY, kScrollbarWidth, thumbHeight, kScrollbarColor);
-  }
-  panel.DrawBorder(dialog, kBorder, kBorderColor);
-}
-
-void PreferencesDialog::_DrawRows(Panel& panel) const
-{
-  const float labelX = _x + kTextPadding;
+  const Bounds body = _BodyBounds();
+  const float labelX = body.x + kTextPadding;
   const float valueX = _ValueX();
-  const int hoveredRow = _SelectableRowAt(_cursorX, _cursorY);
+  const int hoveredRow = _SelectableRowAt(_CursorX(), _CursorY());
   HitButton hoveredButton{};
-  const bool buttonHovered = _ButtonAt(_cursorX, _cursorY, hoveredButton);
+  const bool buttonHovered = _ButtonAt(_CursorX(), _CursorY(), hoveredButton);
 
   std::size_t stripe = 0;
   _ForEachVisibleRow([&](std::size_t index, float rowY) {
@@ -434,13 +384,13 @@ void PreferencesDialog::_DrawRows(Panel& panel) const
     const float textY = CenteredTextY(rowY, rowHeight, kTextSize);
 
     if (row.kind == Row::Kind::Section) {
-      panel.Draw(_x, rowY, _width, rowHeight, kSectionBackground);
+      panel.Draw(body.x, rowY, body.width, rowHeight, kSectionBackground);
       panel.DrawText(row.label, labelX, textY, kTextSize, kTextColor);
       stripe = 0;
       return false;
     }
     if (row.kind == Row::Kind::Status) {
-      panel.DrawText(FitTextFromStart(panel, row.value, _width - 2.0f * kTextPadding - kRowIndent),
+      panel.DrawText(FitTextFromStart(panel, row.value, body.width - 2.0f * kTextPadding - kRowIndent),
                      labelX + kRowIndent,
                      textY,
                      kTextSize,
@@ -449,10 +399,10 @@ void PreferencesDialog::_DrawRows(Panel& panel) const
     }
 
     if (static_cast<int>(index) == hoveredRow) {
-      panel.Draw(_x, rowY, _width, rowHeight, kHover);
+      panel.Draw(body.x, rowY, body.width, rowHeight, kHover);
     }
     else if (stripe % 2 == 1) {
-      panel.Draw(_x, rowY, _width, rowHeight, kStripeBackground);
+      panel.Draw(body.x, rowY, body.width, rowHeight, kStripeBackground);
     }
     ++stripe;
 
@@ -473,7 +423,7 @@ void PreferencesDialog::_DrawRows(Panel& panel) const
         FitTextFromStart(panel, row.label, valueX - textX - kTextPadding), textX, textY, kTextSize, kTextColor);
 
     // Buttons on the right; the value fills the space between the value column and the first button.
-    float valueRight = _x + _width - kTextPadding - kScrollbarWidth;
+    float valueRight = body.x + body.width - kTextPadding - kScrollbarWidth;
     for (std::size_t buttonIndex = 0; buttonIndex < row.buttons.size(); ++buttonIndex) {
       const Bounds button = _ButtonBounds(index, buttonIndex, rowY);
       const bool hovered = buttonHovered && hoveredButton.row == index && hoveredButton.button == buttonIndex;
@@ -495,51 +445,25 @@ void PreferencesDialog::_DrawRows(Panel& panel) const
   });
 }
 
-void PreferencesDialog::OnCursorPos(float cursorX, float cursorY)
+void PreferencesDialog::_OnClick(float cursorX, float cursorY)
 {
-  _cursorX = cursorX;
-  _cursorY = cursorY;
-}
-
-bool PreferencesDialog::OnMouseButton(int button, int action)
-{
-  if (!_open) {
-    return false;
-  }
-  if (action != GLFW_PRESS || button != GLFW_MOUSE_BUTTON_LEFT) {
-    return true;
-  }
-  if (_CloseBounds().Contains(_cursorX, _cursorY) || !_Bounds().Contains(_cursorX, _cursorY)) {
-    Close();
-    return true;
-  }
-
   // Copy the callback first: running it rebuilds the rows.
   std::function<void()> callback;
-  if (HitButton hit{}; _ButtonAt(_cursorX, _cursorY, hit)) {
+  if (HitButton hit{}; _ButtonAt(cursorX, cursorY, hit)) {
     callback = _rows[hit.row].buttons[hit.button].action;
   }
-  else if (const int row = _SelectableRowAt(_cursorX, _cursorY); row >= 0) {
+  else if (const int row = _SelectableRowAt(cursorX, cursorY); row >= 0) {
     callback = _rows[static_cast<std::size_t>(row)].onSelect;
   }
   if (callback) {
     callback();
   }
-  return true;
-}
-
-void PreferencesDialog::OnScroll(double yoffset)
-{
-  if (!_open) {
-    return;
-  }
-  _scroll = std::clamp(_scroll - static_cast<float>(yoffset) * kScrollStep, 0.0f, _MaxScroll());
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Layout
 
-float PreferencesDialog::_RowHeight(const Row& row) const
+float PreferencesDialog::_RowHeight(const Row& row)
 {
   switch (row.kind) {
     case Row::Kind::Section:
@@ -564,12 +488,10 @@ float PreferencesDialog::_ContentHeight() const
 void PreferencesDialog::_ForEachVisibleRow(const std::function<bool(std::size_t, float)>& visit) const
 {
   // Rows are only used when they lie fully inside the body, as there is no clipping.
-  const float bodyTop = _BodyTop();
-  const float bodyBottom = bodyTop + _BodyHeight();
-  float rowY = bodyTop - _scroll;
+  float rowY = _ContentTop();
   for (std::size_t index = 0; index < _rows.size(); ++index) {
     const float rowHeight = _RowHeight(_rows[index]);
-    if (rowY >= bodyTop && rowY + rowHeight <= bodyBottom && visit(index, rowY)) {
+    if (_IsInBody(rowY, rowHeight) && visit(index, rowY)) {
       return;
     }
     rowY += rowHeight;
@@ -580,7 +502,8 @@ Bounds PreferencesDialog::_ButtonBounds(std::size_t rowIndex, std::size_t button
 {
   // Buttons are right-aligned, the first one leftmost.
   const std::vector<RowButton>& buttons = _rows[rowIndex].buttons;
-  float right = _x + _width - kTextPadding - kScrollbarWidth;
+  const Bounds body = _BodyBounds();
+  float right = body.x + body.width - kTextPadding - kScrollbarWidth;
   for (std::size_t index = buttons.size(); index-- > buttonIndex;) {
     const float width = ButtonWidth(buttons[index].text);
     if (index == buttonIndex) {
@@ -609,7 +532,7 @@ bool PreferencesDialog::_ButtonAt(float cursorX, float cursorY, HitButton& hit) 
 
 int PreferencesDialog::_SelectableRowAt(float cursorX, float cursorY) const
 {
-  if (!_Bounds().Contains(cursorX, cursorY)) {
+  if (!_BodyBounds().Contains(cursorX, cursorY)) {
     return -1;
   }
   int found = -1;
@@ -625,35 +548,10 @@ int PreferencesDialog::_SelectableRowAt(float cursorX, float cursorY) const
   return found;
 }
 
-float PreferencesDialog::_BodyTop() const
-{
-  return _y + kTitleHeight;
-}
-
-float PreferencesDialog::_BodyHeight() const
-{
-  return std::max(0.0f, _height - kTitleHeight - kBottomPadding);
-}
-
-float PreferencesDialog::_MaxScroll() const
-{
-  return std::max(0.0f, _ContentHeight() - _BodyHeight());
-}
-
 float PreferencesDialog::_ValueX() const
 {
-  return _x + _width * kValueColumn;
-}
-
-Bounds PreferencesDialog::_Bounds() const
-{
-  return {_x, _y, _width, _height};
-}
-
-Bounds PreferencesDialog::_CloseBounds() const
-{
-  const float inset = (kTitleHeight - kCloseSize) * 0.5f;
-  return {_x + _width - kCloseSize - inset, _y + inset, kCloseSize, kCloseSize};
+  const Bounds body = _BodyBounds();
+  return body.x + body.width * kValueColumn;
 }
 
 }  // namespace wolfi::ui

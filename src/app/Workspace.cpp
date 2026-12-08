@@ -109,10 +109,9 @@ void Workspace::Render()
     panel->ResetCommands();
     panel->Draw();
   }
-  if (_IsDialogOpen()) {
+  if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
     _dialogPanel.ResetCommands();
-    _helpDialog.Draw(_dialogPanel);
-    _preferencesDialog.Draw(_dialogPanel);
+    dialog->Draw(_dialogPanel);
   }
 
   _vulkanDevice.BeginRendering();
@@ -137,7 +136,7 @@ void Workspace::Render()
     _contextMenu.Draw(_contextMenuPanel);
     _RenderOverlayPanel(_contextMenuPanel);
   }
-  if (_IsDialogOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
+  if (_OpenModalDialog() != nullptr && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
     _RenderOverlayPanel(_dialogPanel);
   }
   _vulkanDevice.EndRendering();
@@ -149,8 +148,10 @@ void Workspace::ReleaseRenderResources()
   _ReleaseCursorCapture();
   _CloseContextMenu();
   _contextMenuPanel.ReleaseRenderResources(_vulkanDevice);
-  _helpDialog.Close();
-  _preferencesDialog.Close();
+  if (_activeDialog != nullptr) {
+    _activeDialog->Close();
+    _activeDialog = nullptr;
+  }
   _dialogPanel.ReleaseRenderResources(_vulkanDevice);
   _menuBar.Close();
   _menuBar.ReleaseRenderResources(_vulkanDevice);
@@ -173,9 +174,8 @@ void Workspace::OnCursorPos(double x, double y)
   _cursorY = y;
 
   // A modal dialog blocks input to the rest of the window while open.
-  if (_IsDialogOpen()) {
-    _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
-    _preferencesDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
+  if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
+    dialog->OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
     return;
   }
 
@@ -246,7 +246,8 @@ void Workspace::OnCursorPos(double x, double y)
 
 void Workspace::OnMouseButton(int button, int action, int mods)
 {
-  if (_helpDialog.OnMouseButton(button, action) || _preferencesDialog.OnMouseButton(button, action)) {
+  if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
+    dialog->OnMouseButton(button, action);
     return;
   }
 
@@ -301,9 +302,8 @@ void Workspace::OnMouseButton(int button, int action, int mods)
 
 void Workspace::OnScroll(double yoffset)
 {
-  if (_IsDialogOpen()) {
-    _helpDialog.OnScroll(yoffset);
-    _preferencesDialog.OnScroll(yoffset);
+  if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
+    dialog->OnScroll(yoffset);
     return;
   }
 
@@ -314,10 +314,9 @@ void Workspace::OnScroll(double yoffset)
 
 void Workspace::OnKey(int key, int action, int mods)
 {
-  if (_IsDialogOpen()) {
+  if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-      _helpDialog.Close();
-      _preferencesDialog.Close();
+      dialog->Close();
     }
     return;
   }
@@ -382,7 +381,7 @@ void Workspace::OnKey(int key, int action, int mods)
 
 void Workspace::OnChar(unsigned int codepoint)
 {
-  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _IsDialogOpen()) {
+  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _OpenModalDialog() != nullptr) {
     return;
   }
 
@@ -402,48 +401,40 @@ void Workspace::_BindMenuCommands()
   _menuBar.Bind(ui::MenuCommand::Redo, [this] { Redo(); });
   _menuBar.Bind(ui::MenuCommand::Copy, [this] { _CopySelectedPrims(); });
   _menuBar.Bind(ui::MenuCommand::Paste, [this] { _PastePrims(); });
-  _menuBar.Bind(ui::MenuCommand::Preferences, [this] { _OpenPreferencesDialog(); });
-  _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenHelpDialog(ui::HelpDialog::Page::Shortcuts); });
-  _menuBar.Bind(ui::MenuCommand::About, [this] { _OpenHelpDialog(ui::HelpDialog::Page::About); });
+  _menuBar.Bind(ui::MenuCommand::Preferences, [this] { _OpenDialog(_preferencesDialog); });
+  _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenDialog(_shortcutsDialog); });
+  _menuBar.Bind(ui::MenuCommand::About, [this] { _OpenDialog(_aboutDialog); });
 }
 
-void Workspace::_PrepareModalDialog()
+void Workspace::_OpenDialog(ui::ModalDialog& dialog)
 {
   _CloseContextMenu();
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
-  _helpDialog.Close();
-  _preferencesDialog.Close();
-}
-
-bool Workspace::_IsDialogOpen() const
-{
-  return _helpDialog.IsOpen() || _preferencesDialog.IsOpen();
-}
-
-void Workspace::_OpenPreferencesDialog()
-{
-  _PrepareModalDialog();
-  _preferencesDialog.Open(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
-  _preferencesDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
-}
-
-void Workspace::_OpenHelpDialog(ui::HelpDialog::Page page)
-{
-  _PrepareModalDialog();
-  _helpDialog.Open(page, _dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
-  _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
-}
-
-std::string Workspace::_PickUsdFile(std::string_view action) const
-{
-  std::string path = ui::OpenUsdFileDialog();
-  if (!path.empty() && !ui::IsSupportedUsdFile(path)) {
-    logging::Logger::Warning(std::string(action) +
-                             ": unsupported file type (only .usd, .usda and .usdc are supported): " + path);
-    return {};
+  if (_activeDialog != nullptr) {
+    _activeDialog->Close();
   }
-  return path;
+  _activeDialog = &dialog;
+  dialog.Open(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  dialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
+}
+
+ui::ModalDialog* Workspace::_OpenModalDialog() const
+{
+  return _activeDialog != nullptr && _activeDialog->IsOpen() ? _activeDialog : nullptr;
+}
+
+void Workspace::_PickUsdFile(std::string action, std::function<void(const std::string&)> onPicked)
+{
+  ui::OpenUsdFileDialog(_fileDialogs,
+                        [action = std::move(action), onPicked = std::move(onPicked)](const std::string& path) {
+                          if (!ui::IsSupportedUsdFile(path)) {
+                            logging::Logger::Warning(
+                                action + ": unsupported file type (only .usd, .usda and .usdc are supported): " + path);
+                            return;
+                          }
+                          onPicked(path);
+                        });
 }
 
 bool Workspace::_RecordStageEdit(std::string label, const std::function<bool()>& change)
@@ -457,11 +448,11 @@ bool Workspace::_RecordStageEdit(std::string label, const std::function<bool()>&
 
 void Workspace::_OpenStageFromDialog()
 {
-  const std::string path = _PickUsdFile("Open");
-  if (path.empty()) {
-    return;
-  }
+  _PickUsdFile("Open", [this](const std::string& path) { _OpenStage(path); });
+}
 
+void Workspace::_OpenStage(const std::string& path)
+{
   pxr::UsdStageRefPtr stage = scene::OpenStageForYUpViewport(path);
   if (!stage) {
     logging::Logger::Error("Open: failed to open USD stage: " + path);
@@ -487,9 +478,13 @@ void Workspace::_SaveStageAsFromDialog()
   if (_stage == nullptr) {
     return;
   }
+  ui::SaveUsdFileDialog(_fileDialogs, [this](const std::string& path) { _SaveStageAs(path); });
+}
 
-  std::string path = ui::SaveUsdFileDialog();
-  if (path.empty()) {
+void Workspace::_SaveStageAs(std::string path)
+{
+  // The stage may have been closed while the dialog was open.
+  if (_stage == nullptr) {
     return;
   }
   if (std::filesystem::path(path).extension().empty()) {
@@ -544,11 +539,11 @@ void Workspace::_Exit()
 
 void Workspace::_ImportStageFromDialog()
 {
-  const std::string path = _PickUsdFile("Import");
-  if (path.empty()) {
-    return;
-  }
+  _PickUsdFile("Import", [this](const std::string& path) { _ImportStage(path); });
+}
 
+void Workspace::_ImportStage(const std::string& path)
+{
   pxr::SdfPath importedPath;
   const bool imported = _RecordStageEdit("Import", [&] {
     importedPath = scene::ImportIntoStage(_stage, path);
@@ -629,11 +624,8 @@ void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
   // The context menu draws at window-space cursor positions, so it keeps the full window.
   _contextMenuPanel.SetBounds(windowBounds);
   _dialogPanel.SetBounds(windowBounds);
-  if (_helpDialog.IsOpen()) {
-    _helpDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
-  }
-  if (_preferencesDialog.IsOpen()) {
-    _preferencesDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
+    dialog->SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
   }
 }
 
