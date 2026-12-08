@@ -1,5 +1,7 @@
 #pragma once
 
+#include "geometry/Bounds.h"
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -32,6 +34,7 @@ class ContextMenu {
  private:
   [[nodiscard]] int _ItemAt(float cursorX, float cursorY) const;
   [[nodiscard]] float _Height() const;
+  [[nodiscard]] Bounds _Bounds() const;
 
   std::vector<ContextMenuItem> _items;
   float _x = 0.0f;

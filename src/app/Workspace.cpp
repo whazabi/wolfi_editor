@@ -1,17 +1,14 @@
 #include "Workspace.h"
 #include "app/RuntimePaths.h"
+#include "app/WorkspaceLayouts.h"
 #include "logging/Logger.h"
 #include "scene/PlaybackState.h"
 #include "scene/StageEditing.h"
 #include "scene/StageLoader.h"
 #include "scene/StageSelection.h"
 #include "ui/FileDialog.h"
-#include "ui/panels/PlaybackPanel.h"
-#include "ui/panels/PropertiesPanel.h"
-#include "ui/panels/Viewport.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -44,31 +41,8 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _playbackState->SetStage(_stage);
   _clipboard->SetStage(_stage);
   _BindMenuCommands();
-  _viewStructure = ui::View();
+  _viewStructure = ui::BuildViewTree(MakeSceneLayout());
   // Update size of workspace and the layout of the view. Needs to be done everytime the window is resized.
-  _UpdateLayout(width, height);
-  _RebuildActivePanels();
-
-  // Construct initial workspace
-  // TODO: move in own function/structure in the future
-  const double centerX = static_cast<double>(_bounds.offset.x) + static_cast<double>(_bounds.extent.width) * 0.5;
-  const double centerY = static_cast<double>(_bounds.offset.y) + static_cast<double>(_bounds.extent.height) * 0.5;
-  std::array<ui::View*, 2> splitViews = SplitView(centerX, centerY, ui::SplitDirection::Horizontal, 0.8f);
-  if (splitViews[0] != nullptr) {
-    splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
-  }
-  if (splitViews[1] != nullptr) {
-    splitViews[1]->SetPanel(std::make_unique<ui::PlaybackPanel>());
-  }
-
-  splitViews = SplitView(centerX, centerY, ui::SplitDirection::Vertical, 0.7f);
-  if (splitViews[0] != nullptr) {
-    splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
-  }
-  if (splitViews[1] != nullptr) {
-    splitViews[1]->SetPanel(std::make_unique<ui::PropertiesPanel>());
-  }
-
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
@@ -207,8 +181,7 @@ void Workspace::OnCursorPos(double x, double y)
 
   // The modal shortcuts dialog blocks all input to the rest of the window while it is open.
   if (_shortcutsDialog.IsOpen()) {
-    const float scale = std::max(_dialogPanel.GetContentScale(), 1.0f);
-    _shortcutsDialog.OnCursorPos(static_cast<float>(x) / scale, static_cast<float>(y) / scale);
+    _shortcutsDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
     return;
   }
 
@@ -416,8 +389,7 @@ void Workspace::_OpenShortcutsDialog()
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
   _shortcutsDialog.Open(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
-  const float scale = std::max(_dialogPanel.GetContentScale(), 1.0f);
-  _shortcutsDialog.OnCursorPos(static_cast<float>(_cursorX) / scale, static_cast<float>(_cursorY) / scale);
+  _shortcutsDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
 }
 
 std::string Workspace::_PickUsdFile(std::string_view action) const
@@ -537,24 +509,22 @@ void Workspace::_ConfigurePanel(ui::Panel& panel)
   panel.SetPlaybackState(_playbackState);
   panel.SetClipboard(_clipboard);
 
-  if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
-    viewport->onCursorCaptureChanged = [this, viewport](bool captured) {
-      if (_window == nullptr) {
-        return;
-      }
+  panel.SetCursorCaptureCallback([this, capturing = &panel](bool captured) {
+    if (_window == nullptr) {
+      return;
+    }
 
-      if (captured) {
-        _capturedPanel = viewport;
-        _focusedPanel = viewport;
-        glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        glfwSetCursor(_window, nullptr);
-      }
-      else if (_capturedPanel == viewport) {
-        _capturedPanel = nullptr;
-        glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-      }
-    };
-  }
+    if (captured) {
+      _capturedPanel = capturing;
+      _focusedPanel = capturing;
+      glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+      glfwSetCursor(_window, nullptr);
+    }
+    else if (_capturedPanel == capturing) {
+      _capturedPanel = nullptr;
+      glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    }
+  });
 }
 
 void Workspace::_ReleaseCursorCapture()
@@ -639,21 +609,15 @@ void Workspace::_ReleaseActivePanelRenderResources()
   }
 }
 
-float Workspace::_ContextMenuScale() const
-{
-  return std::max(_contextMenuPanel.GetContentScale(), 1.0f);
-}
-
 void Workspace::_OpenContextMenu(std::vector<ui::ContextMenuItem> items)
 {
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
 
   // Cursor positions are framebuffer pixels; the overlay panel draws in content units.
-  const float scale = _ContextMenuScale();
   _contextMenu.Open(std::move(items),
-                    static_cast<float>(_cursorX) / scale,
-                    static_cast<float>(_cursorY) / scale,
+                    _contextMenuPanel.ToLocalX(_cursorX),
+                    _contextMenuPanel.ToLocalY(_cursorY),
                     _contextMenuPanel.GetContentWidth(),
                     _contextMenuPanel.GetContentHeight());
 }
@@ -665,8 +629,7 @@ void Workspace::_CloseContextMenu()
 
 void Workspace::_UpdateContextMenuHover(double cursorX, double cursorY)
 {
-  const float scale = _ContextMenuScale();
-  _contextMenu.OnCursorPos(static_cast<float>(cursorX) / scale, static_cast<float>(cursorY) / scale);
+  _contextMenu.OnCursorPos(_contextMenuPanel.ToLocalX(cursorX), _contextMenuPanel.ToLocalY(cursorY));
 }
 
 bool Workspace::_HandleContextMenuMouseButton(int button, int action)
@@ -700,10 +663,7 @@ bool Workspace::_HandleContextMenuMouseButton(int button, int action)
 bool Workspace::_OpenPanelContextMenu(ui::Panel& panel)
 {
   std::vector<ui::ContextMenuItem> items;
-  const float scale = std::max(panel.GetContentScale(), 1.0f);
-  const float localX = (static_cast<float>(_cursorX) - static_cast<float>(panel.GetX())) / scale;
-  const float localY = (static_cast<float>(_cursorY) - static_cast<float>(panel.GetY())) / scale;
-  if (!panel.BuildContextMenu(localX, localY, items) || items.empty()) {
+  if (!panel.BuildContextMenu(panel.ToLocalX(_cursorX), panel.ToLocalY(_cursorY), items) || items.empty()) {
     return false;
   }
 
@@ -799,51 +759,6 @@ const ui::View& Workspace::GetRootView() const
 pxr::UsdStageRefPtr Workspace::GetStage() const
 {
   return _stage;
-}
-
-std::array<ui::View*, 2> Workspace::SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio)
-{
-  ui::View* view = _FindView(cursorX, cursorY);
-  if (view == nullptr) {
-    return {nullptr, nullptr};
-  }
-
-  _ReleaseActivePanelRenderResources();
-  const std::array<ui::View*, 2> splitViews = view->Split(direction, ratio);
-  if (splitViews[0] == nullptr || splitViews[1] == nullptr) {
-    return {nullptr, nullptr};
-  }
-
-  _viewStructure.UpdateLayout(_bounds);
-  _RebuildActivePanels();
-  return splitViews;
-}
-
-bool Workspace::CollapseView(double cursorX, double cursorY)
-{
-  ui::View* view = _FindView(cursorX, cursorY);
-  if (view == nullptr) {
-    return false;
-  }
-
-  _ReleaseActivePanelRenderResources();
-  if (!view->CollapseToLeaf()) {
-    return false;
-  }
-  _viewStructure.UpdateLayout(_bounds);
-  _RebuildActivePanels();
-  return true;
-}
-
-bool Workspace::ResizeSplit(double cursorX, double cursorY, float ratio)
-{
-  ui::View* view = _FindView(cursorX, cursorY);
-  if (view == nullptr || !view->SetSplitRatio(ratio)) {
-    return false;
-  }
-
-  _viewStructure.UpdateLayout(_bounds);
-  return true;
 }
 
 bool Workspace::SwapViews(double firstCursorX, double firstCursorY, double secondCursorX, double secondCursorY)

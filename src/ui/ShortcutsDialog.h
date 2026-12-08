@@ -1,5 +1,7 @@
 #pragma once
 
+#include "geometry/Bounds.h"
+
 namespace wolfi::ui {
 
 class Panel;
@@ -28,6 +30,8 @@ class ShortcutsDialog {
   [[nodiscard]] float _MaxScroll() const;
   [[nodiscard]] bool _Contains(float cursorX, float cursorY) const;
   [[nodiscard]] bool _OverCloseButton(float cursorX, float cursorY) const;
+  [[nodiscard]] Bounds _Bounds() const;
+  [[nodiscard]] Bounds _CloseBounds() const;
 
   float _boundsWidth = 0.0f;
   float _boundsHeight = 0.0f;

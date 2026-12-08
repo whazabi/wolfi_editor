@@ -55,27 +55,24 @@ void ContextMenu::Draw(Panel& panel) const
     return;
   }
 
-  const float height = _Height();
-  panel.Draw(_x, _y, kWidth, height, kBackground);
+  const Bounds bounds = _Bounds();
+  panel.Draw(bounds, kBackground);
 
   for (std::size_t index = 0; index < _items.size(); ++index) {
     const ContextMenuItem& item = _items[index];
-    const float itemY = _y + kItemHeight * static_cast<float>(index);
+    const float itemY = bounds.y + kItemHeight * static_cast<float>(index);
     if (_hoveredItem == static_cast<int>(index) && item.enabled) {
-      panel.Draw(_x, itemY, kWidth, kItemHeight, kHover);
+      panel.Draw(bounds.x, itemY, bounds.width, kItemHeight, kHover);
     }
 
     panel.DrawText(item.label,
-                   _x + kTextPadding,
+                   bounds.x + kTextPadding,
                    itemY + (kItemHeight - kTextSize) * 0.5f,
                    kTextSize,
                    item.enabled ? kTextColor : kDisabledTextColor);
   }
 
-  panel.Draw(_x, _y, kWidth, kBorder, kBorderColor);
-  panel.Draw(_x, _y + height - kBorder, kWidth, kBorder, kBorderColor);
-  panel.Draw(_x, _y, kBorder, height, kBorderColor);
-  panel.Draw(_x + kWidth - kBorder, _y, kBorder, height, kBorderColor);
+  panel.DrawBorder(bounds, kBorder, kBorderColor);
 }
 
 void ContextMenu::OnCursorPos(float cursorX, float cursorY)
@@ -111,7 +108,7 @@ bool ContextMenu::OnMouseButton(int button, int action)
 
 bool ContextMenu::Contains(float cursorX, float cursorY) const
 {
-  return _open && cursorX >= _x && cursorX <= _x + kWidth && cursorY >= _y && cursorY <= _y + _Height();
+  return _open && _Bounds().Contains(cursorX, cursorY);
 }
 
 int ContextMenu::_ItemAt(float cursorX, float cursorY) const
@@ -126,6 +123,11 @@ int ContextMenu::_ItemAt(float cursorX, float cursorY) const
 float ContextMenu::_Height() const
 {
   return kItemHeight * static_cast<float>(_items.size());
+}
+
+Bounds ContextMenu::_Bounds() const
+{
+  return {_x, _y, kWidth, _Height()};
 }
 
 }  // namespace wolfi::ui

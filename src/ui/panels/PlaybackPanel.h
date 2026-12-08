@@ -1,6 +1,8 @@
 #pragma once
 
+#include "geometry/Bounds.h"
 #include "ui/Panel.h"
+#include "ui/elements/slider/Slider.h"
 
 #include <array>
 
@@ -29,31 +31,21 @@ class PlaybackPanel : public Panel {
  private:
   struct TransportButton {
     TransportAction action = TransportAction::PlayPause;
-    float x = 0.0f;
-    float y = 0.0f;
-    float width = 36.0f;
-    float height = 30.0f;
+    Bounds bounds{0.0f, 0.0f, 36.0f, 30.0f};
     bool hovered = false;
   };
 
   void _Layout();
-  void _DrawSlider();
+  // Copies the playback range and current frame into the slider.
+  void _SyncSlider();
   void _DrawTransportButton(const TransportButton& button);
   void _Execute(TransportAction action);
   [[nodiscard]] int _ButtonAt(float x, float y) const;
-  [[nodiscard]] bool _SliderContains(float x, float y) const;
-  void _SetFrameFromSlider(float x);
   [[nodiscard]] bool _PlaybackAvailable() const;
   [[nodiscard]] static std::string _FormatFrame(double frame);
 
   std::array<TransportButton, 5> _buttons;
-  float _sliderX = 16.0f;
-  float _sliderY = 48.0f;
-  float _sliderWidth = 120.0f;
-  float _sliderHeight = 20.0f;
-  float _lastLocalX = -1.0f;
-  float _lastLocalY = -1.0f;
-  bool _draggingSlider = false;
+  Slider _slider;
 };
 
 }  // namespace wolfi::ui

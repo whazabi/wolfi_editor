@@ -42,7 +42,8 @@ void SearchBar::Draw(Panel& panel, const PanelSearch& search) const
   panel.Draw(0.0f, _y, _width, kHeight, kStripBackground);
   panel.Draw(0.0f, _y + kHeight - kBorder, _width, kBorder, kStripBorder);
 
-  const float closeX = _CloseX();
+  const Bounds close = _CloseBounds();
+  const float closeX = close.x;
   const float fieldX = kPadding;
   const float fieldY = _y + kFieldInset;
   const float fieldHeight = kHeight - 2.0f * kFieldInset;
@@ -63,11 +64,9 @@ void SearchBar::Draw(Panel& panel, const PanelSearch& search) const
   const float fieldWidth = std::max(0.0f,
                                     closeX - kPadding - fieldX - (counter.empty() ? 0.0f : counterWidth + kPadding));
 
-  panel.Draw(fieldX, fieldY, fieldWidth, fieldHeight, kFieldBackground);
-  panel.Draw(fieldX, fieldY, fieldWidth, kBorder, kFieldBorder);
-  panel.Draw(fieldX, fieldY + fieldHeight - kBorder, fieldWidth, kBorder, kFieldBorder);
-  panel.Draw(fieldX, fieldY, kBorder, fieldHeight, kFieldBorder);
-  panel.Draw(fieldX + fieldWidth - kBorder, fieldY, kBorder, fieldHeight, kFieldBorder);
+  const Bounds field{fieldX, fieldY, fieldWidth, fieldHeight};
+  panel.Draw(field, kFieldBackground);
+  panel.DrawBorder(field, kBorder, kFieldBorder);
 
   const float textY = _y + (kHeight - kTextSize) * 0.5f;
   const float textX = fieldX + kPadding;
@@ -89,9 +88,8 @@ void SearchBar::Draw(Panel& panel, const PanelSearch& search) const
     panel.DrawText(counter, closeX - kPadding - counterWidth, textY, kTextSize, counterColor);
   }
 
-  const float closeY = _y + (kHeight - kCloseSize) * 0.5f;
   if (_closeHovered) {
-    panel.Draw(closeX, closeY, kCloseSize, kCloseSize, kCloseHover);
+    panel.Draw(close, kCloseHover);
   }
   panel.DrawText("x", closeX + (kCloseSize - kCharWidth) * 0.5f, textY, kTextSize, kTextColor);
 }
@@ -103,19 +101,17 @@ void SearchBar::OnCursorPos(float cursorX, float cursorY)
 
 bool SearchBar::Contains(float cursorX, float cursorY) const
 {
-  return cursorX >= 0.0f && cursorX <= _width && cursorY >= _y && cursorY <= _y + kHeight;
+  return Bounds{0.0f, _y, _width, kHeight}.Contains(cursorX, cursorY);
 }
 
 bool SearchBar::HitClose(float cursorX, float cursorY) const
 {
-  const float closeX = _CloseX();
-  const float closeY = _y + (kHeight - kCloseSize) * 0.5f;
-  return cursorX >= closeX && cursorX <= closeX + kCloseSize && cursorY >= closeY && cursorY <= closeY + kCloseSize;
+  return _CloseBounds().Contains(cursorX, cursorY);
 }
 
-float SearchBar::_CloseX() const
+Bounds SearchBar::_CloseBounds() const
 {
-  return std::max(0.0f, _width - kPadding - kCloseSize);
+  return {std::max(0.0f, _width - kPadding - kCloseSize), _y + (kHeight - kCloseSize) * 0.5f, kCloseSize, kCloseSize};
 }
 
 }  // namespace wolfi::ui::functions

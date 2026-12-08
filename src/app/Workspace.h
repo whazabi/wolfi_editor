@@ -10,7 +10,6 @@
 
 #include <pxr/usd/usd/stage.h>
 
-#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -53,9 +52,6 @@ class Workspace {
   bool Undo();
   bool Redo();
 
-  std::array<ui::View*, 2> SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio = 0.5f);
-  bool CollapseView(double cursorX, double cursorY);
-  bool ResizeSplit(double cursorX, double cursorY, float ratio);
   bool SwapViews(double firstCursorX, double firstCursorY, double secondCursorX, double secondCursorY);
 
  private:
@@ -76,7 +72,6 @@ class Workspace {
   void _RefreshActivePanels();
   void _RebuildActivePanels();
   void _ReleaseActivePanelRenderResources();
-  [[nodiscard]] float _ContextMenuScale() const;
   void _OpenContextMenu(std::vector<ui::ContextMenuItem> items);
   void _CloseContextMenu();
   void _UpdateContextMenuHover(double cursorX, double cursorY);

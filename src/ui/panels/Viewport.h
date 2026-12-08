@@ -1,9 +1,9 @@
 #pragma once
 
 #include "ui/Panel.h"
-#include "ui/button/Button.h"
-#include "ui/button/Checkbox.h"
-#include "ui/button/DropdownButton.h"
+#include "ui/elements/button/Button.h"
+#include "ui/elements/button/Checkbox.h"
+#include "ui/elements/button/DropdownButton.h"
 
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/range3d.h>
@@ -16,7 +16,6 @@
 #include <array>
 #include <chrono>
 #include <deque>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,8 +34,6 @@ class Viewport : public Panel {
  public:
   Viewport();
   ~Viewport() override;
-
-  std::function<void(bool)> onCursorCaptureChanged;
 
   [[nodiscard]] PanelType GetPanelType() const override
   {

@@ -5,6 +5,7 @@
 #include "scene/StageEditing.h"
 #include "scene/StageSelection.h"
 #include "ui/FileDialog.h"
+#include "ui/panels/UsdNodeGraphLayout.h"
 
 #include <GLFW/glfw3.h>
 
@@ -42,6 +43,7 @@ namespace {
 
 constexpr float kDefaultNodeWidth = 240.0f;
 constexpr float kDefaultNodeHeight = 92.0f;
+constexpr UsdNodeGraphSizes kNodeSizes{{kDefaultNodeWidth, kDefaultNodeHeight}, {64.0f, 48.0f}};
 constexpr render::Color kMaterialColor{0.25f, 0.22f, 0.34f, 1.0f};
 constexpr render::Color kShaderColor{0.20f, 0.29f, 0.33f, 1.0f};
 constexpr render::Color kNodeGraphColor{0.24f, 0.26f, 0.34f, 1.0f};
@@ -67,16 +69,6 @@ constexpr std::array<render::Color, 12> kLinkPalette{{
     {0.80f, 0.68f, 0.50f, 1.0f},  // tan
     {0.55f, 0.62f, 0.98f, 1.0f},  // periwinkle
 }};
-
-render::Color ToColor(const pxr::GfVec3f& color)
-{
-  return render::Color{
-      std::clamp(color[0], 0.0f, 1.0f),
-      std::clamp(color[1], 0.0f, 1.0f),
-      std::clamp(color[2], 0.0f, 1.0f),
-      1.0f,
-  };
-}
 
 std::string VecToString(const pxr::GfVec2f& value)
 {
@@ -326,16 +318,14 @@ void MaterialGraphPanel::Draw()
 void MaterialGraphPanel::OnCursorPos(double x, double y)
 {
   GraphPanel::OnCursorPos(x, y);
-  _lastHeaderX = ToLocalX(x);
-  _lastHeaderY = ToLocalY(y);
   _LayoutImportButton();
-  _importButton.OnCursorPos(_lastHeaderX, _lastHeaderY);
+  _importButton.OnCursorPos(GetCursorLocalX(), GetCursorLocalY());
 }
 
 bool MaterialGraphPanel::OnMouseButton(int button, int action, int mods)
 {
-  if (button == GLFW_MOUSE_BUTTON_LEFT && _LayoutImportButton() && _ImportButtonHasPointer()) {
-    _importButton.OnCursorPos(_lastHeaderX, _lastHeaderY);
+  if (button == GLFW_MOUSE_BUTTON_LEFT && _LayoutImportButton() && _importButton.Contains(GetCursorLocalX(), GetCursorLocalY())) {
+    _importButton.OnCursorPos(GetCursorLocalX(), GetCursorLocalY());
     _importButton.OnMouseButton(button, action);
     return true;
   }
@@ -345,19 +335,9 @@ bool MaterialGraphPanel::OnMouseButton(int button, int action, int mods)
 bool MaterialGraphPanel::_LayoutImportButton()
 {
   const float width = GetContentWidth();
-  _importButton.width = kImportButtonWidth;
-  _importButton.height = std::max(20.0f, _header.size - 6.0f);
-  _importButton.x = width - kImportButtonWidth - kHeaderMargin;
-  _importButton.y = 3.0f;
-  _importButtonVisible = _importButton.x >= kHeaderDropdownMaxRight + kHeaderMargin;
-  return _importButtonVisible;
-}
-
-bool MaterialGraphPanel::_ImportButtonHasPointer() const
-{
-  return _importButtonVisible && _lastHeaderX >= _importButton.x &&
-         _lastHeaderX <= _importButton.x + _importButton.width && _lastHeaderY >= _importButton.y &&
-         _lastHeaderY <= _importButton.y + _importButton.height;
+  const float x = width - kImportButtonWidth - kHeaderMargin;
+  _importButton.SetBounds({x, 3.0f, kImportButtonWidth, std::max(20.0f, _header.size - 6.0f)});
+  return x >= kHeaderDropdownMaxRight + kHeaderMargin;
 }
 
 void MaterialGraphPanel::_ImportMaterialX()
@@ -696,34 +676,9 @@ void MaterialGraphPanel::_ApplyUsdUiHints(render::graph::GraphNode& node, const 
     return;
   }
 
+  ApplyUsdNodeGraphLayout(node, prim, kNodeSizes);
+
   const pxr::UsdUINodeGraphNodeAPI nodeApi(prim);
-  pxr::GfVec2f authoredPosition;
-  if (nodeApi.GetPosAttr().Get(&authoredPosition)) {
-    node.position = render::graph::GraphPoint{
-        authoredPosition[0] * kDefaultNodeWidth,
-        authoredPosition[1] * kDefaultNodeHeight,
-    };
-    node.hasAuthoredPosition = true;
-  }
-
-  pxr::GfVec2f authoredSize;
-  if (nodeApi.GetSizeAttr().Get(&authoredSize)) {
-    node.size = render::graph::GraphSize{
-        std::max(64.0f, authoredSize[0] * kDefaultNodeWidth),
-        std::max(48.0f, authoredSize[1] * kDefaultNodeHeight),
-    };
-  }
-
-  pxr::GfVec3f authoredColor;
-  if (nodeApi.GetDisplayColorAttr().Get(&authoredColor)) {
-    node.color = ToColor(authoredColor);
-  }
-
-  int authoredStackingOrder = 0;
-  if (nodeApi.GetStackingOrderAttr().Get(&authoredStackingOrder)) {
-    node.stackingOrder = authoredStackingOrder;
-  }
-
   pxr::TfToken expansionState;
   if (nodeApi.GetExpansionStateAttr().Get(&expansionState)) {
     if (expansionState == pxr::UsdUITokens->minimized) {

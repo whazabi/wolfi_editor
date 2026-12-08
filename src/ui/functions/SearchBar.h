@@ -1,5 +1,7 @@
 #pragma once
 
+#include "geometry/Bounds.h"
+
 namespace wolfi::ui {
 class Panel;
 }  // namespace wolfi::ui
@@ -20,7 +22,7 @@ class SearchBar {
   [[nodiscard]] bool HitClose(float cursorX, float cursorY) const;
 
  private:
-  [[nodiscard]] float _CloseX() const;
+  [[nodiscard]] Bounds _CloseBounds() const;
 
   float _y = 0.0f;
   float _width = 0.0f;

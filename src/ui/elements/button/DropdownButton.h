@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ui/button/Button.h"
+#include "ui/elements/button/Button.h"
 
 #include <functional>
 #include <string>
@@ -13,17 +13,17 @@ class DropdownButton : public Button {
   std::vector<std::string> options;
   std::function<void(int)> onSelect;
 
-  void Draw(Panel& panel) const;
-  void OnCursorPos(float cursorX, float cursorY);
-  void OnMouseButton(int button, int action);
+  void Draw(Panel& panel) const override;
+  void OnCursorPos(float cursorX, float cursorY) override;
+  [[nodiscard]] bool Contains(float cursorX, float cursorY) const override;
   [[nodiscard]] bool IsOpen() const;
 
  private:
+  void _OnLeftPress() override;
   [[nodiscard]] int _OptionIndexAt(float cursorX, float cursorY) const;
-  [[nodiscard]] bool _ContainsButton(float cursorX, float cursorY) const;
+  [[nodiscard]] Bounds _PopupBounds() const;
 
   bool _open = false;
-  bool _buttonHovered = false;
   int _hoveredOption = -1;
 };
 

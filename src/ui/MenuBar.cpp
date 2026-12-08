@@ -93,9 +93,8 @@ bool MenuBar::IsOpen() const
 
 bool MenuBar::ContainsBar(double cursorX, double cursorY) const
 {
-  const float scale = _Scale();
-  const float localX = static_cast<float>(cursorX) / scale;
-  const float localY = static_cast<float>(cursorY) / scale;
+  const float localX = ToLocalX(cursorX);
+  const float localY = ToLocalY(cursorY);
   return localX >= 0.0f && localX <= GetContentWidth() && localY >= 0.0f && localY < kHeight;
 }
 
@@ -163,15 +162,15 @@ void MenuBar::Draw()
 
   for (size_t index = 0; index < _menus.size(); ++index) {
     const int menuIndex = static_cast<int>(index);
-    const float x = _headerX[index];
-    const float headerWidth = _headerWidth[index];
+    const Bounds& header = _headers[index];
+    const Bounds highlight{header.x, kHeaderInset, header.width, kHeight - kBarBorder - kHeaderInset * 2.0f};
     if (menuIndex == _openMenu) {
-      Panel::Draw(x, kHeaderInset, headerWidth, kHeight - kBarBorder - kHeaderInset * 2.0f, kHeaderOpen);
+      Panel::Draw(highlight, kHeaderOpen);
     }
     else if (menuIndex == _hoveredHeader) {
-      Panel::Draw(x, kHeaderInset, headerWidth, kHeight - kBarBorder - kHeaderInset * 2.0f, kHeaderHover);
+      Panel::Draw(highlight, kHeaderHover);
     }
-    DrawText(_menus[index].label, x + kHeaderPadding, (kHeight - kTextSize) * 0.5f, kTextSize, kTextColor);
+    DrawText(_menus[index].label, header.x + kHeaderPadding, (kHeight - kTextSize) * 0.5f, kTextSize, kTextColor);
   }
 
   if (!IsOpen()) {
@@ -179,39 +178,28 @@ void MenuBar::Draw()
   }
 
   const Menu& menu = _menus[static_cast<size_t>(_openMenu)];
-  const float popupX = _headerX[static_cast<size_t>(_openMenu)];
-  const float popupY = kHeight;
-  const float popupHeight = kItemHeight * static_cast<float>(std::max<size_t>(menu.items.size(), 1));
+  const Bounds popup = _PopupBounds();
 
-  Panel::Draw(popupX, popupY, kPopupWidth, popupHeight, kPopupBackground);
+  Panel::Draw(popup, kPopupBackground);
   for (size_t index = 0; index < menu.items.size(); ++index) {
-    const float itemY = popupY + kItemHeight * static_cast<float>(index);
+    const float itemY = popup.y + kItemHeight * static_cast<float>(index);
     if (_hoveredItem == static_cast<int>(index)) {
-      Panel::Draw(popupX, itemY, kPopupWidth, kItemHeight, kPopupHover);
+      Panel::Draw(popup.x, itemY, popup.width, kItemHeight, kPopupHover);
     }
     DrawText(menu.items[index].label,
-             popupX + kItemTextPadding,
+             popup.x + kItemTextPadding,
              itemY + (kItemHeight - kTextSize) * 0.5f,
              kTextSize,
              kTextColor);
   }
 
-  Panel::Draw(popupX, popupY, kPopupWidth, kBorder, kPopupBorder);
-  Panel::Draw(popupX, popupY + popupHeight - kBorder, kPopupWidth, kBorder, kPopupBorder);
-  Panel::Draw(popupX, popupY, kBorder, popupHeight, kPopupBorder);
-  Panel::Draw(popupX + kPopupWidth - kBorder, popupY, kBorder, popupHeight, kPopupBorder);
-}
-
-float MenuBar::_Scale() const
-{
-  return std::max(GetContentScale(), 1.0f);
+  DrawBorder(popup, kBorder, kPopupBorder);
 }
 
 void MenuBar::_SetCursor(double cursorX, double cursorY)
 {
-  const float scale = _Scale();
-  _localX = (static_cast<float>(cursorX) - static_cast<float>(_bounds.offset.x)) / scale;
-  _localY = (static_cast<float>(cursorY) - static_cast<float>(_bounds.offset.y)) / scale;
+  _localX = ToLocalX(cursorX);
+  _localY = ToLocalY(cursorY);
 }
 
 void MenuBar::_UpdateHover()
@@ -227,24 +215,22 @@ void MenuBar::_UpdateHover()
 
 void MenuBar::_LayoutHeaders()
 {
-  _headerX.resize(_menus.size());
-  _headerWidth.resize(_menus.size());
+  _headers.resize(_menus.size());
   float x = kHeaderStartX;
   for (size_t index = 0; index < _menus.size(); ++index) {
     const float textWidth = kApproxCharWidth * static_cast<float>(_menus[index].label.size());
-    _headerX[index] = x;
-    _headerWidth[index] = textWidth + kHeaderPadding * 2.0f;
-    x += _headerWidth[index];
+    _headers[index] = Bounds{x, 0.0f, textWidth + kHeaderPadding * 2.0f, kHeight};
+    x += _headers[index].width;
   }
 }
 
 int MenuBar::_HeaderAt(float localX, float localY) const
 {
-  if (localY < 0.0f || localY >= kHeight) {
-    return -1;
-  }
-  for (size_t index = 0; index < _menus.size() && index < _headerX.size(); ++index) {
-    if (localX >= _headerX[index] && localX < _headerX[index] + _headerWidth[index]) {
+  // Right and bottom edges are exclusive so a click on the boundary between adjacent headers hits only one.
+  for (size_t index = 0; index < _menus.size() && index < _headers.size(); ++index) {
+    const Bounds& header = _headers[index];
+    if (localX >= header.x && localX < header.x + header.width && localY >= header.y &&
+        localY < header.y + header.height) {
       return static_cast<int>(index);
     }
   }
@@ -261,18 +247,22 @@ int MenuBar::_ItemAt(float localX, float localY) const
     return -1;
   }
   return std::clamp(
-      static_cast<int>((localY - kHeight) / kItemHeight), 0, static_cast<int>(menu.items.size()) - 1);
+      static_cast<int>((localY - _PopupBounds().y) / kItemHeight), 0, static_cast<int>(menu.items.size()) - 1);
 }
 
 bool MenuBar::_PopupContains(float localX, float localY) const
 {
-  if (!IsOpen() || static_cast<size_t>(_openMenu) >= _headerX.size()) {
+  if (!IsOpen() || static_cast<size_t>(_openMenu) >= _headers.size()) {
     return false;
   }
+  return _PopupBounds().Contains(localX, localY);
+}
+
+Bounds MenuBar::_PopupBounds() const
+{
   const Menu& menu = _menus[static_cast<size_t>(_openMenu)];
-  const float popupX = _headerX[static_cast<size_t>(_openMenu)];
-  const float popupHeight = kItemHeight * static_cast<float>(std::max<size_t>(menu.items.size(), 1));
-  return localX >= popupX && localX <= popupX + kPopupWidth && localY >= kHeight && localY <= kHeight + popupHeight;
+  const float height = kItemHeight * static_cast<float>(std::max<size_t>(menu.items.size(), 1));
+  return {_headers[static_cast<size_t>(_openMenu)].x, kHeight, kPopupWidth, height};
 }
 
 }  // namespace wolfi::ui

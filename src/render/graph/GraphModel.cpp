@@ -16,14 +16,14 @@ std::optional<size_t> GraphNode::FindPortIndex(const std::string& portId) const
   return std::nullopt;
 }
 
-GraphRect GetExpansionToggleRect(const GraphNode& node)
+Bounds GetExpansionToggleRect(const GraphNode& node)
 {
   constexpr float kToggleSize = 20.0f;
   const float headerHeight = std::min(node.size.height, kNodeHeaderHeight);
-  return GraphRect{node.position.x + node.size.width - kToggleSize - 5.0f,
-                   node.position.y + (headerHeight - kToggleSize) * 0.5f,
-                   kToggleSize,
-                   kToggleSize};
+  return Bounds{node.position.x + node.size.width - kToggleSize - 5.0f,
+                node.position.y + (headerHeight - kToggleSize) * 0.5f,
+                kToggleSize,
+                kToggleSize};
 }
 
 GraphNodeExpansion NextExpansion(GraphNodeExpansion expansion)
@@ -64,14 +64,14 @@ void ApplyNodeExpansion(GraphModel& model)
   }
 }
 
-std::optional<GraphRect> GetPortRowRect(const GraphNode& node, size_t portIndex)
+std::optional<Bounds> GetPortRowRect(const GraphNode& node, size_t portIndex)
 {
   const float headerHeight = std::min(node.size.height, kNodeHeaderHeight);
   const float rowY = node.position.y + headerHeight + kPortRowTopInset + static_cast<float>(portIndex) * kPortRowHeight;
   if (portIndex >= node.ports.size() || rowY + kPortRowHeight > node.position.y + node.size.height) {
     return std::nullopt;
   }
-  return GraphRect{node.position.x, rowY, node.size.width, kPortRowHeight};
+  return Bounds{node.position.x, rowY, node.size.width, kPortRowHeight};
 }
 
 GraphPoint GetPortAnchor(const GraphNode& node, size_t portIndex, GraphPortSide side)
@@ -105,7 +105,7 @@ const GraphNode* GraphModel::FindNode(const std::string& id) const
   return it != nodes.end() ? &(*it) : nullptr;
 }
 
-std::optional<GraphRect> GraphModel::GetBounds() const
+std::optional<Bounds> GraphModel::GetBounds() const
 {
   if (nodes.empty()) {
     return std::nullopt;
@@ -123,7 +123,7 @@ std::optional<GraphRect> GraphModel::GetBounds() const
     maxY = std::max(maxY, node.position.y + node.size.height);
   }
 
-  return GraphRect{minX, minY, maxX - minX, maxY - minY};
+  return Bounds{minX, minY, maxX - minX, maxY - minY};
 }
 
 }  // namespace wolfi::render::graph

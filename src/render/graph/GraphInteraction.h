@@ -8,7 +8,7 @@
 namespace wolfi::render::graph {
 
 struct GraphViewport {
-  GraphRect contentRect;
+  Bounds contentRect;
   float panX = 40.0f;
   float panY = 40.0f;
   float zoom = 1.0f;
@@ -16,7 +16,7 @@ struct GraphViewport {
 
 class GraphInteraction {
  public:
-  void SetContentRect(const GraphRect& rect);
+  void SetContentRect(const Bounds& rect);
   [[nodiscard]] const GraphViewport& GetViewport() const;
 
   [[nodiscard]] GraphPoint LocalToGraph(const GraphPoint& point) const;
@@ -24,7 +24,7 @@ class GraphInteraction {
 
   void Pan(float deltaX, float deltaY);
   void ZoomAt(float factor, const GraphPoint& localPoint);
-  void FrameRect(const GraphRect& rect, float padding);
+  void FrameRect(const Bounds& rect, float padding);
   void FrameModel(const GraphModel& model, float padding);
 
   [[nodiscard]] std::optional<std::string> HitTestNode(const GraphModel& model, const GraphPoint& localPoint) const;

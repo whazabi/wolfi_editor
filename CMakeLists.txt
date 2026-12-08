@@ -133,12 +133,15 @@ add_executable(wolfi-editor
     src/main.cpp
     src/app/EditorApplication.cpp
     src/app/Workspace.cpp
+    src/app/WorkspaceLayouts.cpp
     src/app/EditorApplication.h
     src/app/PluginPathResolver.cpp
     src/app/PluginPathResolver.h
     src/app/RuntimePaths.cpp
     src/app/RuntimePaths.h
     src/app/Workspace.h
+    src/app/WorkspaceLayouts.h
+    src/geometry/Bounds.h
     src/render/DrawCommands.h
     src/render/ImageLoader.cpp
     src/render/ImageLoader.h
@@ -171,7 +174,11 @@ add_executable(wolfi-editor
     src/scene/StageReferencing.h
     src/ui/View.cpp
     src/ui/View.h
+    src/ui/ViewLayout.cpp
+    src/ui/ViewLayout.h
     src/ui/Panel.cpp
+    src/ui/PanelFactory.h
+    src/ui/PanelFactory.cpp
     src/ui/Panel.h
     src/ui/MenuBar.cpp
     src/ui/MenuBar.h
@@ -196,14 +203,20 @@ add_executable(wolfi-editor
     src/ui/panels/StageGraphPanel.cpp
     src/ui/panels/MaterialGraphPanel.h
     src/ui/panels/MaterialGraphPanel.cpp
+    src/ui/panels/UsdNodeGraphLayout.h
+    src/ui/panels/UsdNodeGraphLayout.cpp
     src/ui/panels/PlaybackPanel.h
     src/ui/panels/PlaybackPanel.cpp
-    src/ui/button/Button.h
-    src/ui/button/Button.cpp
-    src/ui/button/DropdownButton.h
-    src/ui/button/DropdownButton.cpp
-    src/ui/button/Checkbox.h
-    src/ui/button/Checkbox.cpp
+    src/ui/elements/button/Button.h
+    src/ui/elements/button/Button.cpp
+    src/ui/elements/BaseElement.h
+    src/ui/elements/BaseElement.cpp
+    src/ui/elements/button/DropdownButton.h
+    src/ui/elements/button/DropdownButton.cpp
+    src/ui/elements/button/Checkbox.h
+    src/ui/elements/button/Checkbox.cpp
+    src/ui/elements/slider/Slider.h
+    src/ui/elements/slider/Slider.cpp
     src/ui/functions/Search.h
     src/ui/functions/Search.cpp
     src/ui/functions/Clipboard.h
