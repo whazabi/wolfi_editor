@@ -1,0 +1,6 @@
+// Windows resources for the editor executable.
+//
+// Explorer, the taskbar and Alt-Tab use the first icon resource. GLFW also
+// loads the resource named GLFW_ICON as the default window icon, so the
+// title bar gets the same icon without any code.
+GLFW_ICON ICON "../assets/icons/app_icon.ico"

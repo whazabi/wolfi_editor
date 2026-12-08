@@ -5,6 +5,7 @@ RequestExecutionLevel user
 SilentInstall silent
 SetCompressor /SOLID lzma
 CRCCheck force
+Icon "@PROJECT_SOURCE_DIR@/assets/icons/app_icon.ico"
 
 VIProductVersion "@WOLFI_WINDOWS_VERSION@"
 VIAddVersionKey "ProductName" "@CPACK_PACKAGE_NAME@"

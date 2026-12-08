@@ -333,6 +333,8 @@ if(NOT WOLFI_PORTABLE)
 endif()
 
 if(WIN32)
+    # Application icon for Explorer, the taskbar and the window title bar.
+    target_sources(wolfikano PRIVATE src/app.rc)
     target_compile_definitions(wolfikano PRIVATE
         VK_USE_PLATFORM_WIN32_KHR
         WIN32_LEAN_AND_MEAN
