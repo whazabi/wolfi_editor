@@ -70,7 +70,7 @@ if(key STREQUAL "macosx-arm64")
 	)
 endif()
 if(key STREQUAL "linux-x64")
-	# wolfi-editor deploy overlay: the default linux-x86_64 asset needs glibc 2.34;
+	# wolfikano deploy overlay: the default linux-x86_64 asset needs glibc 2.34;
 	# slang also publishes a glibc 2.28 build (no separate debug-info archive),
 	# matching the manylinux_2_28 floor of the deploy build.
 	vcpkg_download_distfile(

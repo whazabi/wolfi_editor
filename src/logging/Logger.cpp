@@ -1,4 +1,5 @@
 #include "logging/Logger.h"
+#include "app/BuildInfo.h"
 
 #include <cstdlib>
 #include <deque>
@@ -92,7 +93,7 @@ std::uint64_t Logger::CopyEntriesSince(std::uint64_t firstSequence, std::vector<
 
 std::filesystem::path Logger::LogFilePath()
 {
-  return std::filesystem::current_path() / "/tmp/wolfikano.log";
+  return std::filesystem::current_path() / "/tmp" / (std::string(app::kEditorName) + ".log");
 }
 
 }  // namespace wolfi::logging

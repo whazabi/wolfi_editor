@@ -1,20 +1,14 @@
 #include "Workspace.h"
 #include "app/RuntimePaths.h"
+#include "app/WorkspaceLayouts.h"
 #include "logging/Logger.h"
 #include "scene/PlaybackState.h"
 #include "scene/StageEditing.h"
 #include "scene/StageLoader.h"
 #include "scene/StageSelection.h"
 #include "ui/FileDialog.h"
-#include "ui/functions/Keys.h"
-#include "ui/panels/PlaybackPanel.h"
-#include "ui/panels/PropertiesPanel.h"
-#include "ui/panels/Viewport.h"
-
-#include <pxr/usd/usdUtils/stageCache.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -36,31 +30,8 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _playbackState->SetStage(_stage);
   _clipboard->SetStage(_stage);
   _BindMenuCommands();
-  _viewStructure = ui::View();
+  _viewStructure = ui::BuildViewTree(MakeSceneLayout());
   // Update size of workspace and the layout of the view. Needs to be done everytime the window is resized.
-  _UpdateLayout(width, height);
-  _RebuildActivePanels();
-
-  // Construct initial workspace
-  // TODO: move in own function/structure in the future
-  const double centerX = static_cast<double>(_bounds.offset.x) + static_cast<double>(_bounds.extent.width) * 0.5;
-  const double centerY = static_cast<double>(_bounds.offset.y) + static_cast<double>(_bounds.extent.height) * 0.5;
-  std::array<ui::View*, 2> splitViews = SplitView(centerX, centerY, ui::SplitDirection::Horizontal, 0.8f);
-  if (splitViews[0] != nullptr) {
-    splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
-  }
-  if (splitViews[1] != nullptr) {
-    splitViews[1]->SetPanel(std::make_unique<ui::PlaybackPanel>());
-  }
-
-  splitViews = SplitView(centerX, centerY, ui::SplitDirection::Vertical, 0.7f);
-  if (splitViews[0] != nullptr) {
-    splitViews[0]->SetPanel(std::make_unique<ui::Viewport>());
-  }
-  if (splitViews[1] != nullptr) {
-    splitViews[1]->SetPanel(std::make_unique<ui::PropertiesPanel>());
-  }
-
   _UpdateLayout(width, height);
   _RebuildActivePanels();
 
@@ -69,7 +40,8 @@ void Workspace::Init(GLFWwindow* window, uint32_t width, uint32_t height)
   _lastFrameTime = glfwGetTime();
 
   _vulkanDevice.Initialize(
-      _window, ShaderDirectory(), AssetDirectory() / "fonts", width, height);
+      _window, ShaderDirectory(), AssetDirectory() / "fonts" / "SourceSans3-Regular.ttf", width, height);
+  _dialogPanel.EnsureRenderResources(_vulkanDevice);
 }
 
 void Workspace::Resize(uint32_t width, uint32_t height)
@@ -114,10 +86,6 @@ void Workspace::Render()
   if (_contextMenu.IsOpen()) {
     _contextMenuPanel.EnsureRenderResources(_vulkanDevice);
   }
-  if (_shortcutsDialog.IsOpen()) {
-    _dialogPanel.EnsureRenderResources(_vulkanDevice);
-  }
-
   // Render off-screen content (e.g. Hydra) before acquiring the swapchain image,
   // to avoid conflicts with Storm's internal Vulkan submissions.
   for (ui::Panel* panel : _activePanels) {
@@ -138,6 +106,10 @@ void Workspace::Render()
 
     panel->ResetCommands();
     panel->Draw();
+  }
+  if (_helpDialog.IsOpen()) {
+    _dialogPanel.ResetCommands();
+    _helpDialog.Draw(_dialogPanel);
   }
 
   _vulkanDevice.BeginRendering();
@@ -162,9 +134,7 @@ void Workspace::Render()
     _contextMenu.Draw(_contextMenuPanel);
     _RenderOverlayPanel(_contextMenuPanel);
   }
-  if (_shortcutsDialog.IsOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
-    _dialogPanel.ResetCommands();
-    _shortcutsDialog.Draw(_dialogPanel);
+  if (_helpDialog.IsOpen() && _dialogPanel.GetCommandBuffer() != VK_NULL_HANDLE) {
     _RenderOverlayPanel(_dialogPanel);
   }
   _vulkanDevice.EndRendering();
@@ -176,7 +146,7 @@ void Workspace::ReleaseRenderResources()
   _ReleaseCursorCapture();
   _CloseContextMenu();
   _contextMenuPanel.ReleaseRenderResources(_vulkanDevice);
-  _shortcutsDialog.Close();
+  _helpDialog.Close();
   _dialogPanel.ReleaseRenderResources(_vulkanDevice);
   _menuBar.Close();
   _menuBar.ReleaseRenderResources(_vulkanDevice);
@@ -198,10 +168,9 @@ void Workspace::OnCursorPos(double x, double y)
   _cursorX = x;
   _cursorY = y;
 
-  // The modal shortcuts dialog blocks all input to the rest of the window while it is open.
-  if (_shortcutsDialog.IsOpen()) {
-    const float scale = std::max(_dialogPanel.GetContentScale(), 1.0f);
-    _shortcutsDialog.OnCursorPos(static_cast<float>(x) / scale, static_cast<float>(y) / scale);
+  // A Help dialog blocks input to the rest of the window while open.
+  if (_helpDialog.IsOpen()) {
+    _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(x), _dialogPanel.ToLocalY(y));
     return;
   }
 
@@ -272,7 +241,7 @@ void Workspace::OnCursorPos(double x, double y)
 
 void Workspace::OnMouseButton(int button, int action, int mods)
 {
-  if (_shortcutsDialog.OnMouseButton(button, action)) {
+  if (_helpDialog.OnMouseButton(button, action)) {
     return;
   }
 
@@ -327,8 +296,8 @@ void Workspace::OnMouseButton(int button, int action, int mods)
 
 void Workspace::OnScroll(double yoffset)
 {
-  if (_shortcutsDialog.IsOpen()) {
-    _shortcutsDialog.OnScroll(yoffset);
+  if (_helpDialog.IsOpen()) {
+    _helpDialog.OnScroll(yoffset);
     return;
   }
 
@@ -339,9 +308,9 @@ void Workspace::OnScroll(double yoffset)
 
 void Workspace::OnKey(int key, int action, int mods)
 {
-  if (_shortcutsDialog.IsOpen()) {
+  if (_helpDialog.IsOpen()) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-      _shortcutsDialog.Close();
+      _helpDialog.Close();
     }
     return;
   }
@@ -373,6 +342,27 @@ void Workspace::OnKey(int key, int action, int mods)
     return;
   }
 
+  // Ctrl+C copies the selected prims, Ctrl+V pastes them.
+  if (action == GLFW_PRESS && !textInputActive && (mods & GLFW_MOD_CONTROL) != 0 && (mods & GLFW_MOD_SHIFT) == 0) {
+    if (IsLayoutKey(key, 'c', GLFW_KEY_C) && _CopySelectedPrims()) {
+      return;
+    }
+    if (IsLayoutKey(key, 'v', GLFW_KEY_V) && _PastePrims()) {
+      return;
+    }
+  }
+
+  // Ctrl+S saves the stage, Ctrl+Shift+S saves it under a new name.
+  if (action == GLFW_PRESS && !textInputActive && (mods & GLFW_MOD_CONTROL) != 0 && IsLayoutKey(key, 's', GLFW_KEY_S)) {
+    if ((mods & GLFW_MOD_SHIFT) != 0) {
+      _SaveStageAsFromDialog();
+    }
+    else {
+      _SaveStage();
+    }
+    return;
+  }
+
   // Delete removes the selected prims, unless a panel's search field is consuming text input.
   if (key == GLFW_KEY_DELETE && action == GLFW_PRESS && !textInputActive && _DeleteSelectedPrims()) {
     return;
@@ -385,7 +375,7 @@ void Workspace::OnKey(int key, int action, int mods)
 
 void Workspace::OnChar(unsigned int codepoint)
 {
-  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _shortcutsDialog.IsOpen()) {
+  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _helpDialog.IsOpen()) {
     return;
   }
 
@@ -398,27 +388,32 @@ void Workspace::_BindMenuCommands()
 {
   _menuBar.Bind(ui::MenuCommand::Open, [this] { _OpenStageFromDialog(); });
   _menuBar.Bind(ui::MenuCommand::Import, [this] { _ImportStageFromDialog(); });
+  _menuBar.Bind(ui::MenuCommand::Save, [this] { _SaveStage(); });
+  _menuBar.Bind(ui::MenuCommand::SaveAs, [this] { _SaveStageAsFromDialog(); });
+  _menuBar.Bind(ui::MenuCommand::Exit, [this] { _Exit(); });
   _menuBar.Bind(ui::MenuCommand::Undo, [this] { Undo(); });
   _menuBar.Bind(ui::MenuCommand::Redo, [this] { Redo(); });
-  _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenShortcutsDialog(); });
+  _menuBar.Bind(ui::MenuCommand::Copy, [this] { _CopySelectedPrims(); });
+  _menuBar.Bind(ui::MenuCommand::Paste, [this] { _PastePrims(); });
+  _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenHelpDialog(ui::HelpDialog::Page::Shortcuts); });
+  _menuBar.Bind(ui::MenuCommand::About, [this] { _OpenHelpDialog(ui::HelpDialog::Page::About); });
 }
 
-void Workspace::_OpenShortcutsDialog()
+void Workspace::_OpenHelpDialog(ui::HelpDialog::Page page)
 {
   _CloseContextMenu();
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
-  _shortcutsDialog.Open(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
-  const float scale = std::max(_dialogPanel.GetContentScale(), 1.0f);
-  _shortcutsDialog.OnCursorPos(static_cast<float>(_cursorX) / scale, static_cast<float>(_cursorY) / scale);
+  _helpDialog.Open(page, _dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  _helpDialog.OnCursorPos(_dialogPanel.ToLocalX(_cursorX), _dialogPanel.ToLocalY(_cursorY));
 }
 
 std::string Workspace::_PickUsdFile(std::string_view action) const
 {
   std::string path = ui::OpenUsdFileDialog();
   if (!path.empty() && !ui::IsSupportedUsdFile(path)) {
-    logging::Logger::Warning(std::string(action) + ": unsupported file type (only .usd, .usda and .usdc are supported): " +
-                         path);
+    logging::Logger::Warning(std::string(action) +
+                             ": unsupported file type (only .usd, .usda and .usdc are supported): " + path);
     return {};
   }
   return path;
@@ -447,7 +442,77 @@ void Workspace::_OpenStageFromDialog()
   }
 
   logging::Logger::Log("Open: loaded " + path);
+  _savePath.clear();
   SetStage(std::move(stage));
+}
+
+void Workspace::_SaveStage()
+{
+  if (_savePath.empty()) {
+    _SaveStageAsFromDialog();
+    return;
+  }
+  _WriteStage(_savePath);
+}
+
+void Workspace::_SaveStageAsFromDialog()
+{
+  if (_stage == nullptr) {
+    return;
+  }
+
+  std::string path = ui::SaveUsdFileDialog();
+  if (path.empty()) {
+    return;
+  }
+  if (std::filesystem::path(path).extension().empty()) {
+    path += ".usda";
+  }
+  if (!ui::IsSupportedUsdFile(path)) {
+    logging::Logger::Warning("Save: unsupported file type (only .usd, .usda and .usdc are supported): " + path);
+    return;
+  }
+
+  // The stage references the files it was opened or imported from; overwriting one of them with the
+  // stage itself would make it reference itself.
+  std::error_code error;
+  const std::filesystem::path target = std::filesystem::weakly_canonical(path, error);
+  if (!error) {
+    for (const pxr::SdfLayerHandle& layer : _stage->GetUsedLayers()) {
+      const std::string& realPath = layer->GetRealPath();
+      if (realPath.empty()) {
+        continue;
+      }
+      std::error_code layerError;
+      const std::filesystem::path layerPath = std::filesystem::weakly_canonical(realPath, layerError);
+      if (!layerError && layerPath == target) {
+        logging::Logger::Error("Save: cannot overwrite " + path +
+                               ": the stage references this file, so saving over it would create a reference cycle");
+        return;
+      }
+    }
+  }
+
+  if (_WriteStage(path)) {
+    _savePath = std::move(path);
+  }
+}
+
+bool Workspace::_WriteStage(const std::string& path)
+{
+  if (_stage == nullptr || !_stage->GetRootLayer()->Export(path)) {
+    logging::Logger::Error("Save: failed to write " + path);
+    return false;
+  }
+  logging::Logger::Log("Save: wrote " + path);
+  return true;
+}
+
+void Workspace::_Exit()
+{
+  if (_window != nullptr) {
+    glfwSetWindowShouldClose(_window, GLFW_TRUE);
+  }
 }
 
 void Workspace::_ImportStageFromDialog()
@@ -484,6 +549,45 @@ bool Workspace::_DeleteSelectedPrims()
   return true;
 }
 
+bool Workspace::_CopySelectedPrims()
+{
+  if (_stage == nullptr) {
+    return false;
+  }
+  const pxr::SdfPathVector selected = scene::GetStageSelectedPrimPaths(_stage);
+  if (selected.empty()) {
+    return false;
+  }
+
+  scene::CopiedPrims copied = scene::CopyStagePrims(_stage, selected);
+  if (copied.IsEmpty()) {
+    logging::Logger::Warning("Copy: nothing could be copied");
+    return true;
+  }
+  logging::Logger::Log("Copy: copied " + std::to_string(copied.paths.size()) + " prim(s)");
+  _copiedPrims = std::move(copied);
+  return true;
+}
+
+bool Workspace::_PastePrims()
+{
+  if (_stage == nullptr || _copiedPrims.IsEmpty()) {
+    return false;
+  }
+
+  pxr::SdfPathVector pasted;
+  const bool changed = _RecordStageEdit("Paste", [&] {
+    pasted = scene::PasteStagePrims(_stage, _copiedPrims);
+    return !pasted.empty();
+  });
+  if (!changed) {
+    logging::Logger::Error("Paste: failed to paste the copied prims");
+    return true;
+  }
+  scene::SetStageSelectedPrimPaths(_stage, pasted);
+  return true;
+}
+
 void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
 {
   const VkRect2D windowBounds{{0, 0}, {width, height}};
@@ -498,8 +602,8 @@ void Workspace::_UpdateLayout(uint32_t width, uint32_t height)
   // The context menu draws at window-space cursor positions, so it keeps the full window.
   _contextMenuPanel.SetBounds(windowBounds);
   _dialogPanel.SetBounds(windowBounds);
-  if (_shortcutsDialog.IsOpen()) {
-    _shortcutsDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
+  if (_helpDialog.IsOpen()) {
+    _helpDialog.SetBounds(_dialogPanel.GetContentWidth(), _dialogPanel.GetContentHeight());
   }
 }
 
@@ -530,24 +634,22 @@ void Workspace::_ConfigurePanel(ui::Panel& panel)
   panel.SetPlaybackState(_playbackState);
   panel.SetClipboard(_clipboard);
 
-  if (auto* viewport = dynamic_cast<ui::Viewport*>(&panel); viewport != nullptr) {
-    viewport->onCursorCaptureChanged = [this, viewport](bool captured) {
-      if (_window == nullptr) {
-        return;
-      }
+  panel.SetCursorCaptureCallback([this, capturing = &panel](bool captured) {
+    if (_window == nullptr) {
+      return;
+    }
 
-      if (captured) {
-        _capturedPanel = viewport;
-        _focusedPanel = viewport;
-        glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        glfwSetCursor(_window, nullptr);
-      }
-      else if (_capturedPanel == viewport) {
-        _capturedPanel = nullptr;
-        glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-      }
-    };
-  }
+    if (captured) {
+      _capturedPanel = capturing;
+      _focusedPanel = capturing;
+      glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+      glfwSetCursor(_window, nullptr);
+    }
+    else if (_capturedPanel == capturing) {
+      _capturedPanel = nullptr;
+      glfwSetInputMode(_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    }
+  });
 }
 
 void Workspace::_ReleaseCursorCapture()
@@ -632,21 +734,15 @@ void Workspace::_ReleaseActivePanelRenderResources()
   }
 }
 
-float Workspace::_ContextMenuScale() const
-{
-  return std::max(_contextMenuPanel.GetContentScale(), 1.0f);
-}
-
 void Workspace::_OpenContextMenu(std::vector<ui::ContextMenuItem> items)
 {
   _pointerPanel = nullptr;
   _draggingSplit = nullptr;
 
   // Cursor positions are framebuffer pixels; the overlay panel draws in content units.
-  const float scale = _ContextMenuScale();
   _contextMenu.Open(std::move(items),
-                    static_cast<float>(_cursorX) / scale,
-                    static_cast<float>(_cursorY) / scale,
+                    _contextMenuPanel.ToLocalX(_cursorX),
+                    _contextMenuPanel.ToLocalY(_cursorY),
                     _contextMenuPanel.GetContentWidth(),
                     _contextMenuPanel.GetContentHeight());
 }
@@ -658,8 +754,7 @@ void Workspace::_CloseContextMenu()
 
 void Workspace::_UpdateContextMenuHover(double cursorX, double cursorY)
 {
-  const float scale = _ContextMenuScale();
-  _contextMenu.OnCursorPos(static_cast<float>(cursorX) / scale, static_cast<float>(cursorY) / scale);
+  _contextMenu.OnCursorPos(_contextMenuPanel.ToLocalX(cursorX), _contextMenuPanel.ToLocalY(cursorY));
 }
 
 bool Workspace::_HandleContextMenuMouseButton(int button, int action)
@@ -693,10 +788,7 @@ bool Workspace::_HandleContextMenuMouseButton(int button, int action)
 bool Workspace::_OpenPanelContextMenu(ui::Panel& panel)
 {
   std::vector<ui::ContextMenuItem> items;
-  const float scale = std::max(panel.GetContentScale(), 1.0f);
-  const float localX = (static_cast<float>(_cursorX) - static_cast<float>(panel.GetX())) / scale;
-  const float localY = (static_cast<float>(_cursorY) - static_cast<float>(panel.GetY())) / scale;
-  if (!panel.BuildContextMenu(localX, localY, items) || items.empty()) {
+  if (!panel.BuildContextMenu(panel.ToLocalX(_cursorX), panel.ToLocalY(_cursorY), items) || items.empty()) {
     return false;
   }
 
@@ -805,51 +897,6 @@ const ui::View& Workspace::GetRootView() const
 pxr::UsdStageRefPtr Workspace::GetStage() const
 {
   return _stage;
-}
-
-std::array<ui::View*, 2> Workspace::SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio)
-{
-  ui::View* view = _FindView(cursorX, cursorY);
-  if (view == nullptr) {
-    return {nullptr, nullptr};
-  }
-
-  _ReleaseActivePanelRenderResources();
-  const std::array<ui::View*, 2> splitViews = view->Split(direction, ratio);
-  if (splitViews[0] == nullptr || splitViews[1] == nullptr) {
-    return {nullptr, nullptr};
-  }
-
-  _viewStructure.UpdateLayout(_bounds);
-  _RebuildActivePanels();
-  return splitViews;
-}
-
-bool Workspace::CollapseView(double cursorX, double cursorY)
-{
-  ui::View* view = _FindView(cursorX, cursorY);
-  if (view == nullptr) {
-    return false;
-  }
-
-  _ReleaseActivePanelRenderResources();
-  if (!view->CollapseToLeaf()) {
-    return false;
-  }
-  _viewStructure.UpdateLayout(_bounds);
-  _RebuildActivePanels();
-  return true;
-}
-
-bool Workspace::ResizeSplit(double cursorX, double cursorY, float ratio)
-{
-  ui::View* view = _FindView(cursorX, cursorY);
-  if (view == nullptr || !view->SetSplitRatio(ratio)) {
-    return false;
-  }
-
-  _viewStructure.UpdateLayout(_bounds);
-  return true;
 }
 
 bool Workspace::SwapViews(double firstCursorX, double firstCursorY, double secondCursorX, double secondCursorY)

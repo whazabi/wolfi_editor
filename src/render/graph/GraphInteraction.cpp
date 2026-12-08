@@ -10,14 +10,9 @@ constexpr float kMaxZoom = 3.50f;
 // Half width of the clickable area around a port marker, in local (screen) units.
 constexpr float kPortMarkerHitRadius = 9.0f;
 
-bool Contains(const GraphRect& rect, const GraphPoint& point)
-{
-  return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
-}
-
 }  // namespace
 
-void GraphInteraction::SetContentRect(const GraphRect& rect)
+void GraphInteraction::SetContentRect(const Bounds& rect)
 {
   _viewport.contentRect = rect;
 }
@@ -59,7 +54,7 @@ void GraphInteraction::ZoomAt(float factor, const GraphPoint& localPoint)
   _viewport.panY = localPoint.y - _viewport.contentRect.y - graphBefore.y * _viewport.zoom;
 }
 
-void GraphInteraction::FrameRect(const GraphRect& rect, float padding)
+void GraphInteraction::FrameRect(const Bounds& rect, float padding)
 {
   if (rect.width <= 0.0f || rect.height <= 0.0f || _viewport.contentRect.width <= 0.0f ||
       _viewport.contentRect.height <= 0.0f) {
@@ -78,7 +73,7 @@ void GraphInteraction::FrameRect(const GraphRect& rect, float padding)
 
 void GraphInteraction::FrameModel(const GraphModel& model, float padding)
 {
-  const std::optional<GraphRect> bounds = model.GetBounds();
+  const std::optional<Bounds> bounds = model.GetBounds();
   if (bounds.has_value()) {
     FrameRect(*bounds, padding);
   }
@@ -86,15 +81,15 @@ void GraphInteraction::FrameModel(const GraphModel& model, float padding)
 
 std::optional<std::string> GraphInteraction::HitTestNode(const GraphModel& model, const GraphPoint& localPoint) const
 {
-  if (!Contains(_viewport.contentRect, localPoint)) {
+  if (!_viewport.contentRect.Contains(localPoint.x, localPoint.y)) {
     return std::nullopt;
   }
 
   const GraphPoint graphPoint = LocalToGraph(localPoint);
   const GraphNode* hitNode = nullptr;
   for (const GraphNode& node : model.nodes) {
-    const GraphRect nodeRect{node.position.x, node.position.y, node.size.width, node.size.height};
-    if (!Contains(nodeRect, graphPoint)) {
+    const Bounds nodeRect{node.position.x, node.position.y, node.size.width, node.size.height};
+    if (!nodeRect.Contains(graphPoint.x, graphPoint.y)) {
       continue;
     }
     if (hitNode == nullptr || node.stackingOrder >= hitNode->stackingOrder) {
@@ -112,7 +107,7 @@ std::optional<GraphPortRef> GraphInteraction::HitTestPort(const GraphModel& mode
                                                           const GraphPoint& localPoint,
                                                           bool includeRow) const
 {
-  if (!Contains(_viewport.contentRect, localPoint)) {
+  if (!_viewport.contentRect.Contains(localPoint.x, localPoint.y)) {
     return std::nullopt;
   }
 
@@ -125,18 +120,19 @@ std::optional<GraphPortRef> GraphInteraction::HitTestPort(const GraphModel& mode
       continue;
     }
     for (size_t index = 0; index < node.ports.size(); ++index) {
-      const std::optional<GraphRect> row = GetPortRowRect(node, index);
+      const std::optional<Bounds> row = GetPortRowRect(node, index);
       if (!row.has_value()) {
         break;
       }
       auto onMarker = [&](GraphPortSide side) {
         const GraphPoint anchor = GetPortAnchor(node, index, side);
-        return Contains(GraphRect{anchor.x - markerRadius, row->y, markerRadius * 2.0f, row->height}, graphPoint);
+        const Bounds marker{anchor.x - markerRadius, row->y, markerRadius * 2.0f, row->height};
+        return marker.Contains(graphPoint.x, graphPoint.y);
       };
       const GraphPort& port = node.ports[index];
       const bool hitMarker = port.passThrough ? onMarker(GraphPortSide::Left) || onMarker(GraphPortSide::Right) :
                                                 onMarker(port.SideFor(port.direction == GraphPortDirection::Output));
-      if (hitMarker || (includeRow && Contains(*row, graphPoint))) {
+      if (hitMarker || (includeRow && row->Contains(graphPoint.x, graphPoint.y))) {
         hitNode = &node;
         hitPort = &node.ports[index];
         break;

@@ -102,13 +102,15 @@ std::string RunDialog(const DialogRequest& request)
     if (!request.initialPath.empty()) {
       const std::filesystem::path initial(std::u8string(request.initialPath.begin(), request.initialPath.end()));
       std::error_code error;
-      const std::filesystem::path folder = std::filesystem::is_directory(initial, error) ? initial : initial.parent_path();
+      const std::filesystem::path folder = std::filesystem::is_directory(initial, error) ? initial :
+                                                                                           initial.parent_path();
       if (request.kind == DialogKind::Save && !std::filesystem::is_directory(initial, error)) {
         dialog->SetFileName(initial.filename().wstring().c_str());
       }
       IShellItem* folderItem = nullptr;
       if (!folder.empty() &&
-          SUCCEEDED(SHCreateItemFromParsingName(folder.wstring().c_str(), nullptr, IID_PPV_ARGS(&folderItem)))) {
+          SUCCEEDED(SHCreateItemFromParsingName(folder.wstring().c_str(), nullptr, IID_PPV_ARGS(&folderItem))))
+      {
         dialog->SetFolder(folderItem);
         folderItem->Release();
       }
@@ -132,6 +134,7 @@ std::string RunDialog(const DialogRequest& request)
     CoUninitialize();
   }
   return result;
+}
 }
 #elif defined(__linux__) || defined(__unix__)
 // Single-quotes `text` for /bin/sh.
@@ -259,6 +262,11 @@ bool IsSupportedUsdFile(const std::string& path)
 std::string OpenUsdFileDialog()
 {
   return OpenFileDialog("Open USD File", "USD Files", {"usd", "usda", "usdc"});
+}
+
+std::string SaveUsdFileDialog()
+{
+  return SaveFileDialog("Save USD File", "USD Files", {"usda", "usdc", "usd"});
 }
 
 bool IsMaterialXFile(const std::string& path)

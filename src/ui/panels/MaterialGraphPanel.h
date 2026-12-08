@@ -1,7 +1,7 @@
 #pragma once
 
 #include "render/graph/GraphModel.h"
-#include "ui/button/Button.h"
+#include "ui/elements/button/Button.h"
 #include "ui/panels/GraphPanel.h"
 
 #include <pxr/usd/sdf/path.h>
@@ -90,7 +90,6 @@ class MaterialGraphPanel : public GraphPanel {
   // Places the import button at the right end of the header. Returns false when the panel is too narrow
   // to show it next to the panel-type dropdown.
   bool _LayoutImportButton();
-  [[nodiscard]] bool _ImportButtonHasPointer() const;
 
   void _AddConnectable(render::graph::GraphModel& model,
                        const pxr::UsdShadeConnectableAPI& connectable,
@@ -113,9 +112,6 @@ class MaterialGraphPanel : public GraphPanel {
   std::unordered_map<std::string, render::graph::GraphPoint> _sessionPositions;
   std::string _emptyMessage = "No selected object";
   Button _importButton;
-  bool _importButtonVisible = false;
-  float _lastHeaderX = -1.0f;
-  float _lastHeaderY = -1.0f;
 };
 
 }  // namespace wolfi::ui

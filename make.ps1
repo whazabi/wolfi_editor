@@ -23,8 +23,10 @@ if (-not $IsWindows) {
     exit 1
 }
 
+$appName = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "vcpkg.json") -Raw | ConvertFrom-Json).'$app-name'
+
 function Show-Help {
-    Write-Host "=== wolfi-editor Build Script ===" -ForegroundColor Green
+    Write-Host "=== $appName Build Script ===" -ForegroundColor Green
     Write-Host ""
     Write-Host "Targets:"
     Write-Host "  all (default)  - Configure and build"
@@ -36,7 +38,7 @@ function Show-Help {
     Write-Host "  release        - Build Release configuration"
     Write-Host "  deploy         - Build a portable Windows x64 EXE"
     Write-Host "  install        - Install the project"
-    Write-Host "  run            - Build and run wolfi-editor"
+    Write-Host "  run            - Build and run $appName"
     Write-Host "  info           - Print detected environment"
     Write-Host "  help           - Show this message"
     Write-Host ""
@@ -49,7 +51,7 @@ function Show-Help {
     Write-Host "Deploy options (requires Ninja and NSIS 3)"
     Write-Host "  -DeployBuildDir <dir> (default: build-deploy/windows-x64)"
     Write-Host "  -DeployDistDir <dir>  (default: dist)"
-    Write-Host "  -HdWolfi             Bundle HdWolfi from the external/wolfkano submodule"
+    Write-Host "  -HdWolfi             Bundle HdWolfi from the external/wolfikano_renderer submodule"
     Write-Host ""
     Write-Host "Generator: Ninja (preferred) or Visual Studio Build Tools 2026 (fallback)"
     Write-Host ""
@@ -223,13 +225,14 @@ function Get-CMakeGenerator {
 }
 
 function Get-RunExecutablePath {
+    $exeName = "$appName.exe"
     $candidates = @(
-        (Join-Path $BuildDir "default\Debug\wolfi-editor.exe"),
-        (Join-Path $BuildDir "default\Release\wolfi-editor.exe"),
-        (Join-Path $BuildDir "default\wolfi-editor.exe"),
-        (Join-Path $BuildDir "wolfi-editor.exe"),
-        (Join-Path $BuildDir "Debug\wolfi-editor.exe"),
-        (Join-Path $BuildDir "Release\wolfi-editor.exe")
+        (Join-Path $BuildDir "default\Debug\$exeName"),
+        (Join-Path $BuildDir "default\Release\$exeName"),
+        (Join-Path $BuildDir "default\$exeName"),
+        (Join-Path $BuildDir $exeName),
+        (Join-Path $BuildDir "Debug\$exeName"),
+        (Join-Path $BuildDir "Release\$exeName")
     )
 
     foreach ($candidate in $candidates) {
@@ -258,7 +261,7 @@ function Invoke-Configure {
         return
     }
 
-    Write-Host "Configuring wolfi-editor..." -ForegroundColor Green
+    Write-Host "Configuring $appName..." -ForegroundColor Green
     Write-Host "Generator: $($generatorInfo.Generator)" -ForegroundColor Yellow
     if ($toolchainFile) {
         Write-Host "Toolchain: $toolchainFile" -ForegroundColor Yellow
@@ -296,7 +299,7 @@ function Invoke-Build {
         $cmakeArgs = @("--build", "--preset", $Preset)
     } else {
         $generatorInfo = Get-CMakeGenerator
-        Write-Host "Building wolfi-editor ($Config)..." -ForegroundColor Green
+        Write-Host "Building $appName ($Config)..." -ForegroundColor Green
         $cmakeArgs = @("--build", $BuildDir)
         if ($generatorInfo.MultiConfig) {
             $cmakeArgs += @("--config", $Config)
@@ -406,7 +409,7 @@ function Invoke-Deploy {
             throw "Deploy configuration failed."
         }
 
-        & cmake --build $buildPath --parallel $deployJobs --target wolfi-editor
+        & cmake --build $buildPath --parallel $deployJobs --target wolfikano
         if ($LASTEXITCODE -ne 0) {
             throw "Deploy build failed."
         }
@@ -427,7 +430,7 @@ function Invoke-Deploy {
         $packageName = (Get-Content -LiteralPath (Join-Path $buildPath "portable-package-name.txt") -Raw).Trim()
         $distPath = [IO.Directory]::CreateDirectory($distPath).FullName
         $temporaryExe = Join-Path $distPath ".wolfi-$([Guid]::NewGuid()).exe"
-        $launcher = Join-Path $PSScriptRoot "deploy/windows/portable.nsi"
+        $launcher = Join-Path $buildPath "portable.nsi"
         & $makeNsis /V2 /WX "/DPAYLOAD_DIR=$($stage.FullName)" "/DOUTPUT_FILE=$temporaryExe" $launcher
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $temporaryExe -PathType Leaf)) {
             throw "NSIS packaging failed."
@@ -483,7 +486,7 @@ function Invoke-Run {
     Invoke-Build
     $exePath = Get-RunExecutablePath
     if (-not $exePath) {
-        throw "Could not locate wolfi-editor executable under '$BuildDir'"
+        throw "Could not locate $appName executable under '$BuildDir'"
     }
 
     Write-Host "Running $exePath" -ForegroundColor Green
@@ -496,7 +499,7 @@ function Show-Info {
     $vsBuildTools = Test-VSBuildTools
     $hasCompilerInPath = Test-CompilerInPath
 
-    Write-Host "=== wolfi-gui Build Info ===" -ForegroundColor Green
+    Write-Host "=== $appName Build Info ===" -ForegroundColor Green
     Write-Host "Config: $Config"
     Write-Host "BuildDir: $BuildDir"
     Write-Host "Preset: $Preset"

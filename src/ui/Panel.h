@@ -1,8 +1,9 @@
 #pragma once
 
+#include "geometry/Bounds.h"
 #include "render/DrawCommands.h"
 #include "ui/ContextMenu.h"
-#include "ui/button/DropdownButton.h"
+#include "ui/elements/button/DropdownButton.h"
 #include "ui/functions/Clipboard.h"
 #include "ui/functions/PanelSearch.h"
 #include "ui/functions/Search.h"
@@ -11,6 +12,7 @@
 #include <pxr/usd/usd/stage.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -58,6 +60,10 @@ class Panel {
   [[nodiscard]] float GetContentScale() const;
   [[nodiscard]] float GetContentWidth() const;
   [[nodiscard]] float GetContentHeight() const;
+  // Framebuffer pixels -> panel-local logical units (the space of Draw() and control hit testing).
+  // Viewport picking and NDC math stay in framebuffer pixels and must not use these.
+  [[nodiscard]] float ToLocalX(double x) const;
+  [[nodiscard]] float ToLocalY(double y) const;
   [[nodiscard]] VkCommandBuffer GetCommandBuffer() const;
   [[nodiscard]] const std::vector<render::RectCommand>& GetRectCommands() const;
   [[nodiscard]] const std::vector<render::TextCommand>& GetTextCommands() const;
@@ -66,21 +72,20 @@ class Panel {
   [[nodiscard]] std::unique_ptr<Panel> TakeRequestedPanelReplacement();
   // True once after the panel modified the stage itself (see NotifyStageEdited()).
   [[nodiscard]] bool TakeStageEdited();
+  // Called when the panel starts (true) or stops (false) capturing the cursor, e.g. for fly navigation.
+  // While captured, the owner should hide the cursor and route all cursor input to this panel.
+  void SetCursorCaptureCallback(std::function<void(bool captured)> callback);
 
   void EnsureRenderResources(render::VulkanDevice& device);
   virtual void ReleaseRenderResources(render::VulkanDevice& device);
   void ResetCommands();
   void Draw(float x, float y, float width, float height, const render::Color& color);
   void Draw(const render::RectCommand& command);
+  void Draw(const Bounds& bounds, const render::Color& color);
+  // Draws a frame of the given thickness along the inside edges of bounds.
+  void DrawBorder(const Bounds& bounds, float thickness, const render::Color& color);
   void DrawText(std::string_view text, float x, float y, float pixelSize, const render::Color& color);
-  void DrawText(std::string_view text,
-                float x,
-                float y,
-                float pixelSize,
-                const render::Color& color,
-                render::Font font);
-  // Width of `text` in panel-local units when drawn at pixelSize. Stops at the first newline.
-  [[nodiscard]] float MeasureText(std::string_view text, float pixelSize, render::Font font = render::Font::Ui) const;
+  [[nodiscard]] float MeasureTextWidth(std::string_view text, float pixelSize) const;
   // Draws an SVG or PNG file into the given rect (panel-local units, scaled like Draw/DrawText).
   // The texel color is multiplied by tint, so white SVG icons take on the tint color.
   void DrawImage(const std::filesystem::path& path,
@@ -136,8 +141,14 @@ class Panel {
   // leaves keys with global bindings (Ctrl+Z, Delete) to the panel.
   [[nodiscard]] virtual bool WantsTextInput() const;
   // Set by the Workspace every frame: true while key events go to this panel.
-  void SetHasKeyboardFocus(bool focused) { _hasKeyboardFocus = focused; }
-  [[nodiscard]] bool HasKeyboardFocus() const { return _hasKeyboardFocus; }
+  void SetHasKeyboardFocus(bool focused)
+  {
+    _hasKeyboardFocus = focused;
+  }
+  [[nodiscard]] bool HasKeyboardFocus() const
+  {
+    return _hasKeyboardFocus;
+  }
 
  protected:
   // --- Search customization hooks -------------------------------------------------------------
@@ -151,6 +162,8 @@ class Panel {
   // Call after this panel modified the stage contents; the Workspace then tells all panels
   // (OnStageContentsChanged) so they pick up the change.
   void NotifyStageEdited();
+  // Call when the panel starts or stops capturing the cursor (see SetCursorCaptureCallback()).
+  void NotifyCursorCaptureChanged(bool captured);
 
   void InvalidateSearchResults();
   void RefreshSearchResults();
@@ -159,8 +172,10 @@ class Panel {
   [[nodiscard]] const functions::PanelSearch& GetSearch() const;
   // Top of the content area: below the header and, while open, the search bar.
   [[nodiscard]] float GetContentTop() const;
-  [[nodiscard]] float ToLocalX(double x) const;
-  [[nodiscard]] float ToLocalY(double y) const;
+  // Last cursor position in panel-local logical units. DispatchCursorPos() updates it before calling
+  // OnCursorPos(), so overrides and later mouse/scroll handlers can read it instead of keeping a copy.
+  [[nodiscard]] float GetCursorLocalX() const;
+  [[nodiscard]] float GetCursorLocalY() const;
 
   void DrawHeader();
   void DrawHeaderDropdown();
@@ -179,16 +194,8 @@ class Panel {
   std::vector<render::ImageCommand> _imageCommands;
 
  private:
-  struct PanelTypeOption {
-    PanelType type;
-    std::string_view label;
-  };
-
   void _ConfigureHeaderDropdown();
   void _LayoutHeaderDropdown();
-  [[nodiscard]] bool _HeaderDropdownHasPointer() const;
-  [[nodiscard]] static const std::vector<PanelTypeOption>& _AvailablePanelTypes();
-  [[nodiscard]] static std::unique_ptr<Panel> _CreatePanel(PanelType type);
 
   void _ApplySearchKeyResult(functions::SearchKeyResult result);
 
@@ -196,6 +203,7 @@ class Panel {
   functions::PanelSearch _search;
   functions::SearchBar _searchBar;
   std::optional<PanelType> _requestedPanelType;
+  std::function<void(bool)> _cursorCaptureCallback;
   bool _stageEdited = false;
   bool _hasKeyboardFocus = false;
   float _lastLocalX = -1.0f;

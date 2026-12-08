@@ -9,6 +9,10 @@ const std::vector<ShortcutSection>& GetKeyboardShortcuts()
        {
            {"Undo", "Ctrl+Z"},
            {"Redo", "Ctrl+Shift+Z"},
+           {"Copy selected prims", "Ctrl+C"},
+           {"Paste prims", "Ctrl+V"},
+           {"Save", "Ctrl+S"},
+           {"Save as", "Ctrl+Shift+S"},
            {"Delete selected prims", "Delete"},
            {"Close menu, context menu or dialog", "Esc"},
            {"Search: next match", "Enter / Down"},

@@ -4,6 +4,7 @@
 #include "render/ImageLoader.h"
 #include "text/Utf8.h"
 
+#include <pxr/base/tf/unicodeUtils.h>
 #include <pxr/imaging/hgiVulkan/commandQueue.h>
 #include <pxr/imaging/hgiVulkan/device.h>
 #include <pxr/imaging/hgiVulkan/instance.h>
@@ -377,14 +378,8 @@ void VulkanDevice::RecordPanelCommands(VkCommandBuffer commandBuffer,
       }
       if (command.image != boundImage) {
         const VkDescriptorSet descriptorSet = _images[command.image - 1].descriptorSet;
-        vkCmdBindDescriptorSets(commandBuffer,
-                                VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                _imagePipelineLayout,
-                                0,
-                                1,
-                                &descriptorSet,
-                                0,
-                                nullptr);
+        vkCmdBindDescriptorSets(
+            commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _imagePipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
         boundImage = command.image;
       }
       _RecordImageDraw(commandBuffer, targetSize, command);
@@ -418,6 +413,22 @@ void VulkanDevice::EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) cons
 void VulkanDevice::ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const
 {
   vkCmdExecuteCommands(_commandBuffer, 1, &commandBuffer);
+}
+
+float VulkanDevice::MeasureTextWidth(std::string_view text, float pixelSize) const
+{
+  float width = 0.0f;
+  float lineWidth = 0.0f;
+  for (const auto codepoint : pxr::TfUtf8CodePointView{text}) {
+    if (codepoint.AsUInt32() == '\n') {
+      width = std::max(width, lineWidth);
+      lineWidth = 0.0f;
+    }
+    else {
+      lineWidth += _ResolveGlyph(codepoint.AsUInt32()).advance * pixelSize;
+    }
+  }
+  return std::max(width, lineWidth);
 }
 
 ImageHandle VulkanDevice::AcquireImage(const std::filesystem::path& path, uint32_t pixelWidth, uint32_t pixelHeight)
@@ -1042,18 +1053,12 @@ void VulkanDevice::_CreatePipelines()
     }
   };
 
-  createPipeline(_shaderDirectory / "panel_rect.spv",
-                 _shaderDirectory / "panel_rect.spv",
-                 _rectPipelineLayout,
-                 _rectPipeline);
-  createPipeline(_shaderDirectory / "panel_text.spv",
-                 _shaderDirectory / "panel_text.spv",
-                 _textPipelineLayout,
-                 _textPipeline);
-  createPipeline(_shaderDirectory / "panel_image.spv",
-                 _shaderDirectory / "panel_image.spv",
-                 _imagePipelineLayout,
-                 _imagePipeline);
+  createPipeline(
+      _shaderDirectory / "panel_rect.spv", _shaderDirectory / "panel_rect.spv", _rectPipelineLayout, _rectPipeline);
+  createPipeline(
+      _shaderDirectory / "panel_text.spv", _shaderDirectory / "panel_text.spv", _textPipelineLayout, _textPipeline);
+  createPipeline(
+      _shaderDirectory / "panel_image.spv", _shaderDirectory / "panel_image.spv", _imagePipelineLayout, _imagePipeline);
   createPipeline(_shaderDirectory / "viewport_composite.spv",
                  _shaderDirectory / "viewport_composite.spv",
                  _viewportPipelineLayout,
@@ -1190,10 +1195,10 @@ bool VulkanDevice::_RasterizeGlyph(FontAtlas& atlas, char32_t codepoint) const
   glyphInfo.advance = static_cast<float>(advance);
   glyphInfo.u0 = static_cast<float>(static_cast<double>(cellX) + kGlyphUvInset) / static_cast<float>(atlas.width);
   glyphInfo.v0 = static_cast<float>(static_cast<double>(cellY) + kGlyphUvInset) / static_cast<float>(atlas.height);
-  glyphInfo.u1 =
-      static_cast<float>(static_cast<double>(cellX + kGlyphCellSize) - kGlyphUvInset) / static_cast<float>(atlas.width);
-  glyphInfo.v1 =
-      static_cast<float>(static_cast<double>(cellY + kGlyphCellSize) - kGlyphUvInset) / static_cast<float>(atlas.height);
+  glyphInfo.u1 = static_cast<float>(static_cast<double>(cellX + kGlyphCellSize) - kGlyphUvInset) /
+                 static_cast<float>(atlas.width);
+  glyphInfo.v1 = static_cast<float>(static_cast<double>(cellY + kGlyphCellSize) - kGlyphUvInset) /
+                 static_cast<float>(atlas.height);
 
   // Glyphs without outlines (space) need no pixels; their plane size stays 0 and nothing is drawn.
   if (!shape.contours.empty()) {
@@ -1211,10 +1216,10 @@ bool VulkanDevice::_RasterizeGlyph(FontAtlas& atlas, char32_t codepoint) const
 
     glyphInfo.planeLeft = static_cast<float>(bounds.l - (kGlyphPadding - kGlyphUvInset) / scale);
     glyphInfo.planeBottom = static_cast<float>(bounds.b - (kGlyphPadding - kGlyphUvInset) / scale);
-    glyphInfo.planeRight =
-        static_cast<float>(bounds.l + (static_cast<double>(kGlyphCellSize) - kGlyphPadding - kGlyphUvInset) / scale);
-    glyphInfo.planeTop =
-        static_cast<float>(bounds.b + (static_cast<double>(kGlyphCellSize) - kGlyphPadding - kGlyphUvInset) / scale);
+    glyphInfo.planeRight = static_cast<float>(
+        bounds.l + (static_cast<double>(kGlyphCellSize) - kGlyphPadding - kGlyphUvInset) / scale);
+    glyphInfo.planeTop = static_cast<float>(
+        bounds.b + (static_cast<double>(kGlyphCellSize) - kGlyphPadding - kGlyphUvInset) / scale);
 
     Bitmap<float, 3> bitmap(kGlyphCellSize, kGlyphCellSize);
     generateMSDF(bitmap, shape, transformation);
@@ -1279,20 +1284,16 @@ void VulkanDevice::_FlushPendingGlyphs()
 
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
     _BeginSingleUseCommands(commandBuffer);
-    _RecordImageBarrier(commandBuffer,
-                        atlas.image,
-                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    _RecordImageBarrier(
+        commandBuffer, atlas.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     vkCmdCopyBufferToImage(commandBuffer,
                            stagingBuffer,
                            atlas.image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            static_cast<uint32_t>(regions.size()),
                            regions.data());
-    _RecordImageBarrier(commandBuffer,
-                        atlas.image,
-                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    _RecordImageBarrier(
+        commandBuffer, atlas.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     _EndSingleUseCommands(commandBuffer);
 
     vmaDestroyBuffer(_allocator, stagingBuffer, stagingAllocation);

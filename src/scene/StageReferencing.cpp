@@ -60,8 +60,9 @@ void ReferenceStageContent(const pxr::UsdStageRefPtr& sourceStage,
     return;
   }
 
-  for (const pxr::UsdPrim& prim : sourceStage->GetPseudoRoot().GetChildren()) {
-    if (!prim.IsValid()) {
+  for (const pxr::UsdPrim& prim : sourceStage->GetPseudoRoot().GetAllChildren()) {
+    // Inactive roots are also reported as unloaded and can be re-enabled in the editor.
+    if (!prim.IsDefined() || prim.IsAbstract() || (prim.IsActive() && !prim.IsLoaded())) {
       continue;
     }
     ReferencePrimAtPath(targetStage, parentPath.AppendChild(prim.GetName()), identifier, prim.GetPath());

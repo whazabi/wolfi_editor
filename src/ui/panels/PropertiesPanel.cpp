@@ -1,12 +1,13 @@
 #include "ui/panels/PropertiesPanel.h"
 
+#include "logging/Logger.h"
 #include "scene/StageSelection.h"
+#include "ui/elements/button/Checkbox.h"
 
+#include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
-#include <pxr/usd/usdGeom/scope.h>
-#include <pxr/usd/usdShade/material.h>
 
 #include <GLFW/glfw3.h>
 
@@ -20,9 +21,12 @@ constexpr float kRowHeight = 22.0f;
 constexpr float kIndent = 14.0f;
 constexpr float kLeftPad = 12.0f;
 constexpr float kToggleW = 14.0f;
+constexpr float kToggleGap = 4.0f;
 constexpr float kScrollSpeed = 20.0f;
 constexpr float kTextSize = 13.0f;
 constexpr float kTypeSize = 12.0f;
+constexpr float kEnableColumnWidth = 64.0f;
+constexpr float kColumnGap = 6.0f;
 
 constexpr render::Color kTextColor{0.88f, 0.90f, 0.93f, 1.0f};
 constexpr render::Color kTypeColor{0.50f, 0.58f, 0.70f, 1.0f};
@@ -32,28 +36,45 @@ constexpr render::Color kSelectedColor{0.26f, 0.34f, 0.48f, 1.0f};
 constexpr render::Color kDimText{0.45f, 0.50f, 0.58f, 1.0f};
 constexpr render::Color kSearchMatchColor{0.22f, 0.32f, 0.22f, 1.0f};
 constexpr render::Color kSearchActiveColor{0.30f, 0.46f, 0.28f, 1.0f};
+constexpr render::Color kColumnHeaderColor{0.15f, 0.18f, 0.23f, 1.0f};
+constexpr render::Color kColumnDividerColor{0.28f, 0.33f, 0.42f, 1.0f};
 
-// Material data is inspected exclusively in the MaterialGraphPanel, so the
-// properties tree hides Material prims (with their shader subtrees) as well as
-// Scopes whose entire contents are hidden material data (e.g. "/Looks").
-bool IsHiddenMaterialPrim(const pxr::UsdPrim& prim)
+float EnableColumnStart(float width)
 {
-  if (prim.IsA<pxr::UsdShadeMaterial>()) {
-    return true;
-  }
-  if (!prim.IsA<pxr::UsdGeomScope>()) {
-    return false;
-  }
+  return std::max(0.0f, width - kEnableColumnWidth);
+}
 
-  bool hasChildren = false;
-  for (const pxr::UsdPrim& child : prim.GetChildren()) {
-    hasChildren = true;
-    if (!IsHiddenMaterialPrim(child)) {
-      return false;
-    }
+float PrimToggleX(int depth, float labelRight)
+{
+  const float maxToggleX = std::max(kLeftPad, labelRight - kToggleW - kToggleGap - 3.0f * kTextSize);
+  return std::min(kLeftPad + static_cast<float>(depth) * kIndent, maxToggleX);
+}
+
+Checkbox MakeEnableCheckbox(float panelWidth, float rowY, bool active)
+{
+  Checkbox checkbox;
+  const Bounds box = checkbox.GetBoxBounds();
+  checkbox.SetBounds({
+      (EnableColumnStart(panelWidth) + panelWidth - box.width) * 0.5f,
+      rowY + (kRowHeight - box.height) * 0.5f,
+      box.width,
+      box.height,
+  });
+  checkbox.checked = active;
+  return checkbox;
+}
+
+std::string FitLabel(const std::string& text, float width, float pixelSize)
+{
+  // Allow up to one em per character so wide glyphs stay clear of the column.
+  if (width <= 0.0f) {
+    return {};
   }
-  // Empty scopes stay visible; only scopes that contain nothing but materials are hidden.
-  return hasChildren;
+  const size_t maxChars = static_cast<size_t>(width / pixelSize);
+  if (text.size() <= maxChars || maxChars <= 3) {
+    return text.substr(0, maxChars);
+  }
+  return text.substr(0, maxChars - 3) + "...";
 }
 
 }  // namespace
@@ -76,6 +97,7 @@ void PropertiesPanel::SetStage(pxr::UsdStageRefPtr stage)
 
   Panel::SetStage(stage);
   _expandedPaths.clear();
+  _visibleRows.clear();
   _lastSelectedPath = pxr::SdfPath();
   _scrollY = 0.0f;
   _dirty = true;
@@ -87,13 +109,8 @@ void PropertiesPanel::SetStage(pxr::UsdStageRefPtr stage)
 
 void PropertiesPanel::_AppendPrimRows(const pxr::UsdPrim& prim, int depth)
 {
-  std::vector<pxr::UsdPrim> children;
-  for (const pxr::UsdPrim& child : prim.GetChildren()) {
-    if (!IsHiddenMaterialPrim(child)) {
-      children.push_back(child);
-    }
-  }
-  const bool hasChildren = !children.empty();
+  const auto children = prim.GetAllChildren();
+  const bool hasChildren = children.begin() != children.end();
 
   _visibleRows.push_back({
       prim.GetPath(),
@@ -101,6 +118,7 @@ void PropertiesPanel::_AppendPrimRows(const pxr::UsdPrim& prim, int depth)
       prim.GetTypeName().GetString(),
       depth,
       hasChildren,
+      prim.IsActive(),
   });
 
   if (hasChildren) {
@@ -120,10 +138,7 @@ void PropertiesPanel::_RebuildVisibleRows()
 {
   _visibleRows.clear();
   if (_stage) {
-    for (const pxr::UsdPrim& child : _stage->GetPseudoRoot().GetChildren()) {
-      if (IsHiddenMaterialPrim(child)) {
-        continue;
-      }
+    for (const pxr::UsdPrim& child : _stage->GetPseudoRoot().GetAllChildren()) {
       _AppendPrimRows(child, 0);
     }
   }
@@ -134,12 +149,17 @@ void PropertiesPanel::_RebuildVisibleRows()
 // Helpers
 // ---------------------------------------------------------------------------
 
+float PropertiesPanel::_RowTop(int index) const
+{
+  return _ContentStart() + static_cast<float>(index) * kRowHeight - _scrollY;
+}
+
 int PropertiesPanel::_RowAt(float localY) const
 {
   const float contentStart = _ContentStart();
-  const float relY = localY - contentStart + _scrollY;
-  if (relY < 0.0f)
+  if (localY < contentStart || localY >= GetContentHeight())
     return -1;
+  const float relY = localY - contentStart + _scrollY;
   const int idx = static_cast<int>(relY / kRowHeight);
   if (idx >= static_cast<int>(_visibleRows.size()))
     return -1;
@@ -148,16 +168,15 @@ int PropertiesPanel::_RowAt(float localY) const
 
 float PropertiesPanel::_MaxScroll() const
 {
-  const float contentStart = _ContentStart();
   const float totalHeight = static_cast<float>(_visibleRows.size()) * kRowHeight;
-  const float visibleHeight = GetContentHeight() - contentStart;
+  const float visibleHeight = std::max(0.0f, GetContentHeight() - _ContentStart());
   return std::max(0.0f, totalHeight - visibleHeight);
 }
 
 void PropertiesPanel::_SyncSelectedPrimFromStage()
 {
   _selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
-  const pxr::SdfPath selectedPath = scene::GetStageSelectedPrimPath(_stage);
+  const pxr::SdfPath selectedPath = _selectedPaths.empty() ? pxr::SdfPath() : _selectedPaths.front();
   if (selectedPath == _lastSelectedPath) {
     return;
   }
@@ -204,7 +223,7 @@ void PropertiesPanel::_ScrollToPath(const pxr::SdfPath& path)
 
 float PropertiesPanel::_ContentStart() const
 {
-  return GetContentTop() + 4.0f;
+  return GetContentTop() + kRowHeight;
 }
 
 // ---------------------------------------------------------------------------
@@ -217,15 +236,8 @@ void PropertiesPanel::CollectSearchCandidates(std::vector<functions::SearchCandi
     return;
   }
 
-  // Search every prim, not only the visible rows, so collapsed prims can be found too.
-  // Material subtrees are skipped since they are never shown in this panel.
-  pxr::UsdPrimRange range = _stage->Traverse();
-  for (auto it = range.begin(); it != range.end(); ++it) {
-    if (IsHiddenMaterialPrim(*it)) {
-      it.PruneChildren();
-      continue;
-    }
-    out.push_back(functions::SearchCandidate{it->GetPath().GetString(), it->GetName().GetString()});
+  for (const pxr::UsdPrim& prim : _stage->TraverseAll()) {
+    out.push_back(functions::SearchCandidate{prim.GetPath().GetString(), prim.GetName().GetString()});
   }
 }
 
@@ -250,34 +262,40 @@ void PropertiesPanel::Draw()
   Panel::Draw();
   _SyncSelectedPrimFromStage();
 
-  if (_dirty)
+  if (_dirty) {
     _RebuildVisibleRows();
+  }
+  _scrollY = std::min(_scrollY, _MaxScroll());
 
   const float contentWidth = GetContentWidth();
   const float contentHeight = GetContentHeight();
   const float contentStart = _ContentStart();
+  const float columnX = EnableColumnStart(contentWidth);
+  const float labelRight = columnX - kColumnGap;
 
   if (!_stage || _visibleRows.empty()) {
     const char* msg = !_stage ? "No stage loaded" : "Empty stage";
     DrawText(msg, kLeftPad, contentStart + 8.0f, kTextSize, kDimText);
   }
   else {
-    const int hoveredRow = _RowAt(_hoverY);
+    const int hoveredRow = _RowAt(GetCursorLocalY());
     const int rowCount = static_cast<int>(_visibleRows.size());
 
-    for (int i = 0; i < rowCount; ++i) {
+    // Start at the first row that reaches into the content area, so large trees skip the rows above it.
+    const int firstRow = std::min(static_cast<int>(std::max(0.0f, _scrollY) / kRowHeight), rowCount);
+    for (int i = firstRow; i < rowCount; ++i) {
       const PrimRow& row = _visibleRows[static_cast<size_t>(i)];
-      const float rowY = contentStart + static_cast<float>(i) * kRowHeight - _scrollY;
+      const float rowY = _RowTop(i);
 
-      // Skip rows that are entirely above the content area.
+      // Guards against rounding at the first row.
       if (rowY + kRowHeight <= contentStart)
         continue;
       // Stop once we're below the panel.
       if (rowY >= contentHeight)
         break;
 
-      const float toggleX = kLeftPad + static_cast<float>(row.depth) * kIndent;
-      const float nameX = toggleX + kToggleW + 4.0f;
+      const float toggleX = PrimToggleX(row.depth, labelRight);
+      const float nameX = toggleX + kToggleW + kToggleGap;
       const float textY = rowY + (kRowHeight - kTextSize) * 0.5f;
 
       // Row highlights: search matches, selection, hover.
@@ -295,42 +313,99 @@ void PropertiesPanel::Draw()
         Draw(0.0f, rowY, contentWidth, kRowHeight, kHoverColor);
       }
 
-      // Expand / collapse toggle.
-      if (row.hasChildren) {
-        const auto it = _expandedPaths.find(row.path.GetString());
+      Checkbox checkbox = MakeEnableCheckbox(contentWidth, rowY, row.active);
+      if (checkbox.GetBounds().x >= 0.0f) {
+        if (i == hoveredRow) {
+          checkbox.OnCursorPos(GetCursorLocalX(), GetCursorLocalY());
+        }
+        checkbox.Draw(*this);
+      }
+
+      // Text renders above all rectangles, so skip labels clipped by the fixed header.
+      if (textY < contentStart) {
+        continue;
+      }
+
+      if (row.hasChildren && toggleX + kTextSize <= labelRight) {
+        const auto it = _expandedPaths.find(pathString);
         const bool expanded = (it != _expandedPaths.end()) ? it->second : (row.depth == 0);
         DrawText(expanded ? "v" : ">", toggleX, textY, kTextSize, kToggleColor);
       }
 
-      // Prim display name.
-      DrawText(row.displayName, nameX, textY, kTextSize, kTextColor);
-
-      // Type name — positioned after the display name using a character-width estimate.
-      if (!row.typeName.empty()) {
+      const std::string name = FitLabel(row.displayName, labelRight - nameX, kTextSize);
+      if (!name.empty()) {
+        DrawText(name, nameX, textY, kTextSize, kTextColor);
+      }
+      if (!row.typeName.empty() && name == row.displayName) {
         constexpr float kCharWidth = 7.0f;
-        const float typeX = nameX + static_cast<float>(row.displayName.size()) * kCharWidth + 8.0f;
-        if (typeX + 20.0f < contentWidth) {
-          DrawText(row.typeName, typeX, rowY + (kRowHeight - kTypeSize) * 0.5f, kTypeSize, kTypeColor);
+        const float typeX = nameX + static_cast<float>(name.size()) * kCharWidth + 8.0f;
+        const std::string type = FitLabel(row.typeName, labelRight - typeX, kTypeSize);
+        if (!type.empty()) {
+          DrawText(type, typeX, rowY + (kRowHeight - kTypeSize) * 0.5f, kTypeSize, kTypeColor);
         }
       }
     }
   }
 
-  // Re-draw the header on top so scrolled content cannot appear over it.
-  DrawHeader();
+  const float columnHeaderY = GetContentTop();
+  Draw(0.0f, columnHeaderY, contentWidth, kRowHeight, kColumnHeaderColor);
+  Draw(0.0f, contentStart - 1.0f, contentWidth, 1.0f, kColumnDividerColor);
+  if (columnX > 0.0f && contentHeight > columnHeaderY) {
+    Draw(columnX, columnHeaderY, 1.0f, contentHeight - columnHeaderY, kColumnDividerColor);
+  }
+  constexpr float kEnableLabelWidth = 36.0f;
+  if (contentWidth >= kEnableLabelWidth) {
+    const float labelX = (columnX + contentWidth - kEnableLabelWidth) * 0.5f;
+    DrawText("Enable", labelX, columnHeaderY + (kRowHeight - kTextSize) * 0.5f, kTextSize, kTextColor);
+  }
+
+  // The panel dropdown can extend over the column header and rows.
+  DrawHeaderDropdown();
 }
 
 // ---------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------
 
-void PropertiesPanel::OnCursorPos(double x, double y)
+void PropertiesPanel::_TogglePrimActive(const pxr::SdfPath& path)
 {
-  Panel::OnCursorPos(x, y);
+  const pxr::UsdPrim prim = _stage ? _stage->GetPrimAtPath(path) : pxr::UsdPrim();
+  if (!prim) {
+    return;
+  }
 
-  const float scale = std::max(GetContentScale(), 1.0f);
-  _hoverX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
-  _hoverY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
+  const bool active = !prim.IsActive();
+  const std::string action = active ? "Enable Prim" : "Disable Prim";
+  const pxr::SdfLayerHandle layer = _stage->GetEditTarget().GetLayer();
+  if (!layer || !layer->PermissionToEdit()) {
+    logging::Logger::Warning(action + ": edit layer is read-only for " + path.GetString());
+    return;
+  }
+
+  // Capture selection while descendants of an active prim still resolve on the stage.
+  pxr::SdfPathVector selection;
+  if (!active) {
+    selection = scene::GetStageSelectedPrimPaths(_stage);
+  }
+  const auto change = [&] { return prim.SetActive(active); };
+  const bool authored = _clipboard ? _clipboard->Record(action, change) : change();
+  if (!authored) {
+    logging::Logger::Warning(action + ": failed to edit " + path.GetString());
+    return;
+  }
+
+  if (prim.IsActive() != active) {
+    logging::Logger::Warning(action + ": composed active state did not change for " + path.GetString());
+  }
+  else if (!active &&
+           std::erase_if(selection, [&](const pxr::SdfPath& selected) { return selected.HasPrefix(path); }) > 0)
+  {
+    scene::SetStageSelectedPrimPaths(_stage, selection);
+    _lastSelectedPath = selection.empty() ? pxr::SdfPath() : selection.front();
+  }
+
+  OnStageContentsChanged();
+  NotifyStageEdited();
 }
 
 bool PropertiesPanel::OnMouseButton(int button, int action, int mods)
@@ -342,15 +417,26 @@ bool PropertiesPanel::OnMouseButton(int button, int action, int mods)
   if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS)
     return false;
 
-  const int idx = _RowAt(_hoverY);
-  if (idx < 0 || idx >= static_cast<int>(_visibleRows.size()))
+  const float width = GetContentWidth();
+  const int idx = _RowAt(GetCursorLocalY());
+  if (idx < 0 || GetCursorLocalX() < 0.0f || GetCursorLocalX() >= width)
     return false;
 
   const PrimRow& row = _visibleRows[static_cast<size_t>(idx)];
+  const float columnX = EnableColumnStart(width);
+  if (GetCursorLocalX() >= columnX) {
+    const Checkbox checkbox = MakeEnableCheckbox(width, _RowTop(idx), row.active);
+    if (checkbox.GetBounds().x >= 0.0f && checkbox.Contains(GetCursorLocalX(), GetCursorLocalY())) {
+      _TogglePrimActive(row.path);
+    }
+    return true;
+  }
 
-  // Clicks on the toggle column expand / collapse; clicks anywhere else on the row select the prim.
-  const float toggleX = kLeftPad + static_cast<float>(row.depth) * kIndent;
-  const bool onToggle = row.hasChildren && _hoverX >= toggleX && _hoverX <= toggleX + kToggleW + 4.0f;
+  const float labelRight = columnX - kColumnGap;
+  const float toggleX = PrimToggleX(row.depth, labelRight);
+  const float textY = _RowTop(idx) + (kRowHeight - kTextSize) * 0.5f;
+  const bool onToggle = row.hasChildren && textY >= _ContentStart() && toggleX + kTextSize <= labelRight &&
+                        GetCursorLocalX() >= toggleX && GetCursorLocalX() <= toggleX + kToggleW + kToggleGap;
   if (onToggle) {
     const std::string& pathStr = row.path.GetString();
     const auto it = _expandedPaths.find(pathStr);

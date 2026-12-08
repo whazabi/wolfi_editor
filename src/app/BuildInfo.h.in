@@ -1,0 +1,8 @@
+#pragma once
+
+namespace wolfi::app {
+
+inline constexpr char kEditorName[] = "@PROJECT_NAME@";
+inline constexpr char kEditorVersion[] = "@PROJECT_VERSION@";
+
+}  // namespace wolfi::app

@@ -112,6 +112,8 @@ class VulkanDevice {
                            const VkRect2D& scissor) const;
   void EndSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
   void ExecuteSecondaryCommandBuffer(VkCommandBuffer commandBuffer) const;
+  // Width of the longest line, using the same glyph advances as text rendering.
+  [[nodiscard]] float MeasureTextWidth(std::string_view text, float pixelSize) const;
   // Returns a cached GPU image for an SVG or PNG file, loading and uploading it on first use.
   // SVGs are rasterized at pixelWidth x pixelHeight; PNGs keep their native size and are cached per path.
   // Returns kInvalidImage if the file cannot be loaded (the failure is cached and logged once).
@@ -129,20 +131,56 @@ class VulkanDevice {
                                VkDescriptorSet descriptorSet,
                                const ViewportCompositeParams& params) const;
 
-  [[nodiscard]] VkInstance GetInstance() const { return _instance; }
-  [[nodiscard]] VkDevice GetDevice() const { return _device; }
-  [[nodiscard]] VkPhysicalDevice GetPhysicalDevice() const { return _physicalDevice; }
-  [[nodiscard]] uint32_t GetGfxQueueFamilyIndex() const { return _queueFamilies.graphicsFamily; }
-  [[nodiscard]] VmaAllocator GetAllocator() const { return _allocator; }
-  [[nodiscard]] VkSurfaceKHR GetSurface() const { return _surface; }
-  [[nodiscard]] VkSwapchainKHR GetSwapchain() const { return _swapchain; }
-  [[nodiscard]] VkCommandPool GetCommandPool() const { return _commandPool; }
-  [[nodiscard]] VkDescriptorPool GetDescriptorPool() const { return _descriptorPool; }
-  [[nodiscard]] float GetContentScale() const { return _contentScale; }
+  [[nodiscard]] VkInstance GetInstance() const
+  {
+    return _instance;
+  }
+  [[nodiscard]] VkDevice GetDevice() const
+  {
+    return _device;
+  }
+  [[nodiscard]] VkPhysicalDevice GetPhysicalDevice() const
+  {
+    return _physicalDevice;
+  }
+  [[nodiscard]] uint32_t GetGfxQueueFamilyIndex() const
+  {
+    return _queueFamilies.graphicsFamily;
+  }
+  [[nodiscard]] VmaAllocator GetAllocator() const
+  {
+    return _allocator;
+  }
+  [[nodiscard]] VkSurfaceKHR GetSurface() const
+  {
+    return _surface;
+  }
+  [[nodiscard]] VkSwapchainKHR GetSwapchain() const
+  {
+    return _swapchain;
+  }
+  [[nodiscard]] VkCommandPool GetCommandPool() const
+  {
+    return _commandPool;
+  }
+  [[nodiscard]] VkDescriptorPool GetDescriptorPool() const
+  {
+    return _descriptorPool;
+  }
+  [[nodiscard]] float GetContentScale() const
+  {
+    return _contentScale;
+  }
   // Horizontal advance of `text` drawn at pixelSize with `font` (same units as pixelSize). Stops at '\n'.
   [[nodiscard]] float MeasureText(std::string_view text, float pixelSize, Font font = Font::Ui) const;
-  [[nodiscard]] pxr::Hgi* GetHgi() const { return _hgi.get(); }
-  [[nodiscard]] pxr::HgiVulkan* GetHgiVulkan() const { return _hgi.get(); }
+  [[nodiscard]] pxr::Hgi* GetHgi() const
+  {
+    return _hgi.get();
+  }
+  [[nodiscard]] pxr::HgiVulkan* GetHgiVulkan() const
+  {
+    return _hgi.get();
+  }
 
  private:
   struct QueueFamilyIndices {
@@ -375,4 +413,3 @@ class VulkanDevice {
 };
 
 }  // namespace wolfi::render
-

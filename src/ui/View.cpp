@@ -239,20 +239,6 @@ std::array<View*, 2> View::Split(SplitDirection direction, float ratio)
   return {_firstChild.get(), _secondChild.get()};
 }
 
-bool View::CollapseToLeaf()
-{
-  _splitDirection = SplitDirection::None;
-  _splitRatio = kDefaultSplitRatio;
-  _firstChild.reset();
-  _secondChild.reset();
-
-  if (_panel == nullptr) {
-    _panel = std::make_unique<Panel>();
-  }
-
-  return true;
-}
-
 bool View::CollapseToFirstChild()
 {
   if (IsLeaf() || _firstChild == nullptr) {

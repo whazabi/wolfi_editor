@@ -20,18 +20,9 @@ enum class MenuCommand {
   Exit,
   Undo,
   Redo,
-  Cut,
   Copy,
   Paste,
-  ShowViewport,
-  ShowLog,
-  ShowProperties,
-  ShowStageGraph,
-  ShowMaterialGraph,
-  ShowPlayback,
-  ShowScripting,
   KeyboardShortcuts,
-  Documentation,
   About,
   Count
 };
@@ -74,18 +65,18 @@ class MenuBar : public Panel {
   };
 
   void _Execute(const Menu& menu, const MenuItem& item) const;
-  [[nodiscard]] float _Scale() const;
   void _SetCursor(double cursorX, double cursorY);
   void _UpdateHover();
   void _LayoutHeaders();
   [[nodiscard]] int _HeaderAt(float localX, float localY) const;
   [[nodiscard]] int _ItemAt(float localX, float localY) const;
   [[nodiscard]] bool _PopupContains(float localX, float localY) const;
+  // Only valid while a menu is open.
+  [[nodiscard]] Bounds _PopupBounds() const;
 
   std::array<std::function<void()>, static_cast<size_t>(MenuCommand::Count)> _bindings;
   std::vector<Menu> _menus;
-  std::vector<float> _headerX;
-  std::vector<float> _headerWidth;
+  std::vector<Bounds> _headers;
   int _openMenu = -1;
   int _hoveredHeader = -1;
   int _hoveredItem = -1;

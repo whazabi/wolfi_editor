@@ -126,25 +126,6 @@ pxr::GfVec3d CameraUpFromForward(const pxr::GfVec3d& forward, const pxr::GfVec3d
   return pxr::GfCross(right, forward).GetNormalized();
 }
 
-bool ContainsButton(const wolfi::ui::Button& button, float x, float y)
-{
-  return x >= button.x && x <= button.x + button.width && y >= button.y && y <= button.y + button.height;
-}
-
-bool ContainsDropdown(const wolfi::ui::DropdownButton& button, float x, float y)
-{
-  if (ContainsButton(button, x, y)) {
-    return true;
-  }
-  if (!button.IsOpen() || button.options.empty()) {
-    return false;
-  }
-
-  const float popupY = button.y + button.height;
-  const float popupHeight = button.height * static_cast<float>(button.options.size());
-  return x >= button.x && x <= button.x + button.width && y >= popupY && y <= popupY + popupHeight;
-}
-
 pxr::GfVec3d AxisVector(wolfi::ui::TransformAxis axis)
 {
   switch (axis) {
@@ -388,28 +369,23 @@ Viewport::Viewport()
                                                                       {ViewportTool::Rotate, "Rot"},
                                                                       {ViewportTool::Scale, "Scale"}}};
   for (size_t i = 0; i < tools.size(); ++i) {
-    _toolButtons[i].width = kToolButtonSize;
-    _toolButtons[i].height = kToolButtonSize;
+    _toolButtons[i].SetSize(kToolButtonSize, kToolButtonSize);
     _toolButtons[i].label.text = tools[i].second;
     _toolButtons[i].onClick = [this, tool = tools[i].first] { _SelectTool(tool); };
   }
 
-  _rendererButton.width = 144.0f;
-  _rendererButton.height = 22.0f;
+  _rendererButton.SetSize(144.0f, 22.0f);
   _rendererButton.label.text = "Renderer";
 
-  _fpsCheckbox.width = 52.0f;
-  _fpsCheckbox.height = 22.0f;
+  _fpsCheckbox.SetSize(52.0f, 22.0f);
   _fpsCheckbox.text = "FPS";
   _fpsCheckbox.onToggle = [this](bool) { _ResetFrameStats(); };
 
-  _antiAliasingCheckbox.width = 44.0f;
-  _antiAliasingCheckbox.height = 22.0f;
+  _antiAliasingCheckbox.SetSize(44.0f, 22.0f);
   _antiAliasingCheckbox.text = "AA";
   _antiAliasingCheckbox.onToggle = [this](bool) { _ApplyAntiAliasingSetting(); };
 
-  _shadowButton.width = 104.0f;
-  _shadowButton.height = 22.0f;
+  _shadowButton.SetSize(104.0f, 22.0f);
   _shadowButton.options = kShadowModeLabels;
   _shadowButton.label.text = kShadowModeLabels[static_cast<size_t>(_shadowModeIndex)];
   _shadowButton.onSelect = [this](int index) {
@@ -421,8 +397,7 @@ Viewport::Viewport()
     _ApplyShadowSetting();
   };
 
-  _navigationButton.width = 92.0f;
-  _navigationButton.height = 22.0f;
+  _navigationButton.SetSize(92.0f, 22.0f);
   _navigationButton.label.text = "Editor";
   _navigationButton.options = {"Editor", "Ego"};
   _navigationButton.onSelect = [this](int index) {
@@ -621,10 +596,11 @@ void Viewport::Draw()
     _toolButtons[i].Draw(*this);
     const ViewportTool tool = static_cast<ViewportTool>(i);
     if (tool == _activeTool) {
-      Panel::Draw(_toolButtons[i].x + 3.0f,
-                  _toolButtons[i].y + 3.0f,
+      const Bounds& bounds = _toolButtons[i].GetBounds();
+      Panel::Draw(bounds.x + 3.0f,
+                  bounds.y + 3.0f,
                   4.0f,
-                  _toolButtons[i].height - 6.0f,
+                  bounds.height - 6.0f,
                   render::Color{0.35f, 0.68f, 1.0f, 1.0f});
     }
   }
@@ -636,9 +612,8 @@ void Viewport::OnCursorPos(double x, double y)
 {
   Panel::OnCursorPos(x, y);
 
-  const float scale = std::max(GetContentScale(), 1.0f);
-  const float localX = (static_cast<float>(x) - static_cast<float>(_bounds.offset.x)) / scale;
-  const float localY = (static_cast<float>(y) - static_cast<float>(_bounds.offset.y)) / scale;
+  const float localX = GetCursorLocalX();
+  const float localY = GetCursorLocalY();
   _LayoutControls();
   for (Button& button : _toolButtons) {
     button.OnCursorPos(localX, localY);
@@ -690,9 +665,8 @@ bool Viewport::OnMouseButton(int button, int action, int mods)
     return true;
   }
 
-  const float scale = std::max(GetContentScale(), 1.0f);
-  const float localX = (static_cast<float>(_lastCursorX) - static_cast<float>(_bounds.offset.x)) / scale;
-  const float localY = (static_cast<float>(_lastCursorY) - static_cast<float>(_bounds.offset.y)) / scale;
+  const float localX = GetCursorLocalX();
+  const float localY = GetCursorLocalY();
   const bool controlsCaptureClick = _PointerOverControls(localX, localY) || _navigationButton.IsOpen() ||
                                     _rendererButton.IsOpen() ||
                                     (_rendererSupportsShadowModes && _shadowButton.IsOpen());
@@ -944,12 +918,12 @@ bool Viewport::_PointerInContent(float localX, float localY) const
 bool Viewport::_PointerOverControls(float localX, float localY) const
 {
   const bool overToolButton = std::any_of(_toolButtons.begin(), _toolButtons.end(), [&](const Button& button) {
-    return ContainsButton(button, localX, localY);
+    return button.Contains(localX, localY);
   });
-  return overToolButton || ContainsDropdown(_navigationButton, localX, localY) ||
-         ContainsDropdown(_rendererButton, localX, localY) || _fpsCheckbox.Contains(localX, localY) ||
+  return overToolButton || _navigationButton.Contains(localX, localY) ||
+         _rendererButton.Contains(localX, localY) || _fpsCheckbox.Contains(localX, localY) ||
          (_rendererSupportsAntiAliasing && _antiAliasingCheckbox.Contains(localX, localY)) ||
-         (_rendererSupportsShadowModes && ContainsDropdown(_shadowButton, localX, localY));
+         (_rendererSupportsShadowModes && _shadowButton.Contains(localX, localY));
 }
 
 pxr::GfMatrix4d Viewport::_ComputeProjectionMatrix(uint32_t width, uint32_t height) const
@@ -1189,26 +1163,13 @@ void Viewport::_DrawSelectionBox()
     return;
   }
 
-  const float scale = std::max(GetContentScale(), 1.0f);
-  const float x0 = (static_cast<float>(std::min(_selectionStartX, _selectionCurrentX)) -
-                    static_cast<float>(_bounds.offset.x)) /
-                   scale;
-  const float y0 = (static_cast<float>(std::min(_selectionStartY, _selectionCurrentY)) -
-                    static_cast<float>(_bounds.offset.y)) /
-                   scale;
-  const float x1 = (static_cast<float>(std::max(_selectionStartX, _selectionCurrentX)) -
-                    static_cast<float>(_bounds.offset.x)) /
-                   scale;
-  const float y1 = (static_cast<float>(std::max(_selectionStartY, _selectionCurrentY)) -
-                    static_cast<float>(_bounds.offset.y)) /
-                   scale;
-  const float w = std::max(x1 - x0, 1.0f);
-  const float h = std::max(y1 - y0, 1.0f);
-  Panel::Draw(x0, y0, w, h, render::Color{0.25f, 0.48f, 0.90f, 0.18f});
-  Panel::Draw(x0, y0, w, 2.0f, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
-  Panel::Draw(x0, y0 + h - 2.0f, w, 2.0f, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
-  Panel::Draw(x0, y0, 2.0f, h, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
-  Panel::Draw(x0 + w - 2.0f, y0, 2.0f, h, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
+  const float x0 = ToLocalX(std::min(_selectionStartX, _selectionCurrentX));
+  const float y0 = ToLocalY(std::min(_selectionStartY, _selectionCurrentY));
+  const float x1 = ToLocalX(std::max(_selectionStartX, _selectionCurrentX));
+  const float y1 = ToLocalY(std::max(_selectionStartY, _selectionCurrentY));
+  const Bounds box{x0, y0, std::max(x1 - x0, 1.0f), std::max(y1 - y0, 1.0f)};
+  Panel::Draw(box, render::Color{0.25f, 0.48f, 0.90f, 0.18f});
+  DrawBorder(box, 2.0f, render::Color{0.35f, 0.68f, 1.0f, 0.9f});
 }
 
 void Viewport::_FrameRange(const pxr::GfRange3d& range)
@@ -1298,9 +1259,7 @@ void Viewport::_SetCursorCaptured(bool captured)
 
   _cursorCaptured = captured;
   _hasLastCursor = false;
-  if (onCursorCaptureChanged) {
-    onCursorCaptureChanged(captured);
-  }
+  NotifyCursorCaptureChanged(captured);
 }
 
 void Viewport::_UpdateHydraSelection()
@@ -1868,25 +1827,23 @@ void Viewport::_LayoutControls()
 {
   const float width = GetContentWidth();
   const float controlsY = _header.size + kControlsTopMargin;
-  _navigationButton.x = kControlsX + kNavigationLabelWidth + kControlGap;
-  _navigationButton.y = controlsY + (kControlsRowHeight - _navigationButton.height) * 0.5f;
-  _rendererButton.x = std::max(12.0f, width - _rendererButton.width - 12.0f);
-  _rendererButton.y = 3.0f;
-  _fpsCheckbox.x = std::max(12.0f, _rendererButton.x - _fpsCheckbox.width - kControlGap);
-  _fpsCheckbox.y = _rendererButton.y;
-  _antiAliasingCheckbox.x = std::max(12.0f, _fpsCheckbox.x - _antiAliasingCheckbox.width - kControlGap);
-  _antiAliasingCheckbox.y = _rendererButton.y;
+  _navigationButton.SetPosition(kControlsX + kNavigationLabelWidth + kControlGap,
+                                controlsY + (kControlsRowHeight - _navigationButton.GetBounds().height) * 0.5f);
+
+  constexpr float kRendererRowY = 3.0f;
+  const float rendererX = std::max(12.0f, width - _rendererButton.GetBounds().width - 12.0f);
+  _rendererButton.SetPosition(rendererX, kRendererRowY);
+  const float fpsX = std::max(12.0f, rendererX - _fpsCheckbox.GetBounds().width - kControlGap);
+  _fpsCheckbox.SetPosition(fpsX, kRendererRowY);
+  const float antiAliasingX = std::max(12.0f, fpsX - _antiAliasingCheckbox.GetBounds().width - kControlGap);
+  _antiAliasingCheckbox.SetPosition(antiAliasingX, kRendererRowY);
   // Keep the shadow dropdown next to the FPS checkbox when the AA checkbox is hidden.
-  const float shadowAnchorX = _rendererSupportsAntiAliasing ? _antiAliasingCheckbox.x : _fpsCheckbox.x;
-  _shadowButton.x = std::max(12.0f, shadowAnchorX - _shadowButton.width - kControlGap);
-  _shadowButton.y = _rendererButton.y;
+  const float shadowAnchorX = _rendererSupportsAntiAliasing ? antiAliasingX : fpsX;
+  _shadowButton.SetPosition(std::max(12.0f, shadowAnchorX - _shadowButton.GetBounds().width - kControlGap), kRendererRowY);
 
   float toolY = controlsY + kControlsRowHeight + 16.0f;
   for (Button& button : _toolButtons) {
-    button.x = kControlsX;
-    button.y = toolY;
-    button.width = kToolButtonSize;
-    button.height = kToolButtonSize;
+    button.SetPosition(kControlsX, toolY);
     toolY += kToolButtonSize + kToolButtonGap;
   }
 }

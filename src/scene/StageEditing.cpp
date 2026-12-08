@@ -6,7 +6,10 @@
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/usd/usd/prim.h>
+#include <pxr/usd/sdf/copyUtils.h>
+#include <pxr/usd/sdf/primSpec.h>
 #include <pxr/usd/usd/primRange.h>
+#include <pxr/usd/usd/stagePopulationMask.h>
 #include <pxr/usd/usd/references.h>
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/scope.h>
@@ -279,13 +282,11 @@ bool ImportMaterialXAndBind(const pxr::UsdStageRefPtr& stage,
   return true;
 }
 
-size_t DeleteStagePrims(const pxr::UsdStageRefPtr& stage, const pxr::SdfPathVector& paths)
-{
-  if (stage == nullptr) {
-    return 0;
-  }
+namespace {
 
-  // Drop invalid paths and anything already covered by a selected ancestor.
+// Drops invalid paths, duplicates and anything already covered by an ancestor in the list.
+pxr::SdfPathVector GetRootPrimPaths(const pxr::SdfPathVector& paths)
+{
   pxr::SdfPathVector roots;
   for (const pxr::SdfPath& path : paths) {
     if (path.IsEmpty() || !path.IsPrimPath() || path == pxr::SdfPath::AbsoluteRootPath()) {
@@ -298,9 +299,19 @@ size_t DeleteStagePrims(const pxr::UsdStageRefPtr& stage, const pxr::SdfPathVect
       roots.push_back(path);
     }
   }
+  return roots;
+}
+
+}  // namespace
+
+size_t DeleteStagePrims(const pxr::UsdStageRefPtr& stage, const pxr::SdfPathVector& paths)
+{
+  if (stage == nullptr) {
+    return 0;
+  }
 
   size_t removed = 0;
-  for (const pxr::SdfPath& path : roots) {
+  for (const pxr::SdfPath& path : GetRootPrimPaths(paths)) {
     if (!stage->GetPrimAtPath(path).IsValid()) {
       continue;
     }
@@ -316,6 +327,75 @@ size_t DeleteStagePrims(const pxr::UsdStageRefPtr& stage, const pxr::SdfPathVect
     ++removed;
   }
   return removed;
+}
+
+CopiedPrims CopyStagePrims(const pxr::UsdStageRefPtr& stage, const pxr::SdfPathVector& paths)
+{
+  CopiedPrims copied;
+  if (stage == nullptr) {
+    return copied;
+  }
+
+  pxr::SdfPathVector roots;
+  for (const pxr::SdfPath& path : GetRootPrimPaths(paths)) {
+    if (stage->GetPrimAtPath(path).IsValid()) {
+      roots.push_back(path);
+    }
+  }
+  if (roots.empty()) {
+    return copied;
+  }
+
+  // Flatten only the copied prims (plus their ancestors) so the copy carries everything composed into
+  // them, including content from references, and keeps working if the originals change or go away.
+  // The session layer only holds editor state such as the selection, so it is left out.
+  pxr::UsdStageRefPtr masked = pxr::UsdStage::OpenMasked(stage->GetRootLayer(), pxr::UsdStagePopulationMask(roots));
+  if (masked == nullptr) {
+    return copied;
+  }
+  copied.layer = masked->Flatten(/*addSourceFileComment=*/false);
+  if (copied.layer == nullptr) {
+    return copied;
+  }
+  for (const pxr::SdfPath& path : roots) {
+    if (copied.layer->GetPrimAtPath(path)) {
+      copied.paths.push_back(path);
+    }
+  }
+  return copied;
+}
+
+pxr::SdfPathVector PasteStagePrims(const pxr::UsdStageRefPtr& stage, const CopiedPrims& copied)
+{
+  pxr::SdfPathVector pasted;
+  if (stage == nullptr || copied.layer == nullptr) {
+    return pasted;
+  }
+
+  const pxr::SdfLayerHandle target = stage->GetEditTarget().GetLayer();
+  for (const pxr::SdfPath& source : copied.paths) {
+    // Paste next to the original; fall back to /World when its parent no longer exists.
+    pxr::SdfPath parent = source.GetParentPath();
+    if (parent != pxr::SdfPath::AbsoluteRootPath() && !stage->GetPrimAtPath(parent).IsValid()) {
+      parent = kWorldPath;
+      if (!stage->GetPrimAtPath(parent).IsValid()) {
+        pxr::UsdGeomXform::Define(stage, parent);
+      }
+    }
+
+    const pxr::SdfPath destination = MakeUniqueChildPath(stage, parent, source.GetName());
+    if (parent != pxr::SdfPath::AbsoluteRootPath() && !pxr::SdfCreatePrimInLayer(target, parent)) {
+      continue;
+    }
+    // SdfCopySpec also retargets relationships and connections that point inside the copied prim.
+    if (!pxr::SdfCopySpec(copied.layer, source, target, destination)) {
+      wolfi::logging::Logger::Warning("Paste: failed to copy " + source.GetString());
+      continue;
+    }
+    wolfi::logging::Logger::Log("Paste: " + source.GetString() + " -> " + destination.GetString());
+    pasted.push_back(destination);
+  }
+  return pasted;
 }
 
 }  // namespace wolfi::scene

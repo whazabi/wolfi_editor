@@ -1,17 +1,17 @@
 #pragma once
 
 #include "render/VulkanDevice.h"
+#include "scene/StageEditing.h"
 #include "ui/ContextMenu.h"
+#include "ui/HelpDialog.h"
 #include "ui/MenuBar.h"
 #include "ui/Panel.h"
-#include "ui/ShortcutsDialog.h"
 #include "ui/View.h"
 #include "ui/functions/Clipboard.h"
 
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/stageCache.h>
 
-#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -54,9 +54,6 @@ class Workspace {
   bool Undo();
   bool Redo();
 
-  std::array<ui::View*, 2> SplitView(double cursorX, double cursorY, ui::SplitDirection direction, float ratio = 0.5f);
-  bool CollapseView(double cursorX, double cursorY);
-  bool ResizeSplit(double cursorX, double cursorY, float ratio);
   bool SwapViews(double firstCursorX, double firstCursorY, double secondCursorX, double secondCursorY);
 
  private:
@@ -64,11 +61,22 @@ class Workspace {
   void _BindMenuCommands();
   void _OpenStageFromDialog();
   void _ImportStageFromDialog();
+  // Writes the stage to the current save path, or asks for one (Save As) if there is none yet.
+  void _SaveStage();
+  // Asks for a file to save the stage to and makes it the current save path on success.
+  void _SaveStageAsFromDialog();
+  // Exports the stage's root layer (not the session layer) to `path`. Returns false on failure.
+  bool _WriteStage(const std::string& path);
+  void _Exit();
   // Shows the USD file dialog; returns an empty string if cancelled or the file type is unsupported.
   [[nodiscard]] std::string _PickUsdFile(std::string_view action) const;
   // Records `change` as an undoable step and notifies the panels if it modified the stage.
   bool _RecordStageEdit(std::string label, const std::function<bool()>& change);
   bool _DeleteSelectedPrims();
+  // Copies the selected prims. Returns false when nothing is selected.
+  bool _CopySelectedPrims();
+  // Pastes the copied prims as an undoable step and selects them. Returns false when nothing was copied.
+  bool _PastePrims();
   [[nodiscard]] float _ContentScale() const;
   void _RenderOverlayPanel(ui::Panel& panel);
   void _ConfigurePanel(ui::Panel& panel);
@@ -77,12 +85,11 @@ class Workspace {
   void _RefreshActivePanels();
   void _RebuildActivePanels();
   void _ReleaseActivePanelRenderResources();
-  [[nodiscard]] float _ContextMenuScale() const;
   void _OpenContextMenu(std::vector<ui::ContextMenuItem> items);
   void _CloseContextMenu();
   void _UpdateContextMenuHover(double cursorX, double cursorY);
   bool _HandleContextMenuMouseButton(int button, int action);
-  void _OpenShortcutsDialog();
+  void _OpenHelpDialog(ui::HelpDialog::Page page);
   bool _OpenPanelContextMenu(ui::Panel& panel);
   void _ApplySplitChange(const std::function<bool()>& change);
   void _OnClipboardRestored();
@@ -98,9 +105,9 @@ class Workspace {
   // Overlay covering the whole window; the context menu is drawn into it so it lies above all panels.
   ui::Panel _contextMenuPanel;
   ui::ContextMenu _contextMenu;
-  // Full-window overlay for the modal Help > Keyboard Shortcuts dialog, drawn above everything else.
+  // Full-window overlay for Help dialogs, drawn above everything else.
   ui::Panel _dialogPanel;
-  ui::ShortcutsDialog _shortcutsDialog;
+  ui::HelpDialog _helpDialog;
   // Laid out above the panel area; its bounds cover the whole window so dropdowns can overlap the panels.
   ui::MenuBar _menuBar;
   ui::Panel* _pointerPanel = nullptr;
@@ -115,7 +122,11 @@ class Workspace {
   double _lastFrameTime = 0.0;
 
   pxr::UsdStageRefPtr _stage;
-  pxr::UsdStageCache::Id _cachedStageId;
+  // File the stage was last saved to with Save As. Empty for new stages and after Open, so that Save never
+  // overwrites the opened file (the editor stage references it, so that would create a reference cycle).
+  std::string _savePath;
+  // Prims copied with Edit > Copy (Ctrl+C); kept across Open so they can be pasted into another stage.
+  scene::CopiedPrims _copiedPrims;
   std::shared_ptr<scene::PlaybackState> _playbackState;
   std::shared_ptr<ui::functions::Clipboard> _clipboard = std::make_shared<ui::functions::Clipboard>();
   GLFWwindow* _window = nullptr;
