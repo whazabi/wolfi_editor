@@ -353,6 +353,16 @@ void Workspace::OnKey(int key, int action, int mods)
     return;
   }
 
+  // Ctrl+C copies the selected prims, Ctrl+V pastes them.
+  if (action == GLFW_PRESS && !textInputActive && (mods & GLFW_MOD_CONTROL) != 0 && (mods & GLFW_MOD_SHIFT) == 0) {
+    if (IsLayoutKey(key, 'c', GLFW_KEY_C) && _CopySelectedPrims()) {
+      return;
+    }
+    if (IsLayoutKey(key, 'v', GLFW_KEY_V) && _PastePrims()) {
+      return;
+    }
+  }
+
   // Ctrl+S saves the stage, Ctrl+Shift+S saves it under a new name.
   if (action == GLFW_PRESS && !textInputActive && (mods & GLFW_MOD_CONTROL) != 0 && IsLayoutKey(key, 's', GLFW_KEY_S)) {
     if ((mods & GLFW_MOD_SHIFT) != 0) {
@@ -394,6 +404,8 @@ void Workspace::_BindMenuCommands()
   _menuBar.Bind(ui::MenuCommand::Exit, [this] { _Exit(); });
   _menuBar.Bind(ui::MenuCommand::Undo, [this] { Undo(); });
   _menuBar.Bind(ui::MenuCommand::Redo, [this] { Redo(); });
+  _menuBar.Bind(ui::MenuCommand::Copy, [this] { _CopySelectedPrims(); });
+  _menuBar.Bind(ui::MenuCommand::Paste, [this] { _PastePrims(); });
   _menuBar.Bind(ui::MenuCommand::KeyboardShortcuts, [this] { _OpenShortcutsDialog(); });
 }
 
@@ -544,6 +556,45 @@ bool Workspace::_DeleteSelectedPrims()
 
   scene::ClearStageSelectedPrimPath(_stage);
   _RecordStageEdit("Delete", [&] { return scene::DeleteStagePrims(_stage, selected) > 0; });
+  return true;
+}
+
+bool Workspace::_CopySelectedPrims()
+{
+  if (_stage == nullptr) {
+    return false;
+  }
+  const pxr::SdfPathVector selected = scene::GetStageSelectedPrimPaths(_stage);
+  if (selected.empty()) {
+    return false;
+  }
+
+  scene::CopiedPrims copied = scene::CopyStagePrims(_stage, selected);
+  if (copied.IsEmpty()) {
+    logging::Logger::Warning("Copy: nothing could be copied");
+    return true;
+  }
+  logging::Logger::Log("Copy: copied " + std::to_string(copied.paths.size()) + " prim(s)");
+  _copiedPrims = std::move(copied);
+  return true;
+}
+
+bool Workspace::_PastePrims()
+{
+  if (_stage == nullptr || _copiedPrims.IsEmpty()) {
+    return false;
+  }
+
+  pxr::SdfPathVector pasted;
+  const bool changed = _RecordStageEdit("Paste", [&] {
+    pasted = scene::PasteStagePrims(_stage, _copiedPrims);
+    return !pasted.empty();
+  });
+  if (!changed) {
+    logging::Logger::Error("Paste: failed to paste the copied prims");
+    return true;
+  }
+  scene::SetStageSelectedPrimPaths(_stage, pasted);
   return true;
 }
 

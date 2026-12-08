@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/sdf/path.h>
 #include <pxr/usd/usd/stage.h>
 
@@ -47,5 +48,27 @@ bool ImportMaterialXAndBind(const pxr::UsdStageRefPtr& stage,
 // weaker layers, references or payloads) are deactivated instead. Paths nested below
 // another path in the list are skipped. Returns the number of prims removed.
 size_t DeleteStagePrims(const pxr::UsdStageRefPtr& stage, const pxr::SdfPathVector& paths);
+
+// Prims copied with CopyStagePrims: a standalone layer holding the flattened prims at their original paths.
+struct CopiedPrims {
+  pxr::SdfLayerRefPtr layer;
+  // Paths of the copied prims in `layer` (nested selections are skipped).
+  pxr::SdfPathVector paths;
+
+  [[nodiscard]] bool IsEmpty() const
+  {
+    return layer == nullptr || paths.empty();
+  }
+};
+
+// Copies the given prims with their subtrees, fully composed (content from references included), into a
+// new layer that does not depend on the stage anymore. Paths nested below another path in the list are
+// skipped. Returns an empty result if nothing could be copied.
+[[nodiscard]] CopiedPrims CopyStagePrims(const pxr::UsdStageRefPtr& stage, const pxr::SdfPathVector& paths);
+
+// Pastes the copied prims into the stage's edit target, each next to its original (same parent, so the
+// same place in the scene) under a unique name, or under /World if that parent no longer exists.
+// Returns the paths of the new prims.
+pxr::SdfPathVector PasteStagePrims(const pxr::UsdStageRefPtr& stage, const CopiedPrims& copied);
 
 }  // namespace wolfi::scene

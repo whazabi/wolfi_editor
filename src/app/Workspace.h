@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/VulkanDevice.h"
+#include "scene/StageEditing.h"
 #include "ui/ContextMenu.h"
 #include "ui/MenuBar.h"
 #include "ui/Panel.h"
@@ -71,6 +72,10 @@ class Workspace {
   // Records `change` as an undoable step and notifies the panels if it modified the stage.
   bool _RecordStageEdit(std::string label, const std::function<bool()>& change);
   bool _DeleteSelectedPrims();
+  // Copies the selected prims. Returns false when nothing is selected.
+  bool _CopySelectedPrims();
+  // Pastes the copied prims as an undoable step and selects them. Returns false when nothing was copied.
+  bool _PastePrims();
   [[nodiscard]] float _ContentScale() const;
   void _RenderOverlayPanel(ui::Panel& panel);
   void _ConfigurePanel(ui::Panel& panel);
@@ -116,6 +121,8 @@ class Workspace {
   // File the stage was last saved to with Save As. Empty for new stages and after Open, so that Save never
   // overwrites the opened file (the editor stage references it, so that would create a reference cycle).
   std::string _savePath;
+  // Prims copied with Edit > Copy (Ctrl+C); kept across Open so they can be pasted into another stage.
+  scene::CopiedPrims _copiedPrims;
   std::shared_ptr<scene::PlaybackState> _playbackState;
   std::shared_ptr<ui::functions::Clipboard> _clipboard = std::make_shared<ui::functions::Clipboard>();
   GLFWwindow* _window = nullptr;

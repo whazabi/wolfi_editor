@@ -20,17 +20,9 @@ enum class MenuCommand {
   Exit,
   Undo,
   Redo,
-  Cut,
   Copy,
   Paste,
-  ShowViewport,
-  ShowLog,
-  ShowProperties,
-  ShowStageGraph,
-  ShowMaterialGraph,
-  ShowPlayback,
   KeyboardShortcuts,
-  Documentation,
   About,
   Count
 };
