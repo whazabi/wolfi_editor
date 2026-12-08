@@ -5,7 +5,7 @@ Vulkan based desktop UI for WolfKano - a Hydra-based renderer- for previewing US
 
 The editor requires OpenUSD 26.08 or newer with imaging and Vulkan support. CMake also needs to find GLFW and GLM.
 
-Set the editor release version in `vcpkg.json` under `version`. Rebuilding updates the window title, `wolfi-editor --version`, package filenames, and the packaged `VERSIONS.txt`.
+Set the app name and release version in `vcpkg.json` under `$app-name` and `version`. The name starts with a letter or digit and can contain letters, digits, hyphens, and underscores. Rebuilding updates the executable, window title, `--version` output, package filenames, and packaged `VERSIONS.txt`.
 
 ### Convenience wrappers
 
@@ -33,7 +33,7 @@ tools, CMake, Ninja, vcpkg, and NSIS 3 installed. For a portable NSIS
 installation, add the directory containing `makensis.exe` to `PATH`.
 
 ```powershell
-.\make.ps1 deploy                          # dist/wolfi-editor-<ver>-windows-x86_64.exe
+.\make.ps1 deploy                          # dist/WolfiKano-<ver>-windows-x86_64.exe
 .\make.ps1 deploy -HdWolfi                 # + HdWolfi from external/wolfkano (…-hdwolfi.exe)
 .\make.ps1 deploy -Jobs 4 -DeployDistDir artifacts
 ```
@@ -49,7 +49,7 @@ of the logical CPU count and one job per 5 GiB of RAM, with a minimum of one.
 On Linux, use GNU Make.
 
 ```bash
-make deploy                 # dist/wolfi-editor-<ver>-linux-x86_64.AppImage
+make deploy                 # dist/WolfiKano-<ver>-linux-x86_64.AppImage
 make deploy HDWOLFI=1       # + HdWolfi from external/wolfkano (…-hdwolfi.AppImage)
 make deploy DEPLOY_FORMAT=TXZ            # .tar.xz instead (for hosts without FUSE)
 ```
@@ -61,15 +61,15 @@ End users only need a current Vulkan GPU driver (which provides `libvulkan.so.1`
 and a desktop X11/GL stack. glibc, libstdc++, X11/GL and the Vulkan loader come from
 the host; everything else is bundled and stripped (~32 MB, ~47 MB with HdWolfi).
 
-Run it with `chmod +x wolfi-editor-*.AppImage && ./wolfi-editor-*.AppImage`. Without
-FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./wolfi-editor.sh`.
+Run it with `chmod +x WolfiKano-*.AppImage && ./WolfiKano-*.AppImage`. Without
+FUSE, add `--appimage-extract-and-run` or use the `.tar.xz` and start `./WolfiKano.sh`.
 
 - The first run builds all vcpkg dependencies (OpenUSD included) in the container,
   which takes a while; later runs reuse the cache in `~/.cache/wolfi-deploy` (`DEPLOY_CACHE`).
 - Parallel jobs default to min(cores, RAM / 5 GB) because OpenUSD needs 2-3 GB per
   compile job. Override with `JOBS=<n>` or `DEPLOY_GB_PER_JOB=<n>`.
 - Your user needs access to the Docker daemon (`docker` group).
-- The launcher `wolfi-editor.sh` sets `HGI_ENABLE_VULKAN=1`. The AppImage's generated
+- The launcher `WolfiKano.sh` sets `HGI_ENABLE_VULKAN=1`. The AppImage's generated
   `AppRun` runs it through the desktop file's `Exec=`.
 - `deploy/vcpkg-ports/shader-slang` swaps Slang's default prebuilt Linux binaries
   (glibc 2.34) for Slang's official glibc-2.28 build. Update its version and SHA512
@@ -114,7 +114,7 @@ For example, from the editor checkout with a sibling HdWolfi Linux Debug build:
 
 ```bash
 plugin="$(realpath ../whazabi_renderer/build-hydra-2608/plugin/usd/Debug/hdWolfi/resources/plugInfo.json)"
-PXR_PLUGINPATH_NAME="$plugin${PXR_PLUGINPATH_NAME:+:$PXR_PLUGINPATH_NAME}" ./build/wolfi-editor.sh
+PXR_PLUGINPATH_NAME="$plugin${PXR_PLUGINPATH_NAME:+:$PXR_PLUGINPATH_NAME}" ./build/WolfiKano.sh
 ```
 
 On Windows, from PowerShell with the matching Debug bundle:

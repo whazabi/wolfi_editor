@@ -14,11 +14,17 @@ endif()
 set(WOLFI_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WOLFI_MANIFEST}")
 file(READ "${WOLFI_MANIFEST}" WOLFI_MANIFEST_JSON)
+string(JSON WOLFI_APP_NAME GET "${WOLFI_MANIFEST_JSON}" "$app-name")
 string(JSON WOLFI_EDITOR_VERSION GET "${WOLFI_MANIFEST_JSON}" version)
 
-project(wolfi-editor VERSION "${WOLFI_EDITOR_VERSION}" LANGUAGES CXX)
+if(NOT WOLFI_APP_NAME MATCHES "^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    message(FATAL_ERROR "Set $app-name in vcpkg.json to a name using letters, digits, hyphens, or underscores, starting with a letter or digit.")
+endif()
 
-configure_file(src/app/BuildVersion.h.in generated/app/BuildVersion.h @ONLY)
+project("${WOLFI_APP_NAME}" VERSION "${WOLFI_EDITOR_VERSION}" LANGUAGES CXX)
+
+configure_file(src/app/BuildInfo.h.in generated/app/BuildInfo.h @ONLY)
+file(CONFIGURE OUTPUT app-name.txt CONTENT "@PROJECT_NAME@\n" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -334,14 +340,9 @@ endif()
 # Generate a thin launcher script next to the binary so developers can use
 # it directly or in IDE run configurations.
 if(UNIX AND NOT APPLE)
-    set(_WOLFI_LAUNCHER_CONTENT
-        "#!/usr/bin/env bash\n"
-        "export HGI_ENABLE_VULKAN=\"\${HGI_ENABLE_VULKAN:-1}\"\n"
-        "exec \"$(dirname \"$0\")/wolfi-editor\" \"$@\"\n"
-    )
-    file(GENERATE
-        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wolfi-editor.sh"
-        CONTENT "#!/usr/bin/env bash\nexport HGI_ENABLE_VULKAN=\"\${HGI_ENABLE_VULKAN:-1}\"\nexec \"$(dirname \"$0\")/wolfi-editor\" \"$@\"\n"
+    set(WOLFI_LAUNCHER_EXECUTABLE "${PROJECT_NAME}")
+    configure_file(deploy/linux/launcher.sh.in "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.sh"
+        @ONLY
         FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
     )
 endif()
@@ -352,6 +353,7 @@ target_include_directories(wolfi-editor PRIVATE
 )
 
 set_target_properties(wolfi-editor PROPERTIES
+    OUTPUT_NAME "${PROJECT_NAME}"
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
 

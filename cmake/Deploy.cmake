@@ -2,10 +2,10 @@
 #
 # Layout (rooted at CMAKE_INSTALL_PREFIX, which on Linux
 # is also the AppImage AppDir):
-#   wolfi-editor.sh              launcher (Linux; run by the AppImage's AppRun)
+#   <app-name>.sh                launcher (Linux; run by the AppImage's AppRun)
 #   share/applications, share/icons   desktop entry + icon (Linux)
 #   VERSIONS.txt, licenses/
-#   bin/wolfi-editor[.exe]       RUNPATH $ORIGIN
+#   bin/<app-name>[.exe]         RUNPATH $ORIGIN
 #   bin/<usd shared libs>        all of them: USD dlopens plugins beyond the link closure
 #   bin/usd/                     USD plugInfo tree (LibraryPath ../../libusd_*.so -> bin/)
 #   bin/plugins/usd/             USD renderer and file format plugins (Windows)
@@ -147,19 +147,25 @@ endforeach()
 
 if(UNIX AND NOT APPLE)
     set(WOLFI_DEPLOY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deploy/linux")
+    set(WOLFI_DEPLOY_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/deploy")
+    set(WOLFI_LAUNCHER_EXECUTABLE "${WOLFI_INSTALL_BIN_DIR}/${PROJECT_NAME}")
+    configure_file("${WOLFI_DEPLOY_DIR}/launcher.sh.in"
+        "${WOLFI_DEPLOY_GENERATED_DIR}/${PROJECT_NAME}.sh" @ONLY)
+    configure_file("${WOLFI_DEPLOY_DIR}/application.desktop.in"
+        "${WOLFI_DEPLOY_GENERATED_DIR}/${PROJECT_NAME}.desktop" @ONLY)
     # Launcher (sets HGI_ENABLE_VULKAN before USD loads). The desktop file's
     # Exec= names it, so CPack's generated AppImage AppRun runs it; tarball
-    # users start it directly. Its name must differ from bin/wolfi-editor
+    # users start it directly. Its name must differ from the executable's
     # because CPack resolves Exec= by bare file name.
-    install(PROGRAMS "${WOLFI_DEPLOY_DIR}/wolfi-editor.sh" DESTINATION ".")
+    install(PROGRAMS "${WOLFI_DEPLOY_GENERATED_DIR}/${PROJECT_NAME}.sh" DESTINATION ".")
     # freedesktop locations; CPack's AppImage generator links both into the
     # AppDir root (they must not already be there).
-    install(FILES "${WOLFI_DEPLOY_DIR}/wolfi-editor.desktop"
+    install(FILES "${WOLFI_DEPLOY_GENERATED_DIR}/${PROJECT_NAME}.desktop"
         DESTINATION "share/applications")
     # Named after the desktop file's Icon= entry.
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/app_icon.svg"
         DESTINATION "share/icons/hicolor/scalable/apps"
-        RENAME "wolfi-editor.svg")
+        RENAME "${PROJECT_NAME}.svg")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -187,7 +193,7 @@ if(WIN32)
         set(_post_excludes [==[@WOLFI_SYSTEM_LIB_POST_EXCLUDES@]==])
         file(GLOB_RECURSE _libraries "${_bin}/*.dll")
         file(GET_RUNTIME_DEPENDENCIES
-            EXECUTABLES "${_bin}/wolfi-editor.exe"
+            EXECUTABLES "${_bin}/@PROJECT_NAME@.exe"
             LIBRARIES ${_libraries}
             DIRECTORIES ${_search_dirs}
             PRE_EXCLUDE_REGEXES ${_pre_excludes}
@@ -218,7 +224,7 @@ if(GIT_EXECUTABLE)
         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 endif()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/VERSIONS.txt"
-    "wolfi-editor: ${PROJECT_VERSION} (${WOLFI_GIT_DESCRIBE})\n"
+    "${PROJECT_NAME}: ${PROJECT_VERSION} (${WOLFI_GIT_DESCRIBE})\n"
     "OpenUSD: ${PXR_VERSION}\n"
     "${WOLFI_HDWOLFI_VERSION_LINE}\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/VERSIONS.txt" DESTINATION ".")
@@ -275,12 +281,13 @@ else()
 endif()
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" WOLFI_PACKAGE_OS)
 
-set(CPACK_PACKAGE_NAME "wolfi-editor")
+set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
 set(CPACK_PACKAGE_VENDOR "whazabi")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Vulkan-based USD scene editor")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_FILE_NAME
-    "wolfi-editor-${PROJECT_VERSION}-${WOLFI_PACKAGE_OS}-${WOLFI_PACKAGE_ARCH}${WOLFI_PACKAGE_SUFFIX}")
+    "${PROJECT_NAME}-${PROJECT_VERSION}-${WOLFI_PACKAGE_OS}-${WOLFI_PACKAGE_ARCH}${WOLFI_PACKAGE_SUFFIX}")
+file(CONFIGURE OUTPUT portable-package-name.txt CONTENT "@CPACK_PACKAGE_FILE_NAME@\n" @ONLY)
 # Archives get a top-level folder; the AppImage generator needs it OFF (the
 # install tree is the AppDir and appimagetool writes the result to ../).
 # Set per generator because one CPackConfig serves both.
@@ -290,15 +297,13 @@ set(CPACK_THREADS 0)
 
 if(WIN32)
     set(CPACK_GENERATOR "ZIP")
-    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/portable-package-name.txt" "${CPACK_PACKAGE_FILE_NAME}\n")
+    configure_file(deploy/windows/portable.nsi.in portable.nsi @ONLY)
 else()
     set(CPACK_GENERATOR "AppImage")
 
-    # AppImage: must start with the desktop file's Icon= value and is looked up
-    # by exact file name, so include the extension (a bare "wolfi-editor"
-    # matches the executable).
-    set(CPACK_PACKAGE_ICON "wolfi-editor.svg")
-    set(CPACK_APPIMAGE_DESKTOP_FILE "wolfi-editor.desktop")
+    # AppImage looks up the icon by filename, including its extension.
+    set(CPACK_PACKAGE_ICON "${PROJECT_NAME}.svg")
+    set(CPACK_APPIMAGE_DESKTOP_FILE "${PROJECT_NAME}.desktop")
     set(CPACK_APPIMAGE_NO_APPSTREAM ON)
     # zstd at max level with 1 MiB blocks: near-xz size, much faster startup.
     set(CPACK_APPIMAGE_MKSQUASHFS_OPTIONS "-Xcompression-level;19;-b;1048576")

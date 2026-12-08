@@ -1,5 +1,5 @@
 Unicode true
-Name "Wolfi Editor"
+Name "@PROJECT_NAME@"
 OutFile "${OUTPUT_FILE}"
 RequestExecutionLevel user
 SilentInstall silent
@@ -10,7 +10,7 @@ CRCCheck force
 
 Section
     ${IfNot} ${RunningX64}
-        MessageBox MB_OK|MB_ICONSTOP "Wolfi Editor requires 64-bit Windows."
+        MessageBox MB_OK|MB_ICONSTOP "@PROJECT_NAME@ requires 64-bit Windows."
         SetErrorLevel 1
         Quit
     ${EndIf}
@@ -38,23 +38,23 @@ Section
     # Leaving the temporary directory also allows NSIS to remove it on exit.
     SetOutPath "$EXEDIR"
     ClearErrors
-    ExecWait '"$PLUGINSDIR\bin\wolfi-editor.exe"' $0
+    ExecWait '"$PLUGINSDIR\bin\@PROJECT_NAME@.exe"' $0
     IfErrors launchFailed
     ${If} $0 != 0
-        MessageBox MB_OK|MB_ICONSTOP "Wolfi Editor exited with code $0."
+        MessageBox MB_OK|MB_ICONSTOP "@PROJECT_NAME@ exited with code $0."
     ${EndIf}
     SetErrorLevel $0
     Goto done
 
 extractionFailed:
     SetOutPath "$EXEDIR"
-    MessageBox MB_OK|MB_ICONSTOP "Wolfi Editor could not unpack its files. Check the available space and access to your temporary directory."
+    MessageBox MB_OK|MB_ICONSTOP "@PROJECT_NAME@ could not unpack its files. Check the available space and access to your temporary directory."
     SetErrorLevel 1
     Goto done
 
 launchFailed:
     SetOutPath "$EXEDIR"
-    MessageBox MB_OK|MB_ICONSTOP "Wolfi Editor could not start. Check that the Vulkan GPU driver is installed."
+    MessageBox MB_OK|MB_ICONSTOP "@PROJECT_NAME@ could not start. Check that the Vulkan GPU driver is installed."
     SetErrorLevel 1
 
 done:

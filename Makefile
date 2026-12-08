@@ -1,4 +1,4 @@
-# GNU Make build wrapper for wolfi-editor
+# GNU Make build wrapper for the editor
 
 CONFIG ?= Debug
 BUILD_DIR ?= build
@@ -62,7 +62,7 @@ DOCKER_TTY := $(shell [ -t 0 ] && echo -t)
 all: build
 
 help:
-	@echo "=== wolfi-editor Build System ==="
+	@echo "=== Editor Build System ==="
 	@echo ""
 	@echo "Targets:"
 	@echo "  all (default)  - Configure and build the project"
@@ -73,7 +73,7 @@ help:
 	@echo "  debug          - Build Debug"
 	@echo "  release        - Build Release"
 	@echo "  install        - Install the project"
-	@echo "  run            - Build and run wolfi-editor"
+	@echo "  run            - Build and run the editor"
 	@echo "  info           - Show detected environment"
 	@echo "  deploy         - Build the portable release package in Docker (-> $(DEPLOY_DIST_DIR)/)"
 	@echo "  deploy-native  - Same as deploy, but on this host (output needs this host's glibc)"
@@ -153,12 +153,13 @@ install: build
 
 run: build
 ifeq ($(UNAME_S),Linux)
-	@"$(CONFIGURE_BUILD_DIR)/wolfi-editor.sh"
+	@name="$$(cat "$(CONFIGURE_BUILD_DIR)/app-name.txt")" && "$(CONFIGURE_BUILD_DIR)/$$name.sh"
 else
-	@if [ -x "$(CONFIGURE_BUILD_DIR)/$(CONFIG)/wolfi-editor$(EXE_EXT)" ]; then \
-		"$(CONFIGURE_BUILD_DIR)/$(CONFIG)/wolfi-editor$(EXE_EXT)"; \
+	@name="$$(cat "$(CONFIGURE_BUILD_DIR)/app-name.txt")" && \
+	if [ -x "$(CONFIGURE_BUILD_DIR)/$(CONFIG)/$$name$(EXE_EXT)" ]; then \
+		"$(CONFIGURE_BUILD_DIR)/$(CONFIG)/$$name$(EXE_EXT)"; \
 	else \
-		"$(CONFIGURE_BUILD_DIR)/wolfi-editor$(EXE_EXT)"; \
+		"$(CONFIGURE_BUILD_DIR)/$$name$(EXE_EXT)"; \
 	fi
 endif
 
@@ -202,7 +203,8 @@ deploy-native: check-deps
 	cmake -E rm -rf "$(DEPLOY_BUILD_DIR)/package"
 	cpack --config "$(DEPLOY_BUILD_DIR)/CPackConfig.cmake" -G $(DEPLOY_FORMAT) -B "$(DEPLOY_BUILD_DIR)/package"
 	@mkdir -p "$(DEPLOY_DIST_DIR)"
-	@find "$(DEPLOY_BUILD_DIR)/package" -maxdepth 1 -type f -name 'wolfi-editor-*' \
+	@name="$$(cat "$(DEPLOY_BUILD_DIR)/portable-package-name.txt")" && \
+	find "$(DEPLOY_BUILD_DIR)/package" -maxdepth 1 -type f -name "$$name.*" \
 		-exec cp -f {} "$(DEPLOY_DIST_DIR)/" \; -exec ls -lh {} \;
 
 deploy-clean:
