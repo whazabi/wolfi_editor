@@ -359,6 +359,11 @@ target_link_libraries(wolfikano PRIVATE
 # vcpkg's debug python3 is a --with-pydebug build (different ABI, "d" suffixed
 # extension modules) that USD's bindings are not built against.
 set_property(TARGET Python3::Python PROPERTY MAP_IMPORTED_CONFIG_DEBUG Release)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # FindPython does not propagate libutil, which provides Python's
+    # pseudo-terminal functions on glibc older than 2.34.
+    target_link_libraries(Python3::Python INTERFACE util)
+endif()
 if(UNIX AND NOT APPLE)
     # libpython is static (vcpkg). Link all of it and export its symbols: USD's
     # bindings (built with PXR_PY_UNDEFINED_DYNAMIC_LOOKUP), the standard
