@@ -11,9 +11,13 @@ option(WOLFI_WITH_HDWOLFI "Bundle the HdWolfi Hydra render plugin (requires WOLF
 list(APPEND VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/deploy/vcpkg-ports")
 list(REMOVE_DUPLICATES VCPKG_OVERLAY_PORTS)
 
-# HdWolfi's MaterialX overlay and manifest feature. Deploy builds use it with or
-# without HdWolfi, so both variants share one MaterialX and one USD build.
+# Deploy builds always use MaterialX as HdWolfi needs it (deploy/vcpkg-ports/materialx,
+# "hdwolfi" manifest feature), with or without HdWolfi, so both variants share
+# one MaterialX and one USD build in vcpkg's binary cache.
 if(WOLFI_PORTABLE OR WOLFI_WITH_HDWOLFI)
+    list(APPEND VCPKG_MANIFEST_FEATURES hdwolfi)
+endif()
+if(WOLFI_WITH_HDWOLFI)
     include(cmake/HdWolfiVcpkg.cmake)
 endif()
 

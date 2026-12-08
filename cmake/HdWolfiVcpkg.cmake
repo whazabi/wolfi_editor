@@ -1,13 +1,12 @@
 # vcpkg setup for bundling HdWolfi. Included from CMakeLists.txt before
 # project(), because vcpkg installs the editor's dependencies inside project().
-# Every deploy build includes it, even without HdWolfi, so both variants
-# resolve to the same MaterialX and USD packages and share vcpkg's binary cache.
 #
 # hdWolfi links MaterialX (incl. MaterialXGenSlang) dynamically and shares one
-# MaterialX with USD's hdMtlx, so the editor must build MaterialX from
-# wolfikano_renderer's overlay port with the same features ("hdwolfi" manifest feature).
-# The plugin build gets the same overlays (see HdWolfi.cmake), so both resolve
-# to identical packages.
+# MaterialX with USD's hdMtlx. Every deploy build therefore uses the editor's
+# deploy/vcpkg-ports/materialx with the "hdwolfi" manifest feature (see
+# CMakeLists.txt), and HdWolfi.cmake gives the plugin build the same overlays,
+# so both resolve to identical packages. wolfikano_renderer's own MaterialX
+# overlay is not used: it disables the MSL generator, which USD's hdSt needs.
 
 include_guard(GLOBAL)
 
@@ -30,9 +29,3 @@ if(NOT EXISTS "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt")
             "`GIT_LFS_SKIP_SMUDGE=1 git submodule update --init external/wolfikano_renderer`.")
     endif()
 endif()
-
-set(_hdwolfi_overlay_ports "${WOLFI_HDWOLFI_SOURCE_DIR}/vcpkg-overlays/ports")
-if(IS_DIRECTORY "${_hdwolfi_overlay_ports}")
-    list(APPEND VCPKG_OVERLAY_PORTS "${_hdwolfi_overlay_ports}")
-endif()
-list(APPEND VCPKG_MANIFEST_FEATURES hdwolfi)

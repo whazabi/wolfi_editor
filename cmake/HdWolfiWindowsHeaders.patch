@@ -1,0 +1,17 @@
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -16,6 +16,13 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
+     glm::glm
+ )
+ 
++# Vulkan's Win32 platform header includes windows.h; without WIN32_LEAN_AND_MEAN
++# that pulls in COM's `#define interface struct`, which breaks every member
++# named `interface`. Consumers include these headers too, hence PUBLIC.
++if(WIN32)
++  target_compile_definitions(${PROJECT_NAME} PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
++endif()
++
+ # Link shader-slang from vcpkg
+ target_link_libraries(${PROJECT_NAME} PUBLIC slang::slang)
+ 

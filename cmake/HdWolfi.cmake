@@ -12,8 +12,8 @@ include_guard(GLOBAL)
 include(ExternalProject)
 
 set(WOLFI_HDWOLFI_REPO "whazabi/wolfkano")
-# Submodule checkout and the editor-side vcpkg setup (MaterialX overlay,
-# "hdwolfi" manifest feature) happen before project(): HdWolfiVcpkg.cmake.
+# The submodule checkout happens before project(): HdWolfiVcpkg.cmake. The
+# MaterialX port and "hdwolfi" manifest feature are set for every deploy build.
 include("${CMAKE_CURRENT_LIST_DIR}/HdWolfiVcpkg.cmake")
 find_package(Git REQUIRED)
 
@@ -61,17 +61,22 @@ set(WOLFI_HDWOLFI_STAGE "${WOLFI_HDWOLFI_PREFIX}/stage")
 # Apply the fixes for the bundled release to a build-tree copy of its sources.
 # Track source edits so local renderer changes still reach the external build.
 set(_hdwolfi_build_source "${WOLFI_HDWOLFI_PREFIX}/source")
-set(_hdwolfi_shader_patch "${CMAKE_CURRENT_LIST_DIR}/HdWolfiShaderWarnings.patch")
+set(_hdwolfi_patches
+    "${CMAKE_CURRENT_LIST_DIR}/HdWolfiShaderWarnings.patch"
+    # MSVC: keep COM's `interface` macro out of the core library.
+    "${CMAKE_CURRENT_LIST_DIR}/HdWolfiWindowsHeaders.patch")
 file(GLOB_RECURSE _hdwolfi_source_files CONFIGURE_DEPENDS "${WOLFI_HDWOLFI_SOURCE_DIR}/src/*")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${_hdwolfi_shader_patch}" "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt" ${_hdwolfi_source_files})
+    ${_hdwolfi_patches} "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt" ${_hdwolfi_source_files})
 file(REMOVE_RECURSE "${_hdwolfi_build_source}")
 file(COPY "${WOLFI_HDWOLFI_SOURCE_DIR}/CMakeLists.txt" "${WOLFI_HDWOLFI_SOURCE_DIR}/src"
     DESTINATION "${_hdwolfi_build_source}")
-execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --work-tree=. apply --ignore-space-change "${_hdwolfi_shader_patch}"
-    WORKING_DIRECTORY "${_hdwolfi_build_source}"
-    COMMAND_ERROR_IS_FATAL ANY)
+foreach(_hdwolfi_patch IN LISTS _hdwolfi_patches)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" --work-tree=. apply --ignore-space-change "${_hdwolfi_patch}"
+        WORKING_DIRECTORY "${_hdwolfi_build_source}"
+        COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
 
 # wolfikano_renderer's manifest is aligned with the editor's in a copy, so the submodule
 # stays untouched; vcpkg reads it through VCPKG_MANIFEST_DIR.
@@ -87,8 +92,8 @@ if(NOT _hdwolfi_manifest_result EQUAL 0)
     message(FATAL_ERROR "HdWolfi: patching the vcpkg manifest failed")
 endif()
 
-# The plugin uses exactly the editor's overlays (its own ports included via
-# HdWolfiVcpkg.cmake), so MaterialX/USD resolve to the editor's packages.
+# The plugin uses exactly the editor's overlays (deploy/vcpkg-ports, not its own
+# vcpkg-overlays), so MaterialX/USD resolve to the editor's packages.
 # They go into a vcpkg-configuration.json next to the manifest copy rather
 # than onto the command line: ExternalProject would split multi-path lists.
 # wolfikano_renderer's own overlay triplets are left out on purpose: a different
