@@ -315,7 +315,8 @@ void Workspace::OnScroll(double yoffset)
 void Workspace::OnKey(int key, int action, int mods)
 {
   if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+    // The dialog sees the key first, e.g. so Escape can cancel a text edit instead of closing it.
+    if (!dialog->OnKey(key, action, mods) && key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
       dialog->Close();
     }
     return;
@@ -381,7 +382,11 @@ void Workspace::OnKey(int key, int action, int mods)
 
 void Workspace::OnChar(unsigned int codepoint)
 {
-  if (_menuBar.IsOpen() || _contextMenu.IsOpen() || _OpenModalDialog() != nullptr) {
+  if (ui::ModalDialog* dialog = _OpenModalDialog(); dialog != nullptr) {
+    dialog->OnChar(codepoint);
+    return;
+  }
+  if (_menuBar.IsOpen() || _contextMenu.IsOpen()) {
     return;
   }
 

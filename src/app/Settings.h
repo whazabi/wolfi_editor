@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <atomic>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <string>
@@ -19,6 +21,8 @@ namespace wolfi::app {
 //   scripting.lastDirectory directory of the last opened/saved script
 //   viewport.defaultRenderer Hydra renderer plugin id the Viewport starts with; empty selects the built-in fallback
 //   viewport.rendererPluginPaths folders of user-imported Hydra renderer plugins, registered at startup
+//   viewport.rendererSettings.<pluginId> render settings of that Hydra renderer that differ from its defaults,
+//                           as "key=value" entries (see RendererSettings.h)
 class Settings {
  public:
   // The process-wide settings, loaded from disk on first use.
@@ -31,6 +35,9 @@ class Settings {
   void SetStringList(std::string_view key, std::vector<std::string> values);
 
   [[nodiscard]] const std::filesystem::path& GetFilePath() const { return _filePath; }
+
+  // Increases with every change (Set* or Reload), so users of a value can tell when to read it again.
+  [[nodiscard]] std::uint64_t GetRevision() const { return _revision.load(); }
 
   // Discards the values in memory and reads the file again, e.g. after it was edited outside the editor.
   void Reload();
@@ -45,6 +52,7 @@ class Settings {
   std::filesystem::path _filePath;
   mutable std::mutex _mutex;
   std::map<std::string, Value, std::less<>> _values;
+  std::atomic<std::uint64_t> _revision{0};
 };
 
 }  // namespace wolfi::app

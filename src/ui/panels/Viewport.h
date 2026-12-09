@@ -15,6 +15,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <string>
@@ -120,8 +121,8 @@ class Viewport : public Panel {
   void _AuthorLocalTransform(const pxr::SdfPath& path, const pxr::GfMatrix4d& localTransform);
   void _SelectNavigationMode(ViewportNavigationMode mode);
   void _ResetFrameStats();
-  void _ApplyAntiAliasingSetting();
-  void _ApplyShadowSetting();
+  // Applies the render settings chosen in Edit > Preferences to the active renderer.
+  void _ApplyRendererSettings();
   void _RecordFrameTime();
   void _DrawFrameStats();
 
@@ -134,13 +135,8 @@ class Viewport : public Panel {
   DropdownButton _navigationButton;
   DropdownButton _rendererButton;
   Checkbox _fpsCheckbox;
-  // Toggles the renderer's temporal anti-aliasing; only shown when the active renderer exposes it.
-  Checkbox _antiAliasingCheckbox;
-  bool _rendererSupportsAntiAliasing = false;
-  // Selects the renderer's shadow technique (off / PCF / PCSS); only shown when the active renderer exposes it.
-  DropdownButton _shadowButton;
-  int _shadowModeIndex = 1;
-  bool _rendererSupportsShadowModes = false;
+  // Settings revision whose renderer settings the active renderer has; see _ApplyRendererSettings.
+  std::uint64_t _appliedSettingsRevision = 0;
   // Frame intervals of the last few seconds, used for the FPS overlay.
   std::deque<FrameSample> _frameSamples;
   std::chrono::steady_clock::time_point _lastFrameTime{};

@@ -34,6 +34,10 @@ class ModalDialog {
   // _OnClick. Returns true while the dialog consumes the event (always, if it was open).
   bool OnMouseButton(int button, int action);
   void OnScroll(double yoffset);
+  // Keyboard input while open. Returns true when the dialog used the key; the caller then skips its own
+  // handling of it (e.g. Escape closing the dialog).
+  bool OnKey(int key, int action, int mods);
+  void OnChar(unsigned int codepoint);
 
  protected:
   [[nodiscard]] virtual std::string_view _Title() const = 0;
@@ -60,6 +64,14 @@ class ModalDialog {
   virtual void _OnClick(float /*cursorX*/, float /*cursorY*/) {}
   // Called by Open before the layout is computed, e.g. to read the data the dialog shows.
   virtual void _OnOpen() {}
+  // Called by Close while the dialog is still open.
+  virtual void _OnClose() {}
+  // Keyboard input while open; return true to consume the key.
+  virtual bool _OnKey(int /*key*/, int /*action*/, int /*mods*/)
+  {
+    return false;
+  }
+  virtual void _OnChar(unsigned int /*codepoint*/) {}
 
   // Lays the dialog out again after _ContentHeight changed.
   void _Relayout();

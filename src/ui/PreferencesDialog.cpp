@@ -4,9 +4,12 @@
 #include "app/Settings.h"
 #include "render/hydra/HydraEngine.h"
 #include "scripting/PythonEnvironment.h"
+#include "text/Utf8.h"
 #include "ui/DialogStyle.h"
 #include "ui/FileDialog.h"
 #include "ui/Panel.h"
+
+#include <GLFW/glfw3.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -26,11 +29,16 @@ constexpr float kDialogWidth = 680.0f;
 constexpr float kItemHeight = 28.0f;
 // Fraction of the dialog width at which the value column starts.
 constexpr float kValueColumn = 0.34f;
+// The same for render setting rows, whose labels are long and values short.
+constexpr float kWideLabelValueColumn = 0.64f;
+constexpr float kCaretWidth = 1.5f;
 constexpr float kButtonHeight = 22.0f;
 constexpr float kButtonGap = 6.0f;
 constexpr float kButtonTextPadding = 10.0f;
 // Buttons are laid out without a Panel at hand (for hit testing), so their width uses an approximate glyph width.
 constexpr float kApproxCharWidth = 7.5f;
+constexpr float kChoiceHeight = 24.0f;
+constexpr float kChoiceArrowWidth = 10.0f;
 constexpr float kRadioSize = 12.0f;
 constexpr float kRadioInset = 3.0f;
 
@@ -113,6 +121,62 @@ float PreferencesDialog::_PreferredWidth() const
 void PreferencesDialog::_OnOpen()
 {
   _statuses = {};
+  _edit = {};
+  _openChoices = {};
+  _Rebuild();
+}
+
+void PreferencesDialog::_OnClose()
+{
+  if (_edit.active && !_CommitEdit()) {
+    _CancelEdit();
+  }
+}
+
+bool PreferencesDialog::_OnKey(int key, int action, int /*mods*/)
+{
+  if (_OpenChoiceListBounds() && key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+    _CloseChoiceList();
+    return true;
+  }
+  if (!_edit.active) {
+    return false;
+  }
+  if (action == GLFW_PRESS || action == GLFW_REPEAT) {
+    switch (key) {
+      case GLFW_KEY_ENTER:
+      case GLFW_KEY_KP_ENTER:
+        _CommitEdit();
+        break;
+      case GLFW_KEY_ESCAPE:
+        if (action == GLFW_PRESS) {
+          _CancelEdit();
+        }
+        break;
+      case GLFW_KEY_BACKSPACE:
+        // Remove the last code point, not just its last byte.
+        while (!_edit.text.empty() && text::IsUtf8Continuation(_edit.text.back())) {
+          _edit.text.pop_back();
+        }
+        if (!_edit.text.empty()) {
+          _edit.text.pop_back();
+        }
+        _Rebuild();
+        break;
+      default:
+        break;
+    }
+  }
+  // Every key belongs to the edit while it is open.
+  return true;
+}
+
+void PreferencesDialog::_OnChar(unsigned int codepoint)
+{
+  if (!_edit.active) {
+    return;
+  }
+  text::AppendUtf8(_edit.text, static_cast<char32_t>(codepoint));
   _Rebuild();
 }
 
@@ -239,7 +303,79 @@ void PreferencesDialog::_BuildViewport()
   import.valueColor = kDimTextColor;
   import.buttons = {{"Import...", [this] { _ImportRenderer(); }}};
   _rows.push_back(std::move(import));
+
+  // Renderers publish their settings when a viewport activates them, so only those used this session are listed.
+  const std::vector<pxr::TfToken> renderers = app::renderer_settings::PublishedRenderers();
+  if (renderers.empty()) {
+    _rows.push_back({.kind = Row::Kind::Item,
+                     .label = "Render settings",
+                     .value = "Listed once a viewport uses a renderer",
+                     .valueColor = kDimTextColor});
+  }
+  for (const pxr::TfToken& renderer : renderers) {
+    _BuildRendererSettings(renderer);
+  }
   _AddStatus(SectionId::Viewport);
+}
+
+void PreferencesDialog::_BuildRendererSettings(const pxr::TfToken& renderer)
+{
+  namespace rs = app::renderer_settings;
+  const rs::SettingList settings = rs::Descriptors(renderer);
+  const std::map<std::string, std::string> overrides = rs::LoadOverrides(renderer);
+  const auto isOverridden = [&overrides](const rs::Setting& setting) {
+    return overrides.find(setting.key.GetString()) != overrides.end();
+  };
+
+  Row header;
+  header.label = RendererName(renderer) + " render settings";
+  header.value = settings.empty() ? "This renderer publishes no settings" : "Applied to every viewport using it";
+  header.valueColor = kDimTextColor;
+  if (std::any_of(settings.begin(), settings.end(), isOverridden)) {
+    header.buttons = {{"Reset all", [this, renderer] { _ResetRendererSettings(renderer); }}};
+  }
+  _rows.push_back(std::move(header));
+
+  for (const rs::Setting& setting : settings) {
+    const bool overridden = isOverridden(setting);
+    const pxr::VtValue value = rs::CurrentValue(renderer, setting);
+    Row row;
+    row.label = setting.name.empty() ? setting.key.GetString() : setting.name;
+    row.wideLabel = true;
+    row.valueColor = overridden ? kAccent : kDimTextColor;
+    if (setting.type == rs::Setting::TYPE_FLAG) {
+      row.checkbox = true;
+      row.selected = value.IsHolding<bool>() && value.UncheckedGet<bool>();
+      row.onSelect = [this, renderer, setting] { _ToggleRendererSetting(renderer, setting); };
+    }
+    else if (const std::vector<std::string>& choices = rs::Choices(setting); !choices.empty()) {
+      row.value = rs::FormatValue(value);
+      row.choices = choices;
+      row.choicesOpen = _openChoices.active && _openChoices.renderer == renderer && _openChoices.key == setting.key;
+      row.onSelect = [this, renderer, key = setting.key] { _OpenChoiceList(renderer, key); };
+      row.onChoose = [this, renderer, setting](std::size_t index) {
+        _ChooseRendererSetting(renderer, setting, rs::Choices(setting)[index]);
+      };
+    }
+    else {
+      row.editing = _edit.active && _edit.renderer == renderer && _edit.setting.key == setting.key;
+      if (row.editing) {
+        row.value = _edit.text;
+        row.valueColor = kTextColor;
+      }
+      else {
+        row.value = rs::FormatValue(value);
+        if (row.value.empty()) {
+          row.value = "(none)";
+        }
+      }
+      row.onSelect = [this, renderer, setting] { _BeginEdit(renderer, setting); };
+    }
+    if (overridden) {
+      row.buttons = {{"Reset", [this, renderer, key = setting.key] { _ResetRendererSetting(renderer, key); }}};
+    }
+    _rows.push_back(std::move(row));
+  }
 }
 
 void PreferencesDialog::_BuildScripting()
@@ -338,6 +474,83 @@ void PreferencesDialog::_SetDefaultRenderer(const std::string& id)
   _Rebuild();
 }
 
+void PreferencesDialog::_ToggleRendererSetting(const pxr::TfToken& renderer,
+                                               const app::renderer_settings::Setting& setting)
+{
+  const pxr::VtValue value = app::renderer_settings::CurrentValue(renderer, setting);
+  const bool enabled = value.IsHolding<bool>() && value.UncheckedGet<bool>();
+  app::renderer_settings::SetOverride(renderer, setting, enabled ? "false" : "true", nullptr);
+  _Rebuild();
+}
+
+void PreferencesDialog::_OpenChoiceList(const pxr::TfToken& renderer, const pxr::TfToken& key)
+{
+  _openChoices = {true, renderer, key};
+  _Rebuild();
+}
+
+void PreferencesDialog::_CloseChoiceList()
+{
+  _openChoices = {};
+  _Rebuild();
+}
+
+void PreferencesDialog::_ChooseRendererSetting(const pxr::TfToken& renderer,
+                                               const app::renderer_settings::Setting& setting,
+                                               const std::string& choice)
+{
+  app::renderer_settings::SetOverride(renderer, setting, choice, nullptr);
+  _CloseChoiceList();
+}
+
+void PreferencesDialog::_BeginEdit(const pxr::TfToken& renderer, const app::renderer_settings::Setting& setting)
+{
+  if (_edit.active && _edit.renderer == renderer && _edit.setting.key == setting.key) {
+    return;
+  }
+  _edit.active = true;
+  _edit.renderer = renderer;
+  _edit.setting = setting;
+  _edit.text = app::renderer_settings::FormatValue(app::renderer_settings::CurrentValue(renderer, setting));
+  _Rebuild();
+}
+
+bool PreferencesDialog::_CommitEdit()
+{
+  if (!_edit.active) {
+    return true;
+  }
+  std::string error;
+  if (!app::renderer_settings::SetOverride(_edit.renderer, _edit.setting, _edit.text, &error)) {
+    const std::string& name = _edit.setting.name.empty() ? _edit.setting.key.GetString() : _edit.setting.name;
+    _SetStatus(SectionId::Viewport, "Not saved: " + name + " " + error, true);
+    _Rebuild();
+    return false;
+  }
+  _edit = {};
+  _Rebuild();
+  return true;
+}
+
+void PreferencesDialog::_CancelEdit()
+{
+  _edit = {};
+  _Rebuild();
+}
+
+void PreferencesDialog::_ResetRendererSetting(const pxr::TfToken& renderer, const pxr::TfToken& key)
+{
+  app::renderer_settings::ClearOverride(renderer, key);
+  _Rebuild();
+}
+
+void PreferencesDialog::_ResetRendererSettings(const pxr::TfToken& renderer)
+{
+  app::renderer_settings::ClearOverrides(renderer);
+  _SetStatus(SectionId::Viewport, RendererName(renderer) + " render settings reset to their defaults.");
+  _Rebuild();
+}
+
 void PreferencesDialog::_ChooseVenv()
 {
   SelectDirectoryDialog(_fileDialogs,
@@ -372,16 +585,21 @@ void PreferencesDialog::_DrawBody(Panel& panel) const
 {
   const Bounds body = _BodyBounds();
   const float labelX = body.x + kTextPadding;
-  const float valueX = _ValueX();
-  const int hoveredRow = _SelectableRowAt(_CursorX(), _CursorY());
   HitButton hoveredButton{};
-  const bool buttonHovered = _ButtonAt(_CursorX(), _CursorY(), hoveredButton);
+  const std::optional<ChoiceList> choiceList = _OpenChoiceListBounds();
+  // An open dropdown list takes the hover.
+  const bool buttonHovered = !choiceList && _ButtonAt(_CursorX(), _CursorY(), hoveredButton);
+  const int hoveredRow = choiceList ? -1 : _SelectableRowAt(_CursorX(), _CursorY());
 
   std::size_t stripe = 0;
   _ForEachVisibleRow([&](std::size_t index, float rowY) {
     const Row& row = _rows[index];
     const float rowHeight = _RowHeight(row);
     const float textY = CenteredTextY(rowY, rowHeight, kTextSize);
+    // The panel draws all text above all rectangles, so rows leave out the text an open dropdown list would cover.
+    const bool covered = choiceList && rowY < choiceList->bounds.y + choiceList->bounds.height &&
+                         rowY + rowHeight > choiceList->bounds.y;
+    const float contentRight = covered ? choiceList->bounds.x - kButtonGap : body.x + body.width - kTextPadding;
 
     if (row.kind == Row::Kind::Section) {
       panel.Draw(body.x, rowY, body.width, rowHeight, kSectionBackground);
@@ -390,7 +608,7 @@ void PreferencesDialog::_DrawBody(Panel& panel) const
       return false;
     }
     if (row.kind == Row::Kind::Status) {
-      panel.DrawText(FitTextFromStart(panel, row.value, body.width - 2.0f * kTextPadding - kRowIndent),
+      panel.DrawText(FitTextFromStart(panel, row.value, contentRight - labelX - kRowIndent),
                      labelX + kRowIndent,
                      textY,
                      kTextSize,
@@ -406,8 +624,10 @@ void PreferencesDialog::_DrawBody(Panel& panel) const
     }
     ++stripe;
 
+    const float valueX = _ValueX(row);
     float textX = labelX + kRowIndent;
-    if (row.radio) {
+    // Radio rows and check box rows share the marker: a frame, filled while selected.
+    if (row.radio || row.checkbox) {
       const Bounds box{textX, rowY + (rowHeight - kRadioSize) * 0.5f, kRadioSize, kRadioSize};
       panel.DrawBorder(box, 1.0f, row.selected ? kAccent : kDimTextColor);
       if (row.selected) {
@@ -419,12 +639,10 @@ void PreferencesDialog::_DrawBody(Panel& panel) const
       }
       textX += kRadioSize + 8.0f;
     }
-    panel.DrawText(
-        FitTextFromStart(panel, row.label, valueX - textX - kTextPadding), textX, textY, kTextSize, kTextColor);
 
     // Buttons on the right; the value fills the space between the value column and the first button.
-    float valueRight = body.x + body.width - kTextPadding - kScrollbarWidth;
-    for (std::size_t buttonIndex = 0; buttonIndex < row.buttons.size(); ++buttonIndex) {
+    float valueRight = covered ? contentRight : contentRight - kScrollbarWidth;
+    for (std::size_t buttonIndex = 0; !covered && buttonIndex < row.buttons.size(); ++buttonIndex) {
       const Bounds button = _ButtonBounds(index, buttonIndex, rowY);
       const bool hovered = buttonHovered && hoveredButton.row == index && hoveredButton.button == buttonIndex;
       panel.Draw(button, hovered ? kHover : kButtonBackground);
@@ -438,22 +656,97 @@ void PreferencesDialog::_DrawBody(Panel& panel) const
                      kTextColor);
       valueRight = std::min(valueRight, button.x - kButtonGap);
     }
-    if (!row.value.empty()) {
+
+    // A label without a value may run up to the buttons.
+    const float labelRight = row.value.empty() && !row.editing ? valueRight :
+                                                                 std::min(valueRight, valueX - kTextPadding);
+    panel.DrawText(FitTextFromStart(panel, row.label, labelRight - textX), textX, textY, kTextSize, kTextColor);
+    if (!row.choices.empty() && !covered) {
+      const Bounds field = _ChoiceFieldBounds(index, rowY);
+      panel.Draw(field, kButtonBackground);
+      panel.DrawBorder(field, 1.0f, row.choicesOpen ? kAccent : kBorderColor);
+      const float arrowX = field.x + field.width - kChoiceArrowWidth - 6.0f;
+      panel.DrawText(FitTextFromStart(panel, row.value, arrowX - valueX), valueX, textY, kTextSize, row.valueColor);
+      // A downward arrow of three stacked bars.
+      for (int bar = 0; bar < 3; ++bar) {
+        const float inset = 2.0f * static_cast<float>(bar);
+        panel.Draw(arrowX + inset,
+                   field.y + field.height * 0.5f - 3.0f + inset,
+                   kChoiceArrowWidth - 2.0f * inset,
+                   2.0f,
+                   kDimTextColor);
+      }
+    }
+    else if (row.editing) {
+      // Inline text field: the framed value with a caret after it; long text shows its end.
+      const Bounds field{valueX - 4.0f, rowY + 3.0f, valueRight - valueX + 4.0f, rowHeight - 6.0f};
+      panel.DrawBorder(field, 1.0f, kAccent);
+      const std::string shown = FitTextFromStart(panel, row.value, field.width - 12.0f);
+      panel.DrawText(shown, valueX, textY, kTextSize, row.valueColor);
+      const float caretX = valueX + panel.MeasureTextWidth(shown, kTextSize) + 1.0f;
+      panel.Draw(caretX, field.y + 3.0f, kCaretWidth, field.height - 6.0f, kTextColor);
+    }
+    else if (!row.value.empty()) {
       panel.DrawText(FitTextFromStart(panel, row.value, valueRight - valueX), valueX, textY, kTextSize, row.valueColor);
     }
     return false;
   });
+  if (choiceList) {
+    _DrawChoiceList(panel, *choiceList);
+  }
+}
+
+void PreferencesDialog::_DrawChoiceList(Panel& panel, const ChoiceList& list) const
+{
+  const Row& row = _rows[list.row];
+  const Bounds& bounds = list.bounds;
+  panel.Draw(bounds, kBackground);
+  for (std::size_t index = 0; index < row.choices.size(); ++index) {
+    const Bounds option{bounds.x, bounds.y + kChoiceHeight * static_cast<float>(index), bounds.width, kChoiceHeight};
+    if (option.Contains(_CursorX(), _CursorY())) {
+      panel.Draw(option, kHover);
+    }
+    panel.DrawText(row.choices[index],
+                   _ValueX(row),
+                   CenteredTextY(option.y, option.height, kTextSize),
+                   kTextSize,
+                   row.choices[index] == row.value ? kAccent : kTextColor);
+  }
+  panel.DrawBorder(bounds, 1.0f, kAccent);
 }
 
 void PreferencesDialog::_OnClick(float cursorX, float cursorY)
 {
+  if (const std::optional<ChoiceList> list = _OpenChoiceListBounds()) {
+    // A click beside the open list only closes it.
+    if (!list->bounds.Contains(cursorX, cursorY)) {
+      _CloseChoiceList();
+      return;
+    }
+    const Row& row = _rows[list->row];
+    const std::size_t index = std::min(static_cast<std::size_t>((cursorY - list->bounds.y) / kChoiceHeight),
+                                       row.choices.size() - 1);
+    // Copied, as running it rebuilds the rows.
+    const std::function<void(std::size_t)> onChoose = row.onChoose;
+    onChoose(index);
+    return;
+  }
   // Copy the callback first: running it rebuilds the rows.
   std::function<void()> callback;
+  bool onEditedRow = false;
   if (HitButton hit{}; _ButtonAt(cursorX, cursorY, hit)) {
     callback = _rows[hit.row].buttons[hit.button].action;
   }
   else if (const int row = _SelectableRowAt(cursorX, cursorY); row >= 0) {
     callback = _rows[static_cast<std::size_t>(row)].onSelect;
+    onEditedRow = _rows[static_cast<std::size_t>(row)].editing;
+  }
+  if (onEditedRow) {
+    return;
+  }
+  // A click anywhere else finishes the edit; a value that does not parse is dropped (the status says why).
+  if (_edit.active && !_CommitEdit()) {
+    _CancelEdit();
   }
   if (callback) {
     callback();
@@ -514,6 +807,37 @@ Bounds PreferencesDialog::_ButtonBounds(std::size_t rowIndex, std::size_t button
   return {};
 }
 
+Bounds PreferencesDialog::_ChoiceFieldBounds(std::size_t rowIndex, float rowY) const
+{
+  const Row& row = _rows[rowIndex];
+  const Bounds body = _BodyBounds();
+  const float right = row.buttons.empty() ? body.x + body.width - kTextPadding - kScrollbarWidth :
+                                            _ButtonBounds(rowIndex, 0, rowY).x - kButtonGap;
+  const float left = _ValueX(row) - 6.0f;
+  return {left, rowY + (kItemHeight - kButtonHeight) * 0.5f, right - left, kButtonHeight};
+}
+
+std::optional<PreferencesDialog::ChoiceList> PreferencesDialog::_OpenChoiceListBounds() const
+{
+  std::optional<ChoiceList> list;
+  _ForEachVisibleRow([&](std::size_t index, float rowY) {
+    const Row& row = _rows[index];
+    if (!row.choicesOpen) {
+      return false;
+    }
+    const Bounds dialog = _DialogBounds();
+    const float height = kChoiceHeight * static_cast<float>(row.choices.size());
+    const float below = rowY + _RowHeight(row);
+    const float y = below + height <= dialog.y + dialog.height ? below : rowY - height;
+    // As wide as the value column, so it covers the values and buttons of the rows behind it completely.
+    const float left = _ValueX(row) - 6.0f;
+    const float right = dialog.x + dialog.width - kTextPadding - kScrollbarWidth;
+    list = ChoiceList{index, {left, y, right - left, height}};
+    return true;
+  });
+  return list;
+}
+
 bool PreferencesDialog::_ButtonAt(float cursorX, float cursorY, HitButton& hit) const
 {
   bool found = false;
@@ -552,6 +876,15 @@ float PreferencesDialog::_ValueX() const
 {
   const Bounds body = _BodyBounds();
   return body.x + body.width * kValueColumn;
+}
+
+float PreferencesDialog::_ValueX(const Row& row) const
+{
+  if (!row.wideLabel) {
+    return _ValueX();
+  }
+  const Bounds body = _BodyBounds();
+  return body.x + body.width * kWideLabelValueColumn;
 }
 
 }  // namespace wolfi::ui

@@ -294,6 +294,8 @@ add_executable(wolfikano
     src/ui/panels/ScriptingPanel.cpp
     src/app/Settings.h
     src/app/Settings.cpp
+    src/app/RendererSettings.h
+    src/app/RendererSettings.cpp
     src/scripting/PythonEnvironment.h
     src/scripting/PythonEnvironment.cpp
     src/scripting/PythonHost.h

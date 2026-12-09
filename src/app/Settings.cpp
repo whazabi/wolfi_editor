@@ -38,6 +38,7 @@ void Settings::SetString(std::string_view key, std::string value)
 {
   std::lock_guard lock(_mutex);
   _values.insert_or_assign(std::string(key), Value(std::move(value)));
+  ++_revision;
   _Save();
 }
 
@@ -56,6 +57,7 @@ void Settings::SetStringList(std::string_view key, std::vector<std::string> valu
 {
   std::lock_guard lock(_mutex);
   _values.insert_or_assign(std::string(key), Value(std::move(values)));
+  ++_revision;
   _Save();
 }
 
@@ -64,6 +66,7 @@ void Settings::Reload()
   std::lock_guard lock(_mutex);
   _values.clear();
   _Load();
+  ++_revision;
 }
 
 void Settings::_Load()

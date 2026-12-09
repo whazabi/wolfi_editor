@@ -21,6 +21,9 @@ void ModalDialog::Open(float boundsWidth, float boundsHeight)
 
 void ModalDialog::Close()
 {
+  if (_open) {
+    _OnClose();
+  }
   _open = false;
 }
 
@@ -113,6 +116,18 @@ bool ModalDialog::OnMouseButton(int button, int action)
   }
   _OnClick(_cursorX, _cursorY);
   return true;
+}
+
+bool ModalDialog::OnKey(int key, int action, int mods)
+{
+  return _open && _OnKey(key, action, mods);
+}
+
+void ModalDialog::OnChar(unsigned int codepoint)
+{
+  if (_open) {
+    _OnChar(codepoint);
+  }
 }
 
 void ModalDialog::OnScroll(double yoffset)
