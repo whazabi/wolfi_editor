@@ -212,16 +212,24 @@ add_executable(wolfikano
     src/render/graph/GraphRenderer.h
     src/render/hydra/HydraEngine.cpp
     src/render/hydra/HydraEngine.h
+    src/render/hydra/cameraLight.h
     src/render/hydra/renderParams.h
     src/render/hydra/rendererSettings.h
     src/render/hydra/api.h
     src/render/hydra/version.h
+    src/render/viewport/LocalViewportBackend.cpp
+    src/render/viewport/LocalViewportBackend.h
+    src/render/viewport/ViewportBackend.h
+    src/render/viewport/ViewportBackendRegistry.cpp
+    src/render/viewport/ViewportBackendRegistry.h
     src/scene/StageEditing.cpp
     src/scene/StageEditing.h
     src/scene/StageSelection.cpp
     src/scene/StageSelection.h
     src/scene/PlaybackState.cpp
     src/scene/PlaybackState.h
+    src/scene/StageLightTracker.cpp
+    src/scene/StageLightTracker.h
     src/scene/StageLoader.cpp
     src/scene/StageLoader.h
     src/scene/StageReferencing.cpp

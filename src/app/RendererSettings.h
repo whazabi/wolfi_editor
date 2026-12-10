@@ -11,9 +11,9 @@
 #include <string_view>
 #include <vector>
 
-namespace wolfi::hydra {
-class WolfiHydraEngine;
-}  // namespace wolfi::hydra
+namespace wolfi::render {
+class ViewportBackend;
+}  // namespace wolfi::render
 
 namespace wolfi::app {
 
@@ -22,7 +22,7 @@ namespace wolfi::app {
 //
 // A Viewport publishes a renderer's descriptors when it activates the renderer, so the Preferences dialog can
 // offer them without owning a renderer. Values that differ from a setting's default are kept in Settings
-// under "viewport.rendererSettings.<pluginId>" as "key=value" entries and applied to every engine running
+// under "viewport.rendererSettings.<pluginId>" as "key=value" entries and applied to every viewport using
 // that renderer.
 namespace renderer_settings {
 
@@ -56,8 +56,8 @@ void ClearOverrides(const pxr::TfToken& pluginId);
 // of the setting's choices (matched in any case, returned as Choices spells them).
 [[nodiscard]] std::optional<pxr::VtValue> ParseValue(const Setting& setting, std::string_view text);
 
-// Sets every setting the engine's renderer offers to its stored value or, without one, to its default.
-void ApplyToEngine(hydra::WolfiHydraEngine& engine, const pxr::TfToken& pluginId);
+// Sets every setting the backend's renderer offers to its stored value or, without one, to its default.
+void ApplyToBackend(render::ViewportBackend& backend);
 
 }  // namespace renderer_settings
 }  // namespace wolfi::app

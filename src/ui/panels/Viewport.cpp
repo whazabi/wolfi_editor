@@ -4,40 +4,29 @@
 #include "app/Settings.h"
 #include "logging/Logger.h"
 #include "render/VulkanDevice.h"
-#include "render/hydra/HydraEngine.h"
-#include "render/hydra/renderParams.h"
+#include "render/viewport/ViewportBackend.h"
+#include "render/viewport/ViewportBackendRegistry.h"
 #include "scene/PlaybackState.h"
 #include "scene/StageSelection.h"
 
-#include <pxr/imaging/hd/tokens.h>
-#include <pxr/imaging/hdx/pickTask.h>
-#include <pxr/imaging/hdx/tokens.h>
-#include <pxr/imaging/hgi/texture.h>
-
 #include <pxr/base/gf/frustum.h>
-#include <pxr/base/gf/rect2i.h>
 #include <pxr/base/gf/rotation.h>
 #include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec4d.h>
-#include <pxr/base/tf/errorMark.h>
-#include <pxr/imaging/cameraUtil/conformWindow.h>
-#include <pxr/imaging/cameraUtil/framing.h>
-#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/bboxCache.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/xformOp.h>
 #include <pxr/usd/usdGeom/xformable.h>
-#include <pxr/usd/usdLux/lightAPI.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <exception>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -393,32 +382,33 @@ void Viewport::SetStage(pxr::UsdStageRefPtr stage)
 
   wolfi::logging::Logger::Log("Setting stage in viewport");
   _stage = std::move(stage);
+  _stageLights.SetStage(_stage);
   _cameraInitialized = false;
-  _lastHydraSelectedPaths.clear();
   if (_transformDragActive && _clipboard != nullptr) {
     _clipboard->CancelChange();
   }
   _transformDragActive = false;
   _selectionDragActive = false;
-  _ClearHydraOutput(_device);
-  _hydraEngine.reset();
+  _ClearOutput(_device);
+  ++_pickGeneration;
+  if (_backend != nullptr && !_backend->SetStage(_stage)) {
+    // Recreated for the new stage by the next frame (see _EnsureBackend).
+    _backend.reset();
+  }
 }
 
 void Viewport::ReleaseRenderResources(render::VulkanDevice& device)
 {
-  _ClearHydraOutput(&device);
-  _hydraEngine.reset();
+  _ClearOutput(&device);
+  ++_pickGeneration;
+  _backend.reset();
   Panel::ReleaseRenderResources(device);
 }
 
-void Viewport::OnRenderResourcesReady(render::VulkanDevice& device)
+void Viewport::OnRenderResourcesReady(render::VulkanDevice& /*device*/)
 {
   wolfi::logging::Logger::Log("Viewport render resources are ready");
-  _EnsureEngine();
-  if (_hydraEngine != nullptr) {
-    _hydraEngine->SetRenderBufferSize(pxr::GfVec2i(static_cast<int>(std::max(_bounds.extent.width, 1u)),
-                                                   static_cast<int>(std::max(_bounds.extent.height, 1u))));
-  }
+  _EnsureBackend();
 }
 
 void Viewport::RenderContent(render::VulkanDevice& device)
@@ -426,82 +416,67 @@ void Viewport::RenderContent(render::VulkanDevice& device)
   static int frameCount = 0;
   ++frameCount;
 
-  _EnsureEngine();
-  // This runs every frame, so only report when the missing-engine / missing-stage state changes.
-  static bool loggedMissingEngine = false;
+  _EnsureBackend();
+  // This runs every frame, so only report when the missing-renderer / missing-stage state changes.
+  static bool loggedMissingBackend = false;
   static bool loggedMissingStage = false;
-  if (_hydraEngine == nullptr && !loggedMissingEngine) {
-    wolfi::logging::Logger::Error("RenderContent: hydra engine is null");
+  if (_backend == nullptr && !loggedMissingBackend) {
+    wolfi::logging::Logger::Error("RenderContent: no renderer is active");
   }
-  loggedMissingEngine = _hydraEngine == nullptr;
+  loggedMissingBackend = _backend == nullptr;
   if (_stage == nullptr && !loggedMissingStage) {
     wolfi::logging::Logger::Log("RenderContent: no stage loaded");
   }
   loggedMissingStage = _stage == nullptr;
-  if (_hydraEngine == nullptr || _stage == nullptr || device.GetHgi() == nullptr) {
+  if (_backend == nullptr || _stage == nullptr || device.GetHgi() == nullptr) {
     return;
   }
 
   const uint32_t width = std::max(_bounds.extent.width, 1u);
   const uint32_t height = std::max(_bounds.extent.height, 1u);
 
-  _hydraEngine->SetRenderBufferSize(pxr::GfVec2i(static_cast<int>(width), static_cast<int>(height)));
-
-  // Set up framing to cover the full render buffer.
-  const pxr::GfRect2i dataWindow(pxr::GfVec2i(0, 0), pxr::GfVec2i(static_cast<int>(width), static_cast<int>(height)));
-  _hydraEngine->SetFraming(pxr::CameraUtilFraming(dataWindow));
-  _hydraEngine->SetWindowPolicy(pxr::CameraUtilConformWindowPolicy::CameraUtilMatchVertically);
-
   if (!_cameraInitialized) {
     _ResetCameraToStage();
   }
-  _UpdateViewportGuide();
 
   _viewMatrix.SetLookAt(_cameraEye, _cameraTarget, _cameraUp);
   _projectionMatrix = _ComputeProjectionMatrix(width, height);
-  _hydraEngine->SetCameraState(_viewMatrix, _projectionMatrix);
   _ApplyPendingTransformDrag();
-  _UpdateHydraSelection();
   _UpdateTransformGizmo();
-  _UpdateCameraLight();
 
-  hydra::WolfiHydraRenderParams params;
-  params.clearColor = ViewportClearColor();
-  // Hydra renders into a linear color AOV; convert it to sRGB for display. The swapchain is a UNORM
-  // format (no hardware sRGB encoding) and the composite pass samples the AOV unchanged.
-  params.colorCorrectionMode = pxr::HdxColorCorrectionTokens->sRGB;
-  params.showGuides = true;
-  params.highlight = !scene::GetStageSelectedPrimPaths(_stage).empty();
+  render::ViewportViewState state;
+  state.width = width;
+  state.height = height;
+  state.viewMatrix = _viewMatrix;
+  state.projectionMatrix = _projectionMatrix;
+  state.clearColor = ViewportClearColor();
+  state.guideSize = kViewportGuideSize;
+  state.selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
+  state.cameraLight = _BuildCameraLight();
   if (_playbackState) {
-    params.frame = pxr::UsdTimeCode(_playbackState->GetCurrentFrame());
+    state.time = pxr::UsdTimeCode(_playbackState->GetCurrentFrame());
   }
-  device.GetHgi()->StartFrame();
-  _hydraEngine->Render(_stage->GetPseudoRoot(), params);
-  const pxr::HgiTextureHandle texture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->color);
-  const VkImageView color = device.PrepareHydraTexture(texture);
+
+  const render::ViewportFrame frame = _backend->Render(device, state);
   _compositeReady = false;
-  if (color != VK_NULL_HANDLE) {
-    // The grid and the gizmo are drawn in the composite pass and use Hydra's depth for occlusion. Without
-    // a depth AOV the color view fills the depth binding and the shader ignores it.
-    const pxr::HgiTextureHandle depthTexture = _hydraEngine->GetAovTexture(pxr::HdAovTokens->depth);
-    const VkImageView depth = device.PrepareHydraTexture(depthTexture);
-    _compositeDepthValid = depth != VK_NULL_HANDLE;
-    if (!_compositeDepthValid && !_loggedMissingDepthAov) {
-      wolfi::logging::Logger::Warning("Viewport: renderer provides no depth AOV; ground grid disabled");
-      _loggedMissingDepthAov = true;
-    }
+  if (frame.color != VK_NULL_HANDLE) {
+    // The grid and the gizmo are drawn in the composite pass and use the depth for occlusion. Without depth
+    // the color view fills the depth binding and the shader ignores it.
+    _compositeDepthValid = frame.depth != VK_NULL_HANDLE;
     if (_viewportDescriptorSet == VK_NULL_HANDLE) {
       _viewportDescriptorSet = device.AllocateViewportDescriptorSet();
     }
-    device.UpdateViewportDescriptor(_viewportDescriptorSet, color, _compositeDepthValid ? depth : color);
-    _compositeViewMatrix = _viewMatrix;
-    _compositeProjectionMatrix = _projectionMatrix;
+    device.UpdateViewportDescriptor(
+        _viewportDescriptorSet, frame.color, _compositeDepthValid ? frame.depth : frame.color);
+    _compositeViewMatrix = frame.viewMatrix;
+    _compositeProjectionMatrix = frame.projectionMatrix;
     _compositeReady = true;
   }
   else {
-    _ClearHydraOutput(&device);
+    _ClearOutput(&device);
+    _compositeViewMatrix = _viewMatrix;
+    _compositeProjectionMatrix = _projectionMatrix;
   }
-  device.GetHgi()->EndFrame();
 
   if (_fpsCheckbox.checked) {
     _RecordFrameTime();
@@ -562,6 +537,12 @@ void Viewport::Draw()
   _rendererButton.Draw(*this);
   if (_fpsCheckbox.checked) {
     _DrawFrameStats();
+  }
+  if (_backend != nullptr) {
+    if (const std::string status = _backend->GetStatusText(); !status.empty()) {
+      const float statusWidth = MeasureTextWidth(status, kControlTextSize);
+      DrawText(status, (width - statusWidth) * 0.5f, height * 0.5f, kControlTextSize, kControlLabelColor);
+    }
   }
   for (size_t i = 0; i < _toolButtons.size(); ++i) {
     _toolButtons[i].Draw(*this);
@@ -633,6 +614,7 @@ bool Viewport::OnMouseButton(int button, int action, int mods)
                                     _rendererButton.IsOpen();
 
   if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
+    _leftButtonDown = false;
     if (_selectionDragActive) {
       _FinishSelectionDrag(_lastCursorX, _lastCursorY);
       return true;
@@ -689,10 +671,8 @@ bool Viewport::OnMouseButton(int button, int action, int mods)
       return true;
     }
 
-    const bool hitObject = _PickSelectedPrim(_lastCursorX, _lastCursorY, ctrl);
-    if (hitObject) {
-      _BeginTransformDrag(TransformAxis::Free, _lastCursorX, _lastCursorY);
-    }
+    _leftButtonDown = true;
+    _PickSelectedPrim(_lastCursorX, _lastCursorY, ctrl, true);
     // A left press in the viewport always acts: it picks or clears the selection.
     return true;
   }
@@ -764,7 +744,7 @@ void Viewport::OnKey(int key, int action, int mods)
 void Viewport::OnTick(double deltaSeconds)
 {
   // Render settings edited in Edit > Preferences (or a reloaded settings file) reach the renderer here.
-  if (_hydraEngine != nullptr && _appliedSettingsRevision != app::Settings::Get().GetRevision()) {
+  if (_backend != nullptr && _appliedSettingsRevision != app::Settings::Get().GetRevision()) {
     _ApplyRendererSettings();
   }
 
@@ -805,20 +785,6 @@ void Viewport::OnTick(double deltaSeconds)
   _cameraEye += delta;
   _cameraTarget += delta;
   _orbitPivot += delta;
-}
-
-bool Viewport::_StageHasSceneLights() const
-{
-  if (_stage == nullptr) {
-    return false;
-  }
-
-  for (const pxr::UsdPrim& prim : _stage->Traverse(pxr::UsdTraverseInstanceProxies())) {
-    if (prim.HasAPI<pxr::UsdLuxLightAPI>()) {
-      return true;
-    }
-  }
-  return false;
 }
 
 pxr::GfRange3d Viewport::_ComputeStageRange() const
@@ -902,15 +868,32 @@ pxr::GfMatrix4d Viewport::_ComputeProjectionMatrix(uint32_t width, uint32_t heig
   return frustum.ComputeProjectionMatrix();
 }
 
+Viewport::DisplayedCamera Viewport::_DisplayedCamera() const
+{
+  const pxr::GfMatrix4d& projection = _compositeProjectionMatrix;
+  // Gf uses row vectors: the rows of the inverse view matrix are the camera's world-space basis and origin.
+  const pxr::GfMatrix4d cameraToWorld = _compositeViewMatrix.GetInverse();
+  DisplayedCamera camera;
+  camera.eye = cameraToWorld.ExtractTranslation();
+  camera.right = cameraToWorld.GetRow3(0).GetNormalized();
+  camera.up = cameraToWorld.GetRow3(1).GetNormalized();
+  camera.forward = -cameraToWorld.GetRow3(2).GetNormalized();
+  camera.halfWidth = 1.0 / projection[0][0];
+  camera.halfHeight = 1.0 / projection[1][1];
+  camera.orthographic = std::abs(projection[3][3]) > 0.5;
+  return camera;
+}
+
 pxr::GfMatrix4d Viewport::_ComputePickProjectionMatrix() const
 {
+  const DisplayedCamera camera = _DisplayedCamera();
   const double sceneExtent = std::max(_sceneSize, 1.0);
   const double nearPlane = 0.001;
   const double farPlane = std::max(sceneExtent * 10.0, _orbitDistance + sceneExtent * 8.0);
 
   pxr::GfFrustum frustum;
-  if (_orthographic) {
-    const double pickSize = std::max(_orthoHeight * 0.01, 0.01);
+  if (camera.orthographic) {
+    const double pickSize = std::max(camera.halfHeight * 0.02, 0.01);
     frustum.SetOrthographic(-pickSize, pickSize, -pickSize, pickSize, nearPlane, farPlane);
   }
   else {
@@ -932,26 +915,18 @@ pxr::GfMatrix4d Viewport::_ComputeBoxPickProjectionMatrix(double x0, double y0, 
   const double nearPlane = 0.001;
   const double farPlane = std::max(sceneExtent * 10.0, _orbitDistance + sceneExtent * 8.0);
 
+  // The part of the displayed image plane inside the rectangle.
+  const DisplayedCamera camera = _DisplayedCamera();
+  const double left = camera.halfWidth * (2.0 * minX - 1.0);
+  const double right = camera.halfWidth * (2.0 * maxX - 1.0);
+  const double top = camera.halfHeight * (1.0 - 2.0 * minY);
+  const double bottom = camera.halfHeight * (1.0 - 2.0 * maxY);
+
   pxr::GfFrustum frustum;
-  if (_orthographic) {
-    const double aspect = width / height;
-    const double halfHeight = std::max(_orthoHeight, 0.01) * 0.5;
-    const double halfWidth = halfHeight * aspect;
-    const double left = -halfWidth + (2.0 * halfWidth) * minX;
-    const double right = -halfWidth + (2.0 * halfWidth) * maxX;
-    const double top = halfHeight - (2.0 * halfHeight) * minY;
-    const double bottom = halfHeight - (2.0 * halfHeight) * maxY;
+  if (camera.orthographic) {
     frustum.SetOrthographic(left, right, bottom, top, nearPlane, farPlane);
   }
   else {
-    const double aspect = width / height;
-    const double tanHalfFov = std::tan(kPerspectiveFov * kDegToRad * 0.5);
-    const double halfWindowHeight = tanHalfFov;
-    const double halfWindowWidth = tanHalfFov * aspect;
-    const double left = -halfWindowWidth + (2.0 * halfWindowWidth) * minX;
-    const double right = -halfWindowWidth + (2.0 * halfWindowWidth) * maxX;
-    const double top = halfWindowHeight - (2.0 * halfWindowHeight) * minY;
-    const double bottom = halfWindowHeight - (2.0 * halfWindowHeight) * maxY;
     frustum.SetWindow(pxr::GfRange2d(pxr::GfVec2d(left, bottom), pxr::GfVec2d(right, top)));
     frustum.SetNearFar(pxr::GfRange1d(nearPlane, farPlane));
     frustum.SetProjectionType(pxr::GfFrustum::Perspective);
@@ -961,7 +936,8 @@ pxr::GfMatrix4d Viewport::_ComputeBoxPickProjectionMatrix(double x0, double y0, 
 
 bool Viewport::_ProjectWorldToScreen(const pxr::GfVec3d& point, pxr::GfVec3d* screen) const
 {
-  const pxr::GfVec4d clip = pxr::GfVec4d(point[0], point[1], point[2], 1.0) * _viewMatrix * _projectionMatrix;
+  const pxr::GfVec4d clip = pxr::GfVec4d(point[0], point[1], point[2], 1.0) * _compositeViewMatrix *
+                            _compositeProjectionMatrix;
   if (std::abs(clip[3]) < 1e-8) {
     return false;
   }
@@ -983,33 +959,32 @@ bool Viewport::_ProjectWorldToScreen(const pxr::GfVec3d& point, pxr::GfVec3d* sc
 
 pxr::GfVec3d Viewport::_ComputePickRay(double x, double y) const
 {
+  const DisplayedCamera camera = _DisplayedCamera();
+  if (camera.orthographic) {
+    return camera.forward;
+  }
+
   const double width = static_cast<double>(std::max(_bounds.extent.width, 1u));
   const double height = static_cast<double>(std::max(_bounds.extent.height, 1u));
   const double ndcX = ((x - static_cast<double>(_bounds.offset.x)) / width) * 2.0 - 1.0;
   const double ndcY = 1.0 - ((y - static_cast<double>(_bounds.offset.y)) / height) * 2.0;
-
-  if (_orthographic) {
-    return _Forward();
-  }
-
-  const double aspect = width / height;
-  const double tanHalfFov = std::tan(kPerspectiveFov * kDegToRad * 0.5);
-  const pxr::GfVec3d ray = _Forward() + _Right() * (ndcX * tanHalfFov * aspect) + _cameraUp * (ndcY * tanHalfFov);
-  return Normalized(ray, _Forward());
+  const pxr::GfVec3d ray = camera.forward + camera.right * (ndcX * camera.halfWidth) +
+                           camera.up * (ndcY * camera.halfHeight);
+  return Normalized(ray, camera.forward);
 }
 
 pxr::GfVec3d Viewport::_ComputePickEye(double x, double y) const
 {
-  if (!_orthographic) {
-    return _cameraEye;
+  const DisplayedCamera camera = _DisplayedCamera();
+  if (!camera.orthographic) {
+    return camera.eye;
   }
 
   const double width = static_cast<double>(std::max(_bounds.extent.width, 1u));
   const double height = static_cast<double>(std::max(_bounds.extent.height, 1u));
-  const double aspect = width / height;
   const double ndcX = ((x - static_cast<double>(_bounds.offset.x)) / width) * 2.0 - 1.0;
   const double ndcY = 1.0 - ((y - static_cast<double>(_bounds.offset.y)) / height) * 2.0;
-  return _cameraEye + _Right() * (ndcX * _orthoHeight * aspect * 0.5) + _cameraUp * (ndcY * _orthoHeight * 0.5);
+  return camera.eye + camera.right * (ndcX * camera.halfWidth) + camera.up * (ndcY * camera.halfHeight);
 }
 
 bool Viewport::_IntersectPlane(
@@ -1051,7 +1026,7 @@ TransformAxis Viewport::_PickTransformAxis(double x, double y) const
   const double height = static_cast<double>(std::max(_bounds.extent.height, 1u));
   const double ndcX = ((x - static_cast<double>(_bounds.offset.x)) / width) * 2.0 - 1.0;
   const double ndcY = 1.0 - ((y - static_cast<double>(_bounds.offset.y)) / height) * 2.0;
-  const GizmoRay ray = BuildGizmoRay(_viewMatrix, _projectionMatrix, ndcX, ndcY, width);
+  const GizmoRay ray = BuildGizmoRay(_compositeViewMatrix, _compositeProjectionMatrix, ndcX, ndcY, width);
   const pxr::GfVec3d center = _transformPivot - ray.eye;
   const double scale = std::max(static_cast<double>(GetContentScale()), 1.0);
 
@@ -1072,21 +1047,8 @@ TransformAxis Viewport::_PickTransformAxis(double x, double y) const
   return bestAxis;
 }
 
-void Viewport::_UpdateViewportGuide()
-{
-  if (_hydraEngine == nullptr) {
-    return;
-  }
-
-  _hydraEngine->SetViewportGuide(kViewportGuideSize, true);
-}
-
 void Viewport::_UpdateTransformGizmo()
 {
-  if (_hydraEngine == nullptr) {
-    return;
-  }
-
   const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
   const pxr::GfRange3d range = _ComputeSelectionRange(selectedPaths);
   if (selectedPaths.empty() || range.IsEmpty() || _activeTool == ViewportTool::Select) {
@@ -1220,93 +1182,68 @@ void Viewport::_SetCursorCaptured(bool captured)
   NotifyCursorCaptureChanged(captured);
 }
 
-void Viewport::_UpdateHydraSelection()
+void Viewport::_PickSelectedPrim(double x, double y, bool toggle, bool dragOnHit)
 {
-  if (_hydraEngine == nullptr) {
+  if (_backend == nullptr || _stage == nullptr) {
     return;
   }
 
-  const pxr::SdfPathVector selectedPaths = scene::GetStageSelectedPrimPaths(_stage);
-  if (selectedPaths == _lastHydraSelectedPaths) {
-    return;
-  }
-
-  _lastHydraSelectedPaths = selectedPaths;
-  if (_lastHydraSelectedPaths.empty()) {
-    _hydraEngine->ClearSelected();
-  }
-  else {
-    _hydraEngine->SetSelected(_lastHydraSelectedPaths);
-  }
-}
-
-bool Viewport::_PickSelectedPrim(double x, double y, bool toggle)
-{
-  if (_hydraEngine == nullptr || _stage == nullptr) {
-    return false;
-  }
-
+  const DisplayedCamera camera = _DisplayedCamera();
   const pxr::GfVec3d pickEye = _ComputePickEye(x, y);
   const pxr::GfVec3d pickRay = _ComputePickRay(x, y);
-  pxr::GfMatrix4d pickViewMatrix;
-  pickViewMatrix.SetLookAt(pickEye, pickEye + pickRay, _cameraUp);
+  render::ViewportPickRequest request;
+  request.viewMatrix.SetLookAt(pickEye, pickEye + pickRay, camera.up);
+  request.projectionMatrix = _ComputePickProjectionMatrix();
 
-  hydra::WolfiHydraRenderParams params;
-  params.clearColor = ViewportClearColor();
-  _hydraEngine->SetViewportGuideVisible(false);
-  pxr::GfVec3d hitPoint;
-  pxr::GfVec3d hitNormal;
-  pxr::SdfPath hitPath;
-  const bool hit = _hydraEngine->TestIntersection(
-      pickViewMatrix, _ComputePickProjectionMatrix(), _stage->GetPseudoRoot(), params, &hitPoint, &hitNormal, &hitPath);
-  _hydraEngine->SetViewportGuideVisible(true);
-  if (hit) {
-    if (toggle) {
-      scene::ToggleStageSelectedPrimPath(_stage, hitPath);
-    }
-    else {
-      scene::SetStageSelectedPrimPath(_stage, hitPath);
-    }
-    return true;
-  }
-  else if (!toggle) {
-    scene::ClearStageSelectedPrimPath(_stage);
-  }
-  return false;
+  _backend->Pick(request,
+                 [this, x, y, toggle, dragOnHit, generation = _pickGeneration](const pxr::SdfPathVector& paths) {
+                   if (generation != _pickGeneration) {
+                     return;
+                   }
+                   if (paths.empty()) {
+                     if (!toggle) {
+                       scene::ClearStageSelectedPrimPath(_stage);
+                     }
+                     return;
+                   }
+                   if (toggle) {
+                     scene::ToggleStageSelectedPrimPath(_stage, paths.front());
+                   }
+                   else {
+                     scene::SetStageSelectedPrimPath(_stage, paths.front());
+                   }
+                   if (dragOnHit && _leftButtonDown) {
+                     _BeginTransformDrag(TransformAxis::Free, x, y);
+                   }
+                 });
 }
 
 void Viewport::_BoxSelectPrims(double x0, double y0, double x1, double y1, bool additive)
 {
-  if (_hydraEngine == nullptr || _stage == nullptr) {
+  if (_backend == nullptr || _stage == nullptr) {
     return;
   }
 
-  hydra::WolfiHydraRenderParams params;
-  params.clearColor = ViewportClearColor();
-  hydra::WolfiHydraEngine::PickParams pickParams{HdxPickTokens->resolveDeep};
-  hydra::WolfiHydraEngine::IntersectionResultVector results;
+  render::ViewportPickRequest request;
+  request.viewMatrix = _compositeViewMatrix;
+  request.projectionMatrix = _ComputeBoxPickProjectionMatrix(x0, y0, x1, y1);
+  request.allPrims = true;
 
-  _hydraEngine->SetViewportGuideVisible(false);
-  const bool hit = _hydraEngine->TestIntersection(pickParams,
-                                                  _viewMatrix,
-                                                  _ComputeBoxPickProjectionMatrix(x0, y0, x1, y1),
-                                                  _stage->GetPseudoRoot(),
-                                                  params,
-                                                  &results);
-  _hydraEngine->SetViewportGuideVisible(true);
-
-  pxr::SdfPathVector selected = additive ? scene::GetStageSelectedPrimPaths(_stage) : pxr::SdfPathVector();
-  if (hit) {
-    for (const hydra::WolfiHydraEngine::IntersectionResult& result : results) {
-      if (result.hitPrimPath.IsEmpty() || !_stage->GetPrimAtPath(result.hitPrimPath).IsValid()) {
+  _backend->Pick(request, [this, additive, generation = _pickGeneration](const pxr::SdfPathVector& paths) {
+    if (generation != _pickGeneration) {
+      return;
+    }
+    pxr::SdfPathVector selected = additive ? scene::GetStageSelectedPrimPaths(_stage) : pxr::SdfPathVector();
+    for (const pxr::SdfPath& path : paths) {
+      if (path.IsEmpty() || !_stage->GetPrimAtPath(path).IsValid()) {
         continue;
       }
-      if (std::find(selected.begin(), selected.end(), result.hitPrimPath) == selected.end()) {
-        selected.push_back(result.hitPrimPath);
+      if (std::find(selected.begin(), selected.end(), path) == selected.end()) {
+        selected.push_back(path);
       }
     }
-  }
-  scene::SetStageSelectedPrimPaths(_stage, selected);
+    scene::SetStageSelectedPrimPaths(_stage, selected);
+  });
 }
 
 void Viewport::_BeginSelectionDrag(double x, double y, bool additive)
@@ -1332,7 +1269,7 @@ void Viewport::_FinishSelectionDrag(double x, double y)
     _BoxSelectPrims(startX, startY, x, y, additive);
   }
   else {
-    _PickSelectedPrim(x, y, additive);
+    _PickSelectedPrim(x, y, additive, false);
   }
 }
 
@@ -1593,18 +1530,12 @@ void Viewport::_SelectNavigationMode(ViewportNavigationMode mode)
   _SyncAnglesFromCamera();
 }
 
-void Viewport::_UpdateCameraLight()
+std::optional<hydra::WolfiHydraCameraLight> Viewport::_BuildCameraLight()
 {
-  if (_hydraEngine == nullptr) {
-    return;
-  }
-
-  // The camera light only lives in this viewport's Hydra scene. It is never
-  // authored on the shared USD stage, and is only used while the stage
-  // provides no lights of its own.
-  if (_StageHasSceneLights()) {
-    _hydraEngine->SetCameraLightVisible(false);
-    return;
+  // The camera light only lives in this viewport's renderer. It is never authored on the shared USD stage,
+  // and is only used while the stage provides no lights of its own.
+  if (_stageLights.HasLights()) {
+    return std::nullopt;
   }
 
   const pxr::GfMatrix4d offset = pxr::GfMatrix4d().SetTranslate(
@@ -1616,10 +1547,10 @@ void Viewport::_UpdateCameraLight()
   light.intensity = static_cast<float>(_sceneSize * _sceneSize);
   light.coneAngle = kCameraLightConeAngle;
   light.coneSoftness = kCameraLightConeSoftness;
-  _hydraEngine->SetCameraLight(light, true);
+  return light;
 }
 
-void Viewport::_ClearHydraOutput(render::VulkanDevice* device)
+void Viewport::_ClearOutput(render::VulkanDevice* device)
 {
   if (device != nullptr && _viewportDescriptorSet != VK_NULL_HANDLE) {
     device->FreeDescriptorSet(_viewportDescriptorSet);
@@ -1628,9 +1559,9 @@ void Viewport::_ClearHydraOutput(render::VulkanDevice* device)
   _compositeReady = false;
 }
 
-void Viewport::_EnsureEngine()
+void Viewport::_EnsureBackend()
 {
-  if (_hydraEngine != nullptr) {
+  if (_backend != nullptr) {
     return;
   }
   if (_device == nullptr || _device->GetHgi() == nullptr) {
@@ -1638,18 +1569,16 @@ void Viewport::_EnsureEngine()
   }
 
   _PopulateRendererButton();
-  const auto isAvailable = [this](const pxr::TfToken& id) {
-    return std::find(_rendererPluginIds.begin(), _rendererPluginIds.end(), id) != _rendererPluginIds.end();
-  };
+  const render::ViewportBackendRegistry& registry = render::ViewportBackendRegistry::Get();
   // Preference order: this session's renderer, the default chosen in Edit > Preferences, the bundled renderer.
   std::vector<pxr::TfToken> preferredRenderers;
-  if (!_rendererPluginId.IsEmpty()) {
-    preferredRenderers.push_back(_rendererPluginId);
+  if (!_rendererId.IsEmpty()) {
+    preferredRenderers.push_back(_rendererId);
   }
   if (const std::string configured = app::Settings::Get().GetString(app::kDefaultRendererSettingKey);
       !configured.empty())
   {
-    if (isAvailable(pxr::TfToken(configured))) {
+    if (registry.Contains(pxr::TfToken(configured))) {
       preferredRenderers.emplace_back(configured);
     }
     else {
@@ -1659,74 +1588,61 @@ void Viewport::_EnsureEngine()
 #ifdef WOLFI_BUNDLED_RENDERER_PLUGIN
   preferredRenderers.emplace_back(WOLFI_BUNDLED_RENDERER_PLUGIN);
 #endif
+  if (const pxr::TfToken storm("HdStormRendererPlugin"); registry.Contains(storm)) {
+    preferredRenderers.push_back(storm);
+  }
+  else if (!registry.GetEntries().empty()) {
+    preferredRenderers.push_back(registry.GetEntries().front().id);
+  }
   for (const pxr::TfToken& preferredRenderer : preferredRenderers) {
     if (_ActivateRenderer(preferredRenderer)) {
       return;
     }
   }
-  const pxr::TfToken stormRendererPlugin("HdStormRendererPlugin");
-  _ActivateRenderer(isAvailable(stormRendererPlugin) ? stormRendererPlugin : pxr::TfToken());
 }
 
 bool Viewport::_ActivateRenderer(const pxr::TfToken& id)
 {
-  // Create the candidate first so a plugin that fails to load cannot discard the working viewport.
-  pxr::TfErrorMark errors;
-  std::unique_ptr<hydra::WolfiHydraEngine> candidate;
-  std::string reason = "Renderer creation failed";
-  try {
-    candidate = std::make_unique<hydra::WolfiHydraEngine>(id, _device->GetHgi());
+  // Create the candidate first so a renderer that fails to load cannot discard the working viewport.
+  std::string error;
+  std::unique_ptr<render::ViewportBackend> candidate = render::ViewportBackendRegistry::Get().Create(
+      id, *_device, error);
+  if (candidate != nullptr && !candidate->SetStage(_stage)) {
+    candidate.reset();
+    error = "The renderer does not accept the stage";
   }
-  catch (const std::exception& exception) {
-    reason = exception.what();
-  }
-  if (!candidate || candidate->GetCurrentRendererId().IsEmpty()) {
-    for (const auto& error : errors) {
-      reason += "\n" + error.GetCommentary();
-    }
-    errors.Clear();
-    wolfi::logging::Logger::Error("Cannot activate Hydra renderer " + id.GetString() + ": " + reason);
+  if (candidate == nullptr) {
+    wolfi::logging::Logger::Error("Cannot activate renderer " + id.GetString() + ": " + error);
     return false;
   }
 
-  candidate->SetEnablePresentation(false);
-  candidate->SetRendererAov(pxr::HdAovTokens->color);
-  _ClearHydraOutput(_device);
-  _hydraEngine = std::move(candidate);
-  _rendererPluginId = _hydraEngine->GetCurrentRendererId();
+  _ClearOutput(_device);
+  ++_pickGeneration;
+  _backend = std::move(candidate);
+  _rendererId = _backend->GetId();
   _ResetFrameStats();
 
   // Offer the renderer's own settings in Edit > Preferences > Viewport, then apply the saved values.
-  app::renderer_settings::PublishDescriptors(_rendererPluginId, _hydraEngine->GetRendererSettingsList());
+  app::renderer_settings::PublishDescriptors(_rendererId, _backend->GetSettings());
   _ApplyRendererSettings();
-  _lastHydraSelectedPaths.clear();
   _RefreshRendererButtonLabel();
-  wolfi::logging::Logger::Log("Active Hydra renderer: " + _rendererPluginId.GetString());
+  wolfi::logging::Logger::Log("Active renderer: " + _rendererId.GetString());
   return true;
 }
 
 void Viewport::_ApplyRendererSettings()
 {
   _appliedSettingsRevision = app::Settings::Get().GetRevision();
-  if (_hydraEngine == nullptr) {
-    return;
+  if (_backend != nullptr) {
+    app::renderer_settings::ApplyToBackend(*_backend);
   }
-  app::renderer_settings::ApplyToEngine(*_hydraEngine, _rendererPluginId);
 }
 
 void Viewport::_RefreshRendererButtonLabel()
 {
-  if (_hydraEngine == nullptr) {
-    _rendererButton.label.text = "Renderer";
-    return;
-  }
-
-  const pxr::TfToken currentRenderer = _hydraEngine->GetCurrentRendererId();
-  std::string displayName = hydra::WolfiHydraEngine::GetRendererDisplayName(currentRenderer);
-  if (displayName.empty()) {
-    displayName = currentRenderer.IsEmpty() ? "Renderer" : currentRenderer.GetString();
-  }
-  _rendererButton.label.text = std::move(displayName);
+  _rendererButton.label.text = _backend != nullptr ?
+                                   render::ViewportBackendRegistry::Get().GetDisplayName(_backend->GetId()) :
+                                   "Renderer";
 }
 
 void Viewport::_SelectTool(ViewportTool tool)
@@ -1747,27 +1663,20 @@ void Viewport::_SelectTool(ViewportTool tool)
 
 void Viewport::_PopulateRendererButton()
 {
-  _rendererPluginIds = hydra::WolfiHydraEngine::GetRendererPlugins();
+  // The registry does not change after startup, so option indices stay valid.
   _rendererButton.options.clear();
-
-  _rendererButton.options.reserve(_rendererPluginIds.size());
-
-  for (const pxr::TfToken& plugin : _rendererPluginIds) {
-    std::string displayName = hydra::WolfiHydraEngine::GetRendererDisplayName(plugin);
-    if (displayName.empty()) {
-      displayName = plugin.GetString();
-    }
-
-    _rendererButton.options.push_back(std::move(displayName));
+  for (const render::ViewportBackendRegistry::Entry& entry : render::ViewportBackendRegistry::Get().GetEntries()) {
+    _rendererButton.options.push_back(render::ViewportBackendRegistry::Get().GetDisplayName(entry.id));
   }
 
   _rendererButton.onSelect = [this](int index) {
-    if (_device == nullptr || index < 0 || index >= static_cast<int>(_rendererPluginIds.size())) {
+    const auto& entries = render::ViewportBackendRegistry::Get().GetEntries();
+    if (_device == nullptr || index < 0 || index >= static_cast<int>(entries.size())) {
       return;
     }
 
-    const pxr::TfToken& id = _rendererPluginIds[static_cast<size_t>(index)];
-    if (!_hydraEngine || id != _rendererPluginId) {
+    const pxr::TfToken id = entries[static_cast<size_t>(index)].id;
+    if (!_backend || id != _rendererId) {
       _ActivateRenderer(id);
     }
   };
@@ -1860,7 +1769,9 @@ void Viewport::_DrawFrameStats()
 {
   const float x = std::max(12.0f, GetContentWidth() - kFrameStatsWidth - 12.0f);
   float y = _header.size + kControlsTopMargin;
-  const float height = kFrameStatsLineHeight * 3.0f + 8.0f;
+  const std::vector<std::pair<std::string, std::string>> statistics =
+      _backend != nullptr ? _backend->GetStatistics() : std::vector<std::pair<std::string, std::string>>();
+  const float height = kFrameStatsLineHeight * (3.0f + static_cast<float>(statistics.size())) + 8.0f;
   Panel::Draw(x - 6.0f, y - 4.0f, kFrameStatsWidth, height, render::Color{0.05f, 0.06f, 0.08f, 0.7f});
 
   const auto drawLine = [&](const char* label, double fps) {
@@ -1877,6 +1788,10 @@ void Viewport::_DrawFrameStats()
   drawLine("FPS", _displayedCurrentFps);
   drawLine("Avg 5s", _displayedAverageFps);
   drawLine("P95", _displayedP95Fps);
+  for (const auto& [label, value] : statistics) {
+    DrawText(label + "  " + value, x, y, kFrameStatsTextSize, kControlLabelColor);
+    y += kFrameStatsLineHeight;
+  }
 }
 
 }  // namespace wolfi::ui

@@ -4,6 +4,8 @@
 #include "app/RuntimePaths.h"
 #include "logging/Logger.h"
 #include "render/ImageLoader.h"
+#include "render/viewport/LocalViewportBackend.h"
+#include "render/viewport/ViewportBackendRegistry.h"
 #include "scripting/PythonHost.h"
 #include "ui/FileDialog.h"
 
@@ -209,6 +211,7 @@ void EditorApplication::_InitializeWindow()
   PluginPathResolver::Initialize();
   // Before the first stage opens: USD must find our interpreter instead of starting its own.
   scripting::PythonHost::Get().Initialize();
+  render::RegisterLocalViewportBackends(render::ViewportBackendRegistry::Get());
   _workspace.Init(_window, _framebufferWidth, _framebufferHeight);
 }
 

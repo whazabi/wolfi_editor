@@ -2,7 +2,7 @@
 
 #include "app/PluginPathResolver.h"
 #include "app/Settings.h"
-#include "render/hydra/HydraEngine.h"
+#include "render/viewport/ViewportBackendRegistry.h"
 #include "scripting/PythonEnvironment.h"
 #include "text/Utf8.h"
 #include "ui/DialogStyle.h"
@@ -62,11 +62,10 @@ std::filesystem::path PathFromUtf8(const std::string& text)
 
 std::string RendererName(const pxr::TfToken& id)
 {
-  std::string name = hydra::WolfiHydraEngine::GetRendererDisplayName(id);
-  return name.empty() ? id.GetString() : name;
+  return render::ViewportBackendRegistry::Get().GetDisplayName(id);
 }
 
-// The renderer the Viewport starts with when no default is chosen (see Viewport::_EnsureEngine).
+// The renderer the Viewport starts with when no default is chosen (see Viewport::_EnsureBackend).
 std::string FallbackRendererId()
 {
 #ifdef WOLFI_BUNDLED_RENDERER_PLUGIN
@@ -243,10 +242,8 @@ void PreferencesDialog::_BuildViewport()
     });
   };
 
-  const pxr::TfTokenVector installed = hydra::WolfiHydraEngine::GetRendererPlugins();
-  const auto isInstalled = [&installed](const std::string& id) {
-    return std::find(installed.begin(), installed.end(), pxr::TfToken(id)) != installed.end();
-  };
+  const render::ViewportBackendRegistry& registry = render::ViewportBackendRegistry::Get();
+  const auto isInstalled = [&registry](const std::string& id) { return registry.Contains(pxr::TfToken(id)); };
 
   _rows.push_back({.kind = Row::Kind::Item,
                    .label = "Default renderer",
@@ -263,7 +260,8 @@ void PreferencesDialog::_BuildViewport()
   fallback.onSelect = [this] { _SetDefaultRenderer({}); };
   _rows.push_back(std::move(fallback));
 
-  for (const pxr::TfToken& id : installed) {
+  for (const render::ViewportBackendRegistry::Entry& entry : registry.GetEntries()) {
+    const pxr::TfToken& id = entry.id;
     Row row;
     row.label = RendererName(id);
     row.value = id.GetString() + (isImported(id.GetString()) ? "  (imported)" : "");

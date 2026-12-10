@@ -1,7 +1,7 @@
 #include "app/RendererSettings.h"
 
 #include "app/Settings.h"
-#include "render/hydra/HydraEngine.h"
+#include "render/viewport/ViewportBackend.h"
 
 #include <algorithm>
 #include <cctype>
@@ -270,10 +270,10 @@ std::optional<pxr::VtValue> ParseValue(const Setting& setting, std::string_view 
   return std::nullopt;
 }
 
-void ApplyToEngine(hydra::WolfiHydraEngine& engine, const pxr::TfToken& pluginId)
+void ApplyToBackend(render::ViewportBackend& backend)
 {
-  const std::map<std::string, std::string> overrides = LoadOverrides(pluginId);
-  for (const Setting& setting : engine.GetRendererSettingsList()) {
+  const std::map<std::string, std::string> overrides = LoadOverrides(backend.GetId());
+  for (const Setting& setting : backend.GetSettings()) {
     pxr::VtValue value = setting.defValue;
     if (const auto it = overrides.find(setting.key.GetString()); it != overrides.end()) {
       if (std::optional<pxr::VtValue> parsed = ParseValue(setting, it->second)) {
@@ -281,8 +281,8 @@ void ApplyToEngine(hydra::WolfiHydraEngine& engine, const pxr::TfToken& pluginId
       }
     }
     // Defaults are applied too, so removing an override takes effect in running viewports.
-    if (engine.GetRendererSetting(setting.key) != value) {
-      engine.SetRendererSetting(setting.key, value);
+    if (backend.GetSetting(setting.key) != value) {
+      backend.SetSetting(setting.key, value);
     }
   }
 }

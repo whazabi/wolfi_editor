@@ -1,5 +1,7 @@
 #pragma once
 
+#include "render/hydra/cameraLight.h"
+#include "scene/StageLightTracker.h"
 #include "ui/Panel.h"
 #include "ui/elements/button/Button.h"
 #include "ui/elements/button/Checkbox.h"
@@ -18,12 +20,13 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
-namespace wolfi::hydra {
-class WolfiHydraEngine;
-}  // namespace wolfi::hydra
+namespace wolfi::render {
+class ViewportBackend;
+}  // namespace wolfi::render
 
 namespace wolfi::ui {
 
@@ -68,7 +71,19 @@ class Viewport : public Panel {
     pxr::GfMatrix4d localToWorld{1.0};
   };
 
-  [[nodiscard]] bool _StageHasSceneLights() const;
+  // The camera of the image on screen, which a backend may have rendered for an earlier camera position.
+  struct DisplayedCamera {
+    pxr::GfVec3d eye;
+    pxr::GfVec3d right;
+    pxr::GfVec3d up;
+    pxr::GfVec3d forward;
+    // Half the image plane's size: at distance 1 (perspective) or in world units (orthographic).
+    double halfWidth = 1.0;
+    double halfHeight = 1.0;
+    bool orthographic = false;
+  };
+
+  [[nodiscard]] DisplayedCamera _DisplayedCamera() const;
   [[nodiscard]] pxr::GfRange3d _ComputeStageRange() const;
   [[nodiscard]] pxr::GfRange3d _ComputePrimRange(const pxr::SdfPath& path) const;
   [[nodiscard]] pxr::GfVec3d _Forward() const;
@@ -85,20 +100,20 @@ class Viewport : public Panel {
       double x, double y, const pxr::GfVec3d& planePoint, const pxr::GfVec3d& planeNormal, pxr::GfVec3d* hit) const;
   [[nodiscard]] TransformAxis _PickTransformAxis(double x, double y) const;
   [[nodiscard]] pxr::GfRange3d _ComputeSelectionRange(const pxr::SdfPathVector& paths) const;
-  void _ClearHydraOutput(render::VulkanDevice* device = nullptr);
-  void _EnsureEngine();
+  void _ClearOutput(render::VulkanDevice* device = nullptr);
+  void _EnsureBackend();
   bool _ActivateRenderer(const pxr::TfToken& id);
   void _RefreshRendererButtonLabel();
   void _PopulateRendererButton();
   void _LayoutControls();
   void _SelectTool(ViewportTool tool);
   void _ResetCameraToStage();
-  void _UpdateViewportGuide();
   void _UpdateTransformGizmo();
   // Gizmo axis length / ring radius for a selection: fitted to its bounds, but at least
   // kGizmoMinimumScreenSize on screen at the current camera.
   [[nodiscard]] double _ComputeTransformGizmoSize(const pxr::GfRange3d& range) const;
-  void _UpdateCameraLight();
+  // The light attached to the camera, or nothing while the stage has lights of its own.
+  [[nodiscard]] std::optional<hydra::WolfiHydraCameraLight> _BuildCameraLight();
   void _DrawSelectionBox();
   void _FrameRange(const pxr::GfRange3d& range);
   void _SetOrbitView(const pxr::GfVec3d& directionFromPivot, const pxr::GfVec3d& up);
@@ -108,8 +123,9 @@ class Viewport : public Panel {
   void _SyncAnglesFromCamera();
   void _ApplyEgoMouseLook(double dx, double dy);
   void _SetCursorCaptured(bool captured);
-  void _UpdateHydraSelection();
-  bool _PickSelectedPrim(double x, double y, bool toggle);
+  // Selects the prim under the cursor, or clears the selection. The result may arrive after this returns;
+  // with `dragOnHit`, a hit then starts a free transform drag if the mouse button is still down.
+  void _PickSelectedPrim(double x, double y, bool toggle, bool dragOnHit);
   void _BoxSelectPrims(double x0, double y0, double x1, double y1, bool additive);
   void _BeginSelectionDrag(double x, double y, bool additive);
   void _FinishSelectionDrag(double x, double y);
@@ -145,9 +161,11 @@ class Viewport : public Panel {
   double _displayedCurrentFps = 0.0;
   double _displayedAverageFps = 0.0;
   double _displayedP95Fps = 0.0;
-  pxr::TfTokenVector _rendererPluginIds;
-  pxr::TfToken _rendererPluginId;
-  std::unique_ptr<hydra::WolfiHydraEngine> _hydraEngine;
+  pxr::TfToken _rendererId;
+  std::unique_ptr<render::ViewportBackend> _backend;
+  // Increases when the stage or the backend changes, so late pick results for the old one are ignored.
+  std::uint64_t _pickGeneration = 0;
+  scene::StageLightTracker _stageLights;
   ViewportTool _activeTool = ViewportTool::Select;
   ViewportNavigationMode _navigationMode = ViewportNavigationMode::Editor;
   DragMode _dragMode = DragMode::None;
@@ -160,7 +178,6 @@ class Viewport : public Panel {
   pxr::GfMatrix4d _viewMatrix{1.0};
   pxr::GfMatrix4d _projectionMatrix{1.0};
   pxr::GfMatrix4d _pendingTransformDelta{1.0};
-  pxr::SdfPathVector _lastHydraSelectedPaths;
   pxr::GfVec3d _transformPivot{0.0, 0.0, 0.0};
   pxr::GfVec3d _transformStartPivot{0.0, 0.0, 0.0};
   pxr::GfVec3d _transformDragPlaneNormal{0.0, 0.0, 1.0};
@@ -172,14 +189,13 @@ class Viewport : public Panel {
   pxr::GfVec3d _transformStartForward{0.0, 0.0, -1.0};
   std::vector<TransformDragEntry> _transformDragEntries;
   std::array<bool, GLFW_KEY_LAST + 1> _keyDown{};
-  // Color + depth set for the composite pass (Hydra output, ground grid, transform gizmo); only valid for
+  // Color + depth set for the composite pass (rendered image, ground grid, transform gizmo); only valid for
   // the current frame when _compositeReady.
   VkDescriptorSet _viewportDescriptorSet = VK_NULL_HANDLE;
   bool _compositeReady = false;
   // False when the renderer has no depth AOV: the grid is then off and the gizmo is never occluded.
   bool _compositeDepthValid = false;
-  bool _loggedMissingDepthAov = false;
-  // Camera matrices of the frame the Hydra output was rendered with, for the composite shader.
+  // Camera matrices the displayed image was rendered with, for the composite shader and for picking.
   pxr::GfMatrix4d _compositeViewMatrix{1.0};
   pxr::GfMatrix4d _compositeProjectionMatrix{1.0};
   double _yaw = 0.0;
@@ -198,6 +214,7 @@ class Viewport : public Panel {
   double _transformGizmoSize = 1.0;
   bool _orthographic = false;
   bool _cameraInitialized = false;
+  bool _leftButtonDown = false;
   bool _cursorCaptured = false;
   bool _hasLastCursor = false;
   bool _selectionDragActive = false;
