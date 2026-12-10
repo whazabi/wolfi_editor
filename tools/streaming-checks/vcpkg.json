@@ -1,0 +1,45 @@
+{
+  "name": "wolfi-streaming-checks",
+  "version": "0.1.0",
+  "dependencies": [
+    {
+      "name": "msquic",
+      "features": [
+        "0-rtt"
+      ]
+    }
+  ],
+  "builtin-baseline": "e6d62cc9ce8f8d9687df14521118f2ec3c10ee6a",
+  "features": {
+    "headless": {
+      "description": "headless_render. The same packages as the editor's deploy build (vcpkg.json features \"hdwolfi\" and \"deploy\"), so OpenUSD comes from its cache",
+      "dependencies": [
+        "python3",
+        {
+          "name": "usd",
+          "version>=": "26.8",
+          "features": [
+            "imaging",
+            "materialx",
+            "vulkan",
+            "python"
+          ]
+        },
+        {
+          "name": "materialx",
+          "features": [
+            "slang-generator"
+          ]
+        },
+        {
+          "name": "vulkan-loader",
+          "platform": "linux",
+          "features": [
+            "xcb",
+            "xlib"
+          ]
+        }
+      ]
+    }
+  }
+}
